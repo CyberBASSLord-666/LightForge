@@ -16,7 +16,9 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 from types import ModuleType
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -206,10 +208,39 @@ def rebuild_current_classes(root, original, receipt):
     return actual
 
 
+class _ReplayReads:
+    """Retry only the failed GET against the frozen read-only client."""
+    def __init__(self, helper):
+        self.client = helper.GitHub()
+        self.unavailable = helper.GitHubUnavailable
+        # Bound the entire replay too, even if many source requests fail.
+        self.remaining = 4
+
+    def _read(self, operation, key):
+        for attempt in range(3):
+            try:
+                return operation(key)
+            except self.unavailable as error:
+                if error.status not in (502, 503, 504) or attempt == 2 or not self.remaining:
+                    raise
+                self.remaining -= 1
+                delay = 2 ** attempt
+                # Never print a route, redirect, token, or response body.
+                print(f'Proof read returned HTTP {error.status}. Retrying in {delay}s.', file=sys.stderr)
+                time.sleep(delay)
+
+    def get(self, route):
+        return self._read(self.client.get, route)
+
+    def download(self, artifact_id):
+        return self._read(self.client.download, artifact_id)
+
+
 def replay(root, *, api=None, output_dir, admission=None, evidence_session=None, rebuild_classes=False):
     root = Path(root).resolve()
     helper = trusted_helper(root)
-    api = api or helper.GitHub()
+    if api is None:
+        api = _ReplayReads(helper)
     projection = current_projection(root)
     source_commit, tree_sha = git_identity(root)
     if admission is not None:

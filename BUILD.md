@@ -78,6 +78,12 @@ original-signature and payload checks still run. CI supplies its scoped
 replay also needs authenticated access and a fresh evidence session. A copied
 receipt or downloaded artifact alone is not admission.
 
+During verification, the replay client retries an individual read on GitHub
+HTTP 502, 503 or 504. It waits one second and then two seconds, with at most
+four retries across a replay. Each download retry starts from the original
+artifact ID. Authorization errors, missing proof, failed checks and exhausted
+retries stop verification. These retries never repeat a timing experiment.
+
 The original 2.4.2 campaign and its historical producer commands are described
 below. Run them only with their matching source, not as a replacement for the
 current consumer.

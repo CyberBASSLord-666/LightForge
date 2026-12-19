@@ -9,7 +9,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -20,6 +20,48 @@ if __package__:
     from . import test_host_inference_campaign as fixtures
 else:
     import test_host_inference_campaign as fixtures
+
+
+class ReplayReadTests(unittest.TestCase):
+    def setUp(self):
+        self.client = Mock()
+        self.helper = B.trusted_helper(ROOT)
+        self.unavailable = self.helper.GitHubUnavailable
+        with patch.object(self.helper, 'GitHub', return_value=self.client):
+            self.api = B._ReplayReads(self.helper)
+        self.sleep = self.enterContext(patch.object(B.time, 'sleep'))
+        self.stderr = self.enterContext(patch.object(B.sys, 'stderr'))
+
+    def test_retry_only_the_failed_read_and_reacquire_artifact_by_id(self):
+        self.client.get.side_effect = [self.unavailable(502), {'protected': True}]
+        self.client.download.side_effect = [self.unavailable(503), self.unavailable(504), b'bytes']
+        self.assertEqual(self.api.get('/branches/main'), {'protected': True})
+        self.assertEqual(self.api.download(789), b'bytes')
+        self.assertEqual(self.client.get.call_args_list, [call('/branches/main')] * 2)
+        self.assertEqual(self.client.download.call_args_list, [call(789)] * 3)
+        self.assertEqual(self.sleep.call_args_list, [call(1), call(1), call(2)])
+        self.assertNotIn('/branches/main', str(self.stderr.write.call_args_list))
+
+    def test_per_read_and_total_retry_limits_fail_closed(self):
+        self.client.get.side_effect = self.unavailable(502)
+        for count in (3, 3, 1):
+            self.client.get.reset_mock()
+            with self.assertRaisesRegex(self.unavailable, '502'):
+                self.api.get('/branches/main')
+            self.assertEqual(self.client.get.call_count, count)
+        self.assertEqual(self.sleep.call_count, 4)
+
+    def test_terminal_errors_never_retry(self):
+        for error in (self.unavailable(401), self.unavailable(403), self.unavailable(404),
+                      self.unavailable(410), self.unavailable(429), self.helper.Hold('digest mismatch'),
+                      self.helper.TerminalFailure('failed original attempt')):
+            self.client.download.reset_mock()
+            self.client.download.side_effect = error
+            with self.subTest(error=error), self.assertRaises(type(error)) as raised:
+                self.api.download(789)
+            self.assertIs(raised.exception, error)
+            self.client.download.assert_called_once_with(789)
+        self.sleep.assert_not_called()
 
 
 class ReplayMigrationTests(unittest.TestCase):
@@ -153,6 +195,25 @@ class ReplayMigrationTests(unittest.TestCase):
         self.assertEqual(result['medianWallReductionPercent'], 18.8)
         self.assertIn(('download', 456), self.api.calls)
         self.assertIn(('download', 789), self.api.calls)
+
+    def test_default_client_retries_gateway_failure_but_rejects_corrupt_proof(self):
+        helper = B.trusted_helper(self.current)
+        download = self.api.download
+        def read_artifact(artifact_id):
+            if artifact_id != 789:
+                return download(artifact_id)
+            if not failed:
+                failed.append(artifact_id)
+                raise helper.GitHubUnavailable(502)
+            return b'corrupt'
+        failed = []
+        with patch.object(helper, 'GitHub', return_value=self.api), \
+                patch.object(self.api, 'download', side_effect=read_artifact), \
+                patch.object(B, 'git_identity', return_value=self.identity), \
+                patch.object(B.time, 'sleep') as sleep, patch.object(B.sys, 'stderr'), \
+                self.assertRaisesRegex(ValueError, 'Downloaded artifact size mismatch'):
+            B.replay(self.current, output_dir=self.directory / 'proof')
+        sleep.assert_called_once_with(1)
 
     def test_false_pass_or_wrong_current_classes_cannot_seal(self):
         with self.assertRaisesRegex(ValueError, 'Current admitted classes'):
