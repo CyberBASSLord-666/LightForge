@@ -372,3 +372,13 @@ test('explicit browser re-analysis bypasses shared work and leaves no unreachabl
  await context.generate();assert.equal(calls.length,1);assert.match(calls[0].analysisRefreshEpoch,/^[a-f0-9-]{36}$/);
  assert.equal(calls[0].analysisIdentity,undefined);assert.equal(calls[0].studioPcmSha256,undefined);assert.equal(state.analysisExecutionMode,'resume');
 });
+
+test('reopening a browser project never assigns an expired catalog URL to the player',async()=>{
+ const seen=[],audio={pause(){},removeAttribute(){},set src(url){seen.push(url);}};
+ const blob=new Blob(['test']);
+ const h=selectionHarness({audio,dbGet:async store=>store==='audio'?blob:undefined});
+ const project={id:'reloaded',browser:true,audioUrl:'blob:https://test.local/expired',duration:1};
+ assert.equal(await h.open(project),true);
+ assert.deepEqual(seen,[project.audioUrl]);assert.notEqual(project.audioUrl,'blob:https://test.local/expired');
+ URL.revokeObjectURL(project.audioUrl);
+});

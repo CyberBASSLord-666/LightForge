@@ -149,7 +149,8 @@ After preparing the models and Playwright, run
 Chromium profile on loopback, checks the first show, reloads, changes tempo,
 restores Auto and imports the same bytes into another project. It requires
 matching lighting frame hashes for both unchanged runs and checks that warm
-edits request zero ONNX graphs.
+edits request zero ONNX graphs. Add `--whole` for the 64-second desktop
+run over all twelve overlapping passages.
 
 To compare full model audio for a single ten-second core, run from a checkout
 with the baseline commit available. The benchmark verifies the local model

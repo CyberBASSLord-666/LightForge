@@ -19,16 +19,20 @@ function testAudio(){
 }
 
 async function main(){
- const audio=testAudio(),served=new Set(),lock=await inventory(root);
+ const whole=process.argv.includes('--whole');
+ const audio=whole?fs.readFileSync(fixture):testAudio(),served=new Set(),lock=await inventory(root);
  const server=createServer(root,fixture,lock,served);
  let browser;
  try{
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
   const origin='http://127.0.0.1:'+server.address().port;
   browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH||undefined,args:['--enable-unsafe-swiftshader']});
-  const page=await browser.newPage({isMobile:true,hasTouch:true,viewport:{width:393,height:852}});
+  const page=await browser.newPage(whole?{viewport:{width:1350,height:910}}:{isMobile:true,hasTouch:true,viewport:{width:393,height:852}});
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
+  page.on('requestfailed',request=>{
+   if(request.url().startsWith('blob:')&&request.failure()?.errorText==='net::ERR_FILE_NOT_FOUND')errors.push('Expired project audio URL');
+  });
   await page.route(/^https?:/,route=>{
    if(new URL(route.request().url()).origin===origin)return route.continue();
    errors.push('Unexpected external request');return route.abort();
@@ -54,12 +58,13 @@ async function main(){
     document.getElementById('generate').click();
    },bpm);
    await page.waitForFunction(()=>LightForgeApp.state.busy);
-   await page.waitForFunction(()=>!LightForgeApp.state.busy,null,{timeout:30*60*1000});
+   await page.waitForFunction(()=>!LightForgeApp.state.busy,null,{timeout:(whole?60:30)*60*1000});
    const elapsedMs=Math.round(performance.now()-started);
    const result=await page.evaluate(()=>{
     const {music,show,compiled,settings,needAnalysis}=LightForgeApp.state;
     const stages=music?.engine?.stages??{};
     return {valid:show?.validation.valid,quality:settings.analysisQuality,needAnalysis,bpm:music?.bpm,
+     duration:music?.duration,passages:music?.separation?.chunks,maxError:show?.synchronization?.maxErrorMs,
      sha:compiled?.sha256,targets:show?.synchronization?.targets,
      restored:Object.keys(stages).filter(key=>stages[key].restored),
      beatHit:stages.rhythm?.profile?.cache?.some(e=>e.domain==='beat-this'&&e.outcome==='hit')};
@@ -70,6 +75,8 @@ async function main(){
    assert.match(result.sha,/^[0-9a-f]{64}$/);assert.deepEqual(errors,[]);
    if(label==='cold'){
     assert.ok(models>0);assert.deepEqual(result.restored,[]);
+    assert.equal(result.duration,whole?64:10);assert.equal(result.passages,whole?12:1);
+    assert.ok(result.maxError<=10.01);
     assert.ok(result.targets.matched>0);assert.equal(result.targets.selected,result.targets.matched);
    }else{
     assert.equal(models,0);assert.ok(result.restored.includes('separation')&&result.restored.includes('voice'));

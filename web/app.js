@@ -243,7 +243,12 @@ async function selectProject(project,isNew=false,{navigate=true,restoreLease=nul
  abandonAudition();audio.pause();clearTimeout(regenTimer);if(project.audioUrl)project.audioUrl=new URL(project.audioUrl,location.href).href;if(project.analysisUrl)project.analysisUrl=new URL(project.analysisUrl,location.href).href;if(project.previewUrl)project.previewUrl=new URL(project.previewUrl,location.href).href;
  state.project=project;state.saveBlocked=false;state.loadingProject=true;state.music=null;state.show=null;state.compiled=null;state.exportHeader=null;state.history=[];state.future=[];state.renderedSettingsKey=null;state.showMusic=null;state.editing=null;state.needAnalysis=false;state.analysisExecutionMode='resume';lastSection=-1;
  $('results').hidden=true;$('validationCard').hidden=true;$('sectionEditor').hidden=true;$('noShowOverlay').hidden=false;$('emptyCard').hidden=true;$('workingStudio').hidden=false;
- text($('trackTitle'),project.name||'Untitled show');text($('trackMeta'),isNew?'Audio ready':'Opening saved project…');text($('totalTime'),formatTime(project.duration));$('seek').max=project.duration||1;audio.src=project.previewUrl||project.audioUrl||'';if(navigate)nav('studio');else resizeCanvases();updateButtons();
+ text($('trackTitle'),project.name||'Untitled show');text($('trackMeta'),isNew?'Audio ready':'Opening saved project…');text($('totalTime'),formatTime(project.duration));$('seek').max=project.duration||1;
+ // Browser Blob URLs expire on reload. Only attach the freshly opened
+ // IndexedDB audio below, never the stale URL from the project catalog.
+ if(project.browser&&!isNew&&restoreSaved===undefined)audio.removeAttribute?.('src');
+ else audio.src=project.previewUrl||project.audioUrl||'';
+ if(navigate)nav('studio');else resizeCanvases();updateButtons();
  const previousSettings=state.settings;
  try{let saved=restoreSaved;
   if(!isNew&&restoreSaved===undefined){if(project.browser){const blob=await dbGet('audio',id);if(!current())return;if(!blob)throw Error('The saved audio is unavailable. Restore a backup or import the song again.');if(project.audioUrl?.startsWith('blob:'))URL.revokeObjectURL(project.audioUrl);project.audioUrl=URL.createObjectURL(blob);browserSources.set(project,{blob,url:project.audioUrl});audio.src=project.audioUrl;saved=await dbGet('projects',id);if(!current())return false;if(!saved&&project.hasShow)throw Error('The saved arrangement is unavailable. Retry opening it or restore a backup.');
