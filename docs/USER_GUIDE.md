@@ -105,6 +105,12 @@ on its behavior; do not operate a light show while driving.
 delete them in the collection. Duplicate a project to keep a permanent alternative;
 A/B comparison arrangements are session-scoped.
 
+If a saved arrangement fails verification, the studio pauses editing and
+autosave for that show. Tap **Retry opening show** to read and verify the saved
+frames again. You can also open a different project from **My shows**. If the
+same show keeps failing, use **Restore previous save** in its options when
+available, or restore an exported backup.
+
 Exported LightForge ZIPs contain the matching soundtrack and editable project.
 Use **Restore backup** to create a new project from one. A usable checked frame
 snapshot reopens its saved arrangement; a backup without one requires recreation.

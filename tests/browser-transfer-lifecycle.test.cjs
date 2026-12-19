@@ -145,6 +145,94 @@ test('a saved show that cannot be reconstructed stays protected on the next open
   assert.equal(t.state.loadingProject,false);assert.equal(t.calls.scheduled,0);
  }
 });
+
+// Exercise the shipped event bindings, debounced regeneration and real save
+// path together. A blocked save by itself doesn't prevent later frame adoption.
+function restoreEditor(){
+ const {JSDOM}=require('jsdom');
+ const dom=new JSDOM(fs.readFileSync(path.join(__dirname,'../web/index.html'),'utf8'),{url:'https://app.test/',runScripts:'outside-only'});
+ const w=dom.window,d=w.document,writes=[],restores=[],timers=new Map();
+ const project={id:'a',name:'Saved',duration:2,audioUrl:'audio.wav',projectUrl:'project.json'};
+ const saved={projectId:'a',settings:{style:'festival'},music:{duration:2,analysisVersion:8},compiled:{frameData:'original'}};
+ let fail=true,generated=0,started=0,nextTimer=0;
+ Object.defineProperty(d,'hidden',{value:false});
+ w.scrollTo=()=>{};w.requestAnimationFrame=()=>1;w.cancelAnimationFrame=()=>{};w.setInterval=()=>1;
+ w.HTMLMediaElement.prototype.pause=w.HTMLMediaElement.prototype.load=()=>{};
+ w.setTimeout=(callback,delay)=>{const id=++nextTimer;timers.set(id,{callback,delay});return id;};
+ w.clearTimeout=id=>timers.delete(id);
+ w.VehiclePreview=class{render(){}setPaused(){}};
+ w.LightForgeVersion=require('../web/version.js');w.VehicleProfile=require('../web/engine/vehicle-profile.js');
+ w.Android={pickAudio(){},getBootstrap:()=>JSON.stringify({projects:[project]}),
+   saveProject(id,body){writes.push(JSON.parse(body));return true;},
+   startAnalysis(){started++;return '{}';}};
+ w.fetch=async()=>({ok:true,json:async()=>structuredClone(saved)});
+ const result=compiled=>({compiled,show:{duration:2,stepMs:20,frameCount:100,frames:new w.Uint8Array(20000),validation:{valid:true}}});
+ w.ShowEngine={stateAt:()=>null};w.MusicAnalyzer={};
+ w.ShowCompiler={restore:async compiled=>{restores.push(compiled.frameData);if(fail)throw Error('Frame verification failed');return result(compiled);},
+   generate:async()=>{generated++;return result({frameData:'replacement'});}};
+ w.eval(source);
+ return {w,d,project,app:w.LightForgeApp,writes,restores,get generated(){return generated;},get started(){return started;},
+  recover(){fail=false;},close:()=>w.close(),async flush(){
+   // Run editor timers deterministically, leaving toast and transport timers alone.
+   await new Promise(setImmediate);
+   for(const delay of [220,450])for(const [id,item] of timers)if(item.delay===delay){timers.delete(id);await item.callback();}
+  }};
+}
+test('failed frame verification survives style changes, queued edits and generation until Retry restores original frames',async()=>{
+ const t=restoreEditor(),{app,d,project}=t;
+ try{
+  assert.equal(await app.selectProject(project),false);
+  // Programmatic clicks also exercise the handlers in environments without inert support.
+  const previous=JSON.stringify(app.state.settings);
+  d.querySelector('[data-style]:not([data-style="festival"])').click();
+  const intensity=d.getElementById('intensity');
+  intensity.value='0.4';intensity.dispatchEvent(new t.w.Event('input',{bubbles:true}));
+  await t.flush();
+  assert.equal(JSON.stringify(app.state.settings),previous);assert.equal(app.state.history.length,0);
+  assert.deepEqual(t.writes,[]);assert.equal(t.generated,0);assert.equal(app.state.saveBlocked,true);
+  assert.equal(d.querySelector('.controls-column').inert,true);assert.equal(d.getElementById('generate').disabled,true);
+  await assert.rejects(app.commitChannelSettings({seed:42}),/reopen|retry/i);
+  await app.generate();await app.regenerate();await app.saveProject();await t.flush();
+  assert.equal(t.started,0);assert.equal(t.generated,0);assert.deepEqual(t.writes,[]);
+  const retry=d.getElementById('quickAction');assert.match(retry.textContent,/retry/i);assert.equal(retry.disabled,false);
+  t.recover();retry.click();await t.flush();
+  assert.deepEqual(t.restores,['original','original']);assert.equal(app.state.saveBlocked,false);
+  assert.equal(d.getElementById('toast').textContent,'Your saved show is open.');
+  assert.equal(d.getElementById('toast').classList.contains('error'),false);
+  assert.equal(d.querySelector('.controls-column').inert,false);assert.equal(d.getElementById('generate').disabled,false);
+  assert.equal(t.writes.length,1);assert.equal(t.writes[0].compiled.frameData,'original');assert.equal(t.writes[0].settings.style,'festival');
+  await app.commitChannelSettings({seed:42});await t.flush();
+  assert.equal(t.generated,1);assert.equal(t.writes.at(-1).settings.seed,42);
+ }finally{t.close();}
+});
+test('native ready events announce success only after verification and leave a new import usable after failure',async()=>{
+ const t=restoreEditor(),{app,d,project,w}=t;
+ try{
+  const toast=d.getElementById('toast');
+  w.onNativeEvent('projectReady',project);const earlyMessage=toast.textContent;
+  await t.flush();assert.doesNotMatch(earlyMessage,/Project ready/);
+  assert.match(toast.textContent,/Frame verification failed/);assert.deepEqual(t.writes,[]);
+  w.onNativeEvent('imported',{id:'new',name:'New',duration:1,audioUrl:'new.wav'});await t.flush();
+  assert.equal(app.state.project.id,'new');assert.equal(app.state.saveBlocked,false);assert.match(toast.textContent,/Music imported/);
+  assert.deepEqual(t.writes.map(record=>record.projectId),['new']);
+  t.recover();w.onNativeEvent('projectReady',project);await t.flush();
+  assert.match(toast.textContent,/Project ready/);assert.equal(t.writes.at(-1).compiled.frameData,'original');
+ }finally{t.close();}
+});
+test('Retry for a pending background completion cannot bypass native restore verification',async()=>{
+ const t=restoreEditor(),{app,d,project,w}=t;
+ try{
+  assert.equal(await app.selectProject(project),false);
+  const job={id:'completed-job',state:'completed',projectId:project.id},attempts=[];
+  app.state.backgroundJob=job;app.state.backgroundSyncPending=true;
+  w.Android.getAnalysisStatus=()=>JSON.stringify(job);
+  w.Android.beginCompletedRestore=id=>{attempts.push(id);return false;};
+  t.recover();d.getElementById('quickAction').click();await t.flush();
+  assert.deepEqual(attempts,[job.id]);assert.deepEqual(t.restores,['original']);
+  assert.equal(app.state.saveBlocked,true);assert.equal(app.state.backgroundSyncPending,true);
+  assert.equal(w.localStorage.getItem('lightforge-background-ack'),null);assert.deepEqual(t.writes,[]);
+ }finally{t.close();}
+});
 test('project opening cannot adopt after an unrelated operation starts during save',async()=>{
  const saved=deferred(),t=selectionHarness({saveProject:()=>saved.promise});t.state.project={id:'old'};
  const pending=t.open();t.state.busy=true;saved.resolve(true);assert.equal(await pending,false);assert.equal(t.state.project.id,'old');

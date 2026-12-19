@@ -217,8 +217,8 @@ async function selectProject(project,isNew=false,{navigate=true,restoreLease=nul
  abandonAudition();audio.pause();clearTimeout(regenTimer);if(project.audioUrl)project.audioUrl=new URL(project.audioUrl,location.href).href;if(project.analysisUrl)project.analysisUrl=new URL(project.analysisUrl,location.href).href;if(project.previewUrl)project.previewUrl=new URL(project.previewUrl,location.href).href;
  state.project=project;state.saveBlocked=false;state.loadingProject=true;state.music=null;state.show=null;state.compiled=null;state.exportHeader=null;state.history=[];state.future=[];state.renderedSettingsKey=null;state.showMusic=null;state.editing=null;state.needAnalysis=false;state.analysisExecutionMode='resume';lastSection=-1;
  $('results').hidden=true;$('validationCard').hidden=true;$('sectionEditor').hidden=true;$('noShowOverlay').hidden=false;$('emptyCard').hidden=true;$('workingStudio').hidden=false;
- document.querySelector('.controls-column').inert=true;
  text($('trackTitle'),project.name||'Untitled show');text($('trackMeta'),isNew?'Audio ready':'Opening saved project…');text($('totalTime'),formatTime(project.duration));$('seek').max=project.duration||1;audio.src=project.previewUrl||project.audioUrl||'';if(navigate)nav('studio');else resizeCanvases();updateButtons();
+ const previousSettings=state.settings;
  try{let saved=restoreSaved;
   if(!isNew&&restoreSaved===undefined){if(project.browser){const blob=await dbGet('audio',id);if(!current())return;if(!blob)throw Error('The saved audio is unavailable. Restore a backup or import the song again.');if(project.audioUrl?.startsWith('blob:'))URL.revokeObjectURL(project.audioUrl);project.audioUrl=URL.createObjectURL(blob);audio.src=project.audioUrl;saved=await dbGet('projects',id);if(!current())return false;if(!saved&&project.hasShow)throw Error('The saved arrangement is unavailable. Retry opening it or restore a backup.');
    }else if(project.projectUrl){const controller=new AbortController();state.projectReadAbort=controller;try{saved=await readSavedProject(project.projectUrl,controller);}finally{if(state.projectReadAbort===controller)state.projectReadAbort=null;}if(!current())return false;}}
@@ -235,14 +235,24 @@ async function selectProject(project,isNew=false,{navigate=true,restoreLease=nul
   }else if(state.compiled){
    throw Error('The saved arrangement is missing its music analysis. Restore a project backup.');
   }else{renderFrame(0);drawWave();}
-  state.loadingProject=false;document.querySelector('.controls-column').inert=false;text($('trackMeta'),`${formatTime(project.duration)} · ${project.previewSampleRate===22050?'Long-track mono preview · Stereo export':'44.1 kHz stereo · On this device'}`);syncControls();
+  state.loadingProject=false;text($('trackMeta'),`${formatTime(project.duration)} · ${project.previewSampleRate===22050?'Long-track mono preview · Stereo export':'44.1 kHz stereo · On this device'}`);syncControls();
   scheduleSave();await refreshAuditionAvailability({force:true});return current()&&!state.saveBlocked;
- }catch(e){diagnostics?.log('error','operation',e);if(!current())return;state.saveBlocked=true;state.loadingProject=false;document.querySelector('.controls-column').inert=false;syncControls();updateButtons();renderFrame(0);text($('trackMeta'),'Project could not be opened · Saved work kept');if(restoreLease)throw e;toast((e.message||'The saved project could not be opened.')+' Your saved work has not been replaced.',true);return false;}
+ }catch(e){
+  diagnostics?.log('error','operation',e);if(!current())return false;
+  // Keep the selection for retry, but never use unverified inputs to compose
+  // a replacement. Only opening a project again can release the write block.
+  state.saveBlocked=true;state.loadingProject=false;state.settings=previousSettings;
+  state.music=null;state.compiled=null;state.show=null;state.exportHeader=null;state.showMusic=null;state.renderedSettingsKey=null;state.needAnalysis=false;
+  $('results').hidden=true;$('validationCard').hidden=true;
+  syncControls();renderFrame(0);drawWave();text($('trackMeta'),'Project could not be opened · Saved work kept');
+  if(restoreLease)throw e;
+  toast((e.message||'The saved project could not be opened.')+' Your saved work has not been replaced.',true);return false;
+ }
 }
 
-function currentShowMatches(){return !!state.show&&!state.needAnalysis&&state.showMusic===state.music&&state.renderedSettingsKey===JSON.stringify(state.settings);}
+function currentShowMatches(){return !state.saveBlocked&&!!state.show&&!state.needAnalysis&&state.showMusic===state.music&&state.renderedSettingsKey===JSON.stringify(state.settings);}
 function projectJson(){return {version:1,name:state.project?.name,projectId:state.project?.id,updatedAt:Date.now(),settings:state.settings,music:state.music,needAnalysis:state.needAnalysis,compiled:currentShowMatches()?state.compiled:null,provenance:{app:LightForgeVersion.name,planner:state.show?.version||null,profile:VehicleProfile.version,analysis:state.music?.analysisVersion||null,model:state.music?.engine||null,frameSHA256:currentShowMatches()?state.compiled?.sha256:null}};}
-function scheduleSave(){clearTimeout(saveTimer);saveTimer=setTimeout(saveProject,450);try{localStorage.setItem('lightforge-settings',JSON.stringify(state.settings));}catch{}}
+function scheduleSave(){clearTimeout(saveTimer);if(state.saveBlocked)return;saveTimer=setTimeout(saveProject,450);try{localStorage.setItem('lightforge-settings',JSON.stringify(state.settings));}catch{}}
 async function saveProject(){if(state.deletingProjectId&&state.project?.id===state.deletingProjectId)return true;if(backgroundActive(state.backgroundJob)||state.backgroundSyncPending)return true;if(!state.project||state.loadingProject)return false;if(state.saveBlocked)return true;const project=state.project,body={...projectJson(),settings:clone(state.settings)},marker={id:state.project.id,name:state.project.name,settings:JSON.stringify(state.settings),music:state.music,compiled:body.compiled,needAnalysis:state.needAnalysis};if(state.lastSaved&&Object.keys(marker).every(k=>state.lastSaved[k]===marker[k]))return true;try{localStorage.setItem('lightforge-last-project',project.id);if(native()){const saved=bridge('saveProject',project.id,JSON.stringify(body));if(saved!==true&&saved!=='true')throw new Error('The device could not save this project. Free some storage and try again.');}else await dbPut('projects',project.id,body);const p=state.projects.find(p=>p.id===project.id);if(p){p.hasShow=!!body.music;p.style=body.settings.style;p.updatedAt=body.updatedAt;}if(!native())localStorage.setItem('lightforge-projects',JSON.stringify(state.projects));state.lastSaved=marker;state.lastSave=Date.now();document.dispatchEvent(new CustomEvent('lightforge:saved'));return true;}catch(e){toast('This project could not be saved: '+e.message,true);return false;}}
 
 function captureSnapshot(){const retainFrames=!state.show||state.show.frames.byteLength<=16*1024*1024;return {projectId:state.project?.id,settings:clone(state.settings),music:state.music,show:retainFrames?state.show:null,compiled:currentShowMatches()?state.compiled:null,exportHeader:state.exportHeader,needAnalysis:state.needAnalysis,renderedSettingsKey:state.renderedSettingsKey,showMusic:state.showMusic};}
@@ -250,6 +260,7 @@ function trimHistory(list){let bytes=0;const seen=new Set();for(let i=list.lengt
 function snapshot(){state.history.push(captureSnapshot());trimHistory(state.history);state.future=[];$('undo').disabled=false;}
 async function restoreSnapshot(saved,{recordHistory=true}={}){
  if(!saved||saved.projectId!==state.project?.id)throw Error('This version belongs to another project.');
+ if(state.saveBlocked)throw Error('Reopen this show before editing it.');
  if(state.busy||state.loadingProject)throw Error('Wait for the current operation to finish.');
  if(recordHistory)snapshot();state.compileAbort?.abort();state.compileId++;state.composing=false;
  state.settings=mergeSettings(clone(saved.settings));state.music=saved.music;state.needAnalysis=!!saved.needAnalysis;state.show=saved.show;state.compiled=saved.compiled;state.exportHeader=saved.exportHeader;state.renderedSettingsKey=saved.renderedSettingsKey;state.showMusic=saved.showMusic;
@@ -260,6 +271,7 @@ async function redo(){if(!state.future.length||state.busy||state.loadingProject)
 function syncControls(){const s=state.settings;document.querySelectorAll('[data-style]').forEach(b=>{b.classList.toggle('selected',b.dataset.style===s.style);b.setAttribute('aria-checked',String(b.dataset.style===s.style));});document.querySelectorAll('[data-dance]').forEach(b=>{b.classList.toggle('selected',b.dataset.dance===s.dance);b.setAttribute('aria-checked',String(b.dataset.dance===s.dance));});for(const id of ['intensity','stepMs','sensitivity','beatDivision','offsetMs','palette'])$(id).value=s[id];$('bpmOverride').value=s.bpmOverride||'';$('optionalFog').checked=!!s.optionalFog;const expression=$('musicalExpression');if(expression){expression.checked=musicalExpressionKeys.every(key=>s[key]===true);expression.indeterminate=musicalExpressionKeys.some(key=>s[key]===true)&&!expression.checked;}document.querySelectorAll('[data-feature]').forEach(el=>el.checked=!!s.enabled[el.dataset.feature]);text($('intensityValue'),Math.round(s.intensity*100)+'%');text($('sensitivityValue'),Math.round(s.sensitivity*100)+'%');text($('danceHelp'),s.dance==='off'?'Keep the rhythm in the lights. Powered closures stay still.':s.dance==='balanced'?'Musical gestures with room to breathe between the big moments.':'Coordinated window, mirror, trunk and charge-port moves at musical peaks.');document.querySelectorAll('input[type=range]:not(#seek)').forEach(updateRangeFill);$('undo').disabled=!state.history.length;updateButtons();}
 function updateRangeFill(el){el.style.setProperty('--fill',100*(Number(el.value)-Number(el.min))/(Number(el.max)-Number(el.min))+'%');}
 function settingsChanged(needsAnalysis=false){
+ if(state.saveBlocked||state.loadingProject)return;
  state.compileAbort?.abort();state.compileId++;state.composing=false;clearTimeout(regenTimer);
  if(needsAnalysis){state.needAnalysis=true;state.analysisExecutionMode='fresh';}syncControls();scheduleSave();
  if(state.music&&!needsAnalysis&&!state.needAnalysis){state.composing=true;updateButtons();regenTimer=setTimeout(()=>regenerate(),220);}
@@ -267,12 +279,15 @@ function settingsChanged(needsAnalysis=false){
 }
 function updateButtons(){
  const has=!!state.show,waiting=state.busy||state.loadingProject||state.composing||state.auditionLoading,ready=currentShowMatches()&&state.show.validation?.valid;
- $('generate').disabled=!state.project||waiting;text($('quickAction'),state.composing?'Updating your show…':ready?'Export USB-ready show':state.needAnalysis?'Analyze & recreate':'Create my light show');
- $('quickAction').classList.toggle('export',!!ready);$('quickAction').disabled=waiting;
+ const locked=state.loadingProject||state.saveBlocked;
+ document.querySelector('.controls-column').inert=locked;$('quickTune').disabled=locked;
+ $('generate').disabled=!state.project||waiting||state.saveBlocked;text($('quickAction'),state.saveBlocked?'Retry opening show':state.composing?'Updating your show…':ready?'Export USB-ready show':state.needAnalysis?'Analyze & recreate':'Create my light show');
+ $('quickAction').classList.toggle('export',!!ready);$('quickAction').disabled=waiting||!!(state.saveBlocked&&state.backgroundApplying);
  text($('generate').querySelector('span'),state.needAnalysis?'Analyze & recreate':has?'Recreate light show':'Create my light show');$('play').disabled=!state.project||state.loadingProject||state.auditionLoading;$('seek').disabled=state.auditionLoading;$('backBeat').disabled=state.auditionLoading;$('forwardBeat').disabled=state.auditionLoading;
  $('undo').disabled=!state.history.length||state.busy||state.loadingProject;if($('redo'))$('redo').disabled=!state.future.length||state.busy||state.loadingProject;
  $('export').disabled=waiting||!ready;$('noShowOverlay').hidden=has;
- if(!state.needAnalysis)text($('generationHint'),state.composing?'Updating the arrangement in the background…':state.music&&(state.music.analysisVersion||1)<6?'Your saved arrangement is preserved. Re-analyze for GAME Large singing transcription and studio source separation.':has?'Tweak a setting to update the preview. Your show saves automatically.':'On-device music analysis. No subscription. No uploads.');
+ if(state.saveBlocked)text($('generationHint'),'Retry opening this show before making edits.');
+ else if(!state.needAnalysis)text($('generationHint'),state.composing?'Updating the arrangement in the background…':state.music&&(state.music.analysisVersion||1)<6?'Your saved arrangement is preserved. Re-analyze for GAME Large singing transcription and studio source separation.':has?'Tweak a setting to update the preview. Your show saves automatically.':'On-device music analysis. No subscription. No uploads.');
  document.dispatchEvent(new CustomEvent('lightforge:changed'));
 }
 function elapsedLabel(milliseconds){
@@ -569,7 +584,7 @@ async function startBackgroundGeneration(){
  await handleBackgroundJob(job);
 }
 async function generate(){
- stopInspection();if(!state.project||state.busy||state.loadingProject)return;
+ stopInspection();if(!state.project||state.busy||state.loadingProject||state.saveBlocked)return;
  if(!window.MusicAnalyzer||!window.ShowCompiler){toast('The show tools are still loading. Try again in a moment.',true);return;}
  clearTimeout(regenTimer);state.compileAbort?.abort();state.compileId++;state.composing=false;
  if(backgroundSupported()){await startBackgroundGeneration();return;}
@@ -593,9 +608,9 @@ function presentShow(){
  const show=state.show;if(!show)return;const music=state.music||{},rhythm=show.choreography?.rhythm;
  $('results').hidden=false;$('noShowOverlay').hidden=true;const bpm=Number(rhythm?.bpm??music.bpm);text($('bpmStat'),Number.isFinite(bpm)&&bpm>0?bpm.toFixed(1):'—');text($('beatStat'),bpm>0?Math.round(60000/bpm)+' ms':'—');text($('sectionStat'),show.sections?.length||music.sections?.length||0);text($('frameStat'),show.stepMs);text($('previewBadge'),music.engine?.neural?'NEURAL BEATS · LIVE':'LIVE PREVIEW');renderSections();renderValidation();renderFrame(audio.currentTime||0);drawWave();updateButtons();
 }
-function adoptShow(result,music,settings){state.saveBlocked=false;state.show=result.show;state.compiled=result.compiled;state.exportHeader=result.header;state.showMusic=music;state.renderedSettingsKey=JSON.stringify(settings);presentShow();refreshAuditionAvailability().catch(()=>{});}
+function adoptShow(result,music,settings){state.show=result.show;state.compiled=result.compiled;state.exportHeader=result.header;state.showMusic=music;state.renderedSettingsKey=JSON.stringify(settings);presentShow();refreshAuditionAvailability().catch(()=>{});}
 async function regenerate({save=true,preparedShow=null,restoreCompiled=null,restoreLease=null}={}){
- if(!state.music||!window.ShowCompiler)return null;clearTimeout(regenTimer);state.compileAbort?.abort();const controller=new AbortController(),ticket=++state.compileId,projectId=state.project?.id;
+ if(state.saveBlocked||!state.music||!window.ShowCompiler)return null;clearTimeout(regenTimer);state.compileAbort?.abort();const controller=new AbortController(),ticket=++state.compileId,projectId=state.project?.id;
  state.compileAbort=controller;state.composing=true;updateButtons();
  try{
   const music=alignedMusic(state.music),settings=clone(state.settings);let result;
@@ -639,7 +654,7 @@ function finishProjectDeletion(id){
   stopInspection();abandonAudition();audio.pause();audio.removeAttribute('src');audio.load();
   for(const url of new Set([project.audioUrl,project.previewUrl]))if(url?.startsWith('blob:'))URL.revokeObjectURL(url);
   state.loadingProject=false;state.project=null;state.music=null;state.show=null;state.compiled=null;state.exportHeader=null;state.history=[];state.future=[];state.lastSaved=null;state.saveBlocked=false;
-  $('workingStudio').hidden=true;$('emptyCard').hidden=false;document.querySelector('.controls-column').inert=false;
+  $('workingStudio').hidden=true;$('emptyCard').hidden=false;
  }else if(removed?.audioUrl?.startsWith('blob:'))URL.revokeObjectURL(removed.audioUrl);
  try{if(localStorage.getItem('lightforge-last-project')===id)localStorage.removeItem('lightforge-last-project');}catch{}
  renderProjects();updateButtons();
@@ -660,7 +675,7 @@ async function deleteProject(p){
    state.selectionRequest=(state.selectionRequest||0)+1;state.selection++;
    state.projectReadAbort?.abort();state.projectReadAbort=null;
    state.compileAbort?.abort();state.compileId++;state.compileAbort=null;state.composing=false;clearTimeout(regenTimer);
-   if(state.loadingProject){state.loadingProject=false;state.saveBlocked=true;document.querySelector('.controls-column').inert=false;}
+   if(state.loadingProject){state.loadingProject=false;state.saveBlocked=true;}
   }
   if(pendingSave)await pendingSave;clearTimeout(saveTimer);
   if(job!==state.job){if(state.deletingProjectId===p.id)state.deletingProjectId=null;return;}
@@ -723,7 +738,7 @@ $('newProject').onclick=openAudioPicker;$('restoreBackup').onclick=()=>{if(!nati
 function safeName(name){return String(name||'My_Show').replace(/[^a-zA-Z0-9_-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,70)||'My_Show';}
 function zipStored(files){const encoder=new TextEncoder(),table=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xedb88320^(c>>>1):c>>>1;table[n]=c>>>0;}const crc=data=>{let c=0xffffffff;for(const b of data)c=table[(c^b)&255]^(c>>>8);return(c^0xffffffff)>>>0;};const local=[],central=[];let offset=0,centralSize=0;for(const [name,data] of files){const n=encoder.encode(name),sum=crc(data),h=new Uint8Array(30+n.length),v=new DataView(h.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,0x800,true);v.setUint32(14,sum,true);v.setUint32(18,data.length,true);v.setUint32(22,data.length,true);v.setUint16(26,n.length,true);h.set(n,30);local.push(h,data);const c=new Uint8Array(46+n.length),cv=new DataView(c.buffer);cv.setUint32(0,0x02014b50,true);cv.setUint16(4,20,true);cv.setUint16(6,20,true);cv.setUint16(8,0x800,true);cv.setUint32(16,sum,true);cv.setUint32(20,data.length,true);cv.setUint32(24,data.length,true);cv.setUint16(28,n.length,true);cv.setUint32(42,offset,true);c.set(n,46);central.push(c);centralSize+=c.length;offset+=h.length+data.length;}const end=new Uint8Array(22),ev=new DataView(end.buffer);ev.setUint32(0,0x06054b50,true);ev.setUint16(8,files.length,true);ev.setUint16(10,files.length,true);ev.setUint32(12,centralSize,true);ev.setUint32(16,offset,true);return new Blob([...local,...central,end],{type:'application/zip'});}
 function exported(data){state.pendingExport=null;state.acceptProgress=false;endBusy();state.exportId=data.id||data.exportId||state.exportId;text($('exportName'),data.name||'Your light show ZIP');$('shareExport').hidden=!native();$('exportSuccess').hidden=false;}
-function resetStudio(){snapshot();state.settings=clone(defaults);state.needAnalysis=!!state.music;settingsChanged(true);toast('Recommended settings restored.');}
+function resetStudio(){if(state.loadingProject||state.saveBlocked)return;snapshot();state.settings=clone(defaults);state.needAnalysis=!!state.music;settingsChanged(true);toast('Recommended settings restored.');}
 function canvasSize(canvas){const rect=canvas.getBoundingClientRect(),ratio=Math.min(window.devicePixelRatio||1,2);if(!rect.width||!rect.height)return null;const w=Math.round(rect.width*ratio),h=Math.round(rect.height*ratio);if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}return {ctx:canvas.getContext('2d'),w:rect.width,h:rect.height,ratio};}
 function resizeCanvases(){if(previewPaused||document.hidden)return;renderFrame(audio.currentTime||0);drawWave();}
 function rounded(ctx,x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
@@ -751,7 +766,15 @@ function drawWave(){const can=canvasSize($('waveCanvas'));if(!can)return;const {
 function tick(ts){frameRequest=0;if(previewPaused||document.hidden)return;if(ts-lastDraw>=15&&state.view==='studio'&&state.project){const time=audio.currentTime||0;if(state.soloPreview||time!==renderedTime||state.show!==renderedShow){lastDraw=ts;renderFrame(time);drawWave();}}frameRequest=requestAnimationFrame(tick);}
 function togglePlay(){stopInspection();if(!state.project)return;if(audio.paused)audio.play().catch(e=>toast('Audio playback could not start: '+e.message,true));else audio.pause();}
 function updatePlay(){const playing=!audio.paused;$('play').innerHTML=playing?'<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>':'<svg viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></svg>';$('play').setAttribute('aria-label',playing?'Pause preview':'Play preview');}
-window.onNativeEvent=(type,payload)=>{if(diagnostics?.handleNativeEvent(type,payload))return;const data=parse(payload,{});if(type==='analysisJob'){handleBackgroundJob(data);return;}if(type==='deviceCapabilities'){renderDeviceCapabilities(data);return;}if(type==='progress'){if(state.abort)return;if(!state.busy&&!state.acceptProgress)return;if(!state.busy)beginBusy('Bringing your music in','Preparing the audio file.');setProgress(data);}else if(type==='imported'){state.acceptProgress=false;endBusy();const p=data.project||data;const existing=state.projects.findIndex(x=>x.id===p.id);if(existing>=0)state.projects[existing]=p;else state.projects.unshift(p);selectProject(p,true);toast('Music imported. Choose your style and create.');}else if(type==='error'){if(state.abort){toast(data.message||'A device action could not be completed.',true);return;}if(state.pendingProjectAction?.kind==='delete')state.deletingProjectId=null;state.pendingProjectAction=null;state.acceptProgress=false;endBusy();toast(data.message||'The device action could not be completed.',true);}else if(type==='exportRecovery'){state.pendingExport=data.pendingExport??data;state.acceptProgress=false;endBusy();updateButtons();}else if(type==='exported')exported(data);else if(type==='projects')applyBootstrap(data);else if(type==='projectReady'){state.pendingProjectAction=null;state.acceptProgress=false;endBusy();const p=data.project||data;const i=state.projects.findIndex(x=>x.id===p.id);if(i>=0)state.projects[i]=p;else state.projects.unshift(p);selectProject(p,false);toast('Project ready. Your music and edits are restored.');}else if(type==='cancelled'||type==='canceled'){if(state.abort)return;state.acceptProgress=false;endBusy();toast('Canceled. Your saved work is still here.');}};
+async function openNativeProject(project,isNew){
+ if(!isNew)state.pendingProjectAction=null;
+ state.acceptProgress=false;endBusy();
+ const job=state.job,index=state.projects.findIndex(p=>p.id===project.id);
+ if(index>=0)state.projects[index]=project;else state.projects.unshift(project);
+ const opened=await selectProject(project,isNew);
+ if(opened&&state.job===job&&state.project===project)toast(isNew?'Music imported. Choose your style and create.':'Project ready. Your music and edits are restored.');
+}
+window.onNativeEvent=(type,payload)=>{if(diagnostics?.handleNativeEvent(type,payload))return;const data=parse(payload,{});if(type==='analysisJob'){handleBackgroundJob(data);return;}if(type==='deviceCapabilities'){renderDeviceCapabilities(data);return;}if(type==='progress'){if(state.abort)return;if(!state.busy&&!state.acceptProgress)return;if(!state.busy)beginBusy('Bringing your music in','Preparing the audio file.');setProgress(data);}else if(type==='imported'||type==='projectReady'){return openNativeProject(data.project||data,type==='imported');}else if(type==='error'){if(state.abort){toast(data.message||'A device action could not be completed.',true);return;}if(state.pendingProjectAction?.kind==='delete')state.deletingProjectId=null;state.pendingProjectAction=null;state.acceptProgress=false;endBusy();toast(data.message||'The device action could not be completed.',true);}else if(type==='exportRecovery'){state.pendingExport=data.pendingExport??data;state.acceptProgress=false;endBusy();updateButtons();}else if(type==='exported')exported(data);else if(type==='projects')applyBootstrap(data);else if(type==='cancelled'||type==='canceled'){if(state.abort)return;state.acceptProgress=false;endBusy();toast('Canceled. Your saved work is still here.');}};
 
 let editQueue=Promise.resolve();
 function commitChannelSettings(patch){const copied=clone(patch),projectId=state.project?.id;const apply=()=>{if(projectId!==state.project?.id)throw Error('The project changed before this edit was applied.');return applyChannelSettings(copied);};const task=editQueue.then(apply,apply);editQueue=task.catch(()=>{});return task;}
@@ -784,6 +807,7 @@ function enrichCompletedMusicalEvidence(music,settings){
  }catch(_){return null;}
 }
 async function applyChannelSettings(patch){
+ if(state.saveBlocked)throw new Error('Reopen this show before editing it.');
  if(state.busy||state.loadingProject)throw new Error('Wait for the current operation to finish.');
  const next=mergeSettings(clone({...state.settings,...patch}));if(JSON.stringify(next)===JSON.stringify(state.settings))return true;let needsAnalysis=['analysisQuality','bpmOverride','sensitivity'].some(k=>next[k]!==state.settings[k]);
  const expressionChanged=['vocalSemanticEnrichment','recurrenceAnalysis'].some(k=>next[k]===true&&state.settings[k]!==true);
@@ -814,7 +838,24 @@ function startInspection(output,value,rgb){
  state.soloPreview={show,name:output.name,started:performance.now(),offset,duration};$('noShowOverlay').hidden=true;vehiclePreview.setView(output.camera);renderFrame(audio.currentTime||0);document.dispatchEvent(new CustomEvent('lightforge:inspection'));
 }
 $('pickAudio').onclick=$('changeAudio').onclick=openAudioPicker;$('browserFile').onchange=e=>{importBrowser(e.target.files[0]);e.target.value='';};$('loadDemo').onclick=async()=>{if(native()){state.acceptProgress=true;bridge('loadDemo');return;}try{const response=await fetch('demo/glass-castle.wav');if(!response.ok)throw new Error('The demo file is unavailable.');await importBrowser(new File([await response.blob()],'Glass Castle — demo excerpt.wav',{type:'audio/wav'}));}catch(e){toast(e.message,true);}};
-$('quickAction').onclick=()=>currentShowMatches()?exportShow():generate();$('quickTune').onclick=()=>document.querySelector('.controls-column').scrollIntoView({behavior:'smooth',block:'start'});$('generate').onclick=generate;$('play').onclick=togglePlay;$('backBeat').onclick=()=>audio.currentTime=Math.max(0,audio.currentTime-10);$('forwardBeat').onclick=()=>audio.currentTime=Math.min(audio.duration||0,audio.currentTime+10);$('mute').onclick=()=>{audio.muted=!audio.muted;$('mute').style.opacity=audio.muted?'.4':'1';$('mute').setAttribute('aria-label',audio.muted?'Unmute audio':'Mute audio');};$('seek').oninput=e=>{stopInspection();audio.currentTime=Number(e.target.value);renderFrame(audio.currentTime);drawWave();};audio.onplay=audio.onpause=audio.onended=()=>{updatePlay();renderFrame(audio.currentTime||0);};audio.onseeked=()=>{renderFrame(audio.currentTime||0);drawWave();};audio.onloadedmetadata=()=>{if(state.project){const duration=Number.isFinite(audio.duration)&&audio.duration>0?audio.duration:state.project.duration;$('seek').max=duration||1;text($('totalTime'),formatTime(duration));}};audio.onerror=()=>{if(!state.auditionLoading&&state.project&&audio.src)toast('This project’s audio could not be opened. Try selecting the song again.',true);};
+// Inert blocks normal user input. Also reject queued or scripted edits before
+// the individual handlers mutate settings or record an undo snapshot.
+function blockUnverifiedEdit(event){
+ if(!state.loadingProject&&!state.saveBlocked)return;
+ event.preventDefault();event.stopImmediatePropagation();
+}
+for(const type of ['pointerdown','keydown','click','change','input']){
+ document.querySelector('.controls-column').addEventListener(type,blockUnverifiedEdit,true);
+}
+$('quickAction').onclick=async()=>{
+ if(!state.saveBlocked)return currentShowMatches()?exportShow():generate();
+ if(state.busy||state.loadingProject||state.backgroundApplying)return;
+ // Completed jobs must retry through their native verification and ACK path.
+ if(state.backgroundSyncPending&&state.backgroundJob?.projectId===state.project?.id)return pollBackgroundJob();
+ const project=state.project,job=state.job;
+ if(await selectProject(project)&&state.job===job&&state.project===project)toast('Your saved show is open.');
+};
+$('quickTune').onclick=()=>document.querySelector('.controls-column').scrollIntoView({behavior:'smooth',block:'start'});$('generate').onclick=generate;$('play').onclick=togglePlay;$('backBeat').onclick=()=>audio.currentTime=Math.max(0,audio.currentTime-10);$('forwardBeat').onclick=()=>audio.currentTime=Math.min(audio.duration||0,audio.currentTime+10);$('mute').onclick=()=>{audio.muted=!audio.muted;$('mute').style.opacity=audio.muted?'.4':'1';$('mute').setAttribute('aria-label',audio.muted?'Unmute audio':'Mute audio');};$('seek').oninput=e=>{stopInspection();audio.currentTime=Number(e.target.value);renderFrame(audio.currentTime);drawWave();};audio.onplay=audio.onpause=audio.onended=()=>{updatePlay();renderFrame(audio.currentTime||0);};audio.onseeked=()=>{renderFrame(audio.currentTime||0);drawWave();};audio.onloadedmetadata=()=>{if(state.project){const duration=Number.isFinite(audio.duration)&&audio.duration>0?audio.duration:state.project.duration;$('seek').max=duration||1;text($('totalTime'),formatTime(duration));}};audio.onerror=()=>{if(!state.auditionLoading&&state.project&&audio.src)toast('This project’s audio could not be opened. Try selecting the song again.',true);};
 $('cancelWork').onclick=()=>{diagnostics?.log('info','operation','Cancel requested');if(backgroundActive(state.backgroundJob)){bridge('cancelAnalysis',state.backgroundJob.id);$('cancelWork').disabled=true;text($('progressDetail'),'Cancelling background analysis…');return;}restoreAnalysisFallback();state.acceptProgress=false;state.job++;state.abort?.abort();state.compileAbort?.abort();state.compileId++;state.composing=false;clearTimeout(regenTimer);if(native())bridge('cancelWork');endBusy();updateButtons();toast('Canceled. Your saved work is still here.');};$('previewMode').onclick=()=>{state.previewMode=1-state.previewMode;document.querySelector('.preview-card').classList.toggle('expanded',!!state.previewMode);$('previewMode').setAttribute('aria-pressed',String(!!state.previewMode));text($('previewMode'),state.previewMode?'Reduce ↙':'Expand ↗');renderFrame(audio.currentTime);};document.querySelectorAll('[data-camera]').forEach(el=>el.onclick=()=>{vehiclePreview.setView(el.dataset.camera);renderFrame(audio.currentTime||0);});
 document.querySelectorAll('[data-navigate]').forEach(el=>el.onclick=()=>nav(el.dataset.navigate));document.querySelector('.wordmark').onclick=e=>{e.preventDefault();nav('studio');};document.querySelectorAll('[data-style]').forEach(el=>el.onclick=()=>{if(state.settings.style===el.dataset.style)return;snapshot();state.settings.style=el.dataset.style;settingsChanged();});document.querySelectorAll('[data-dance]').forEach(el=>el.onclick=()=>{if(state.settings.dance===el.dataset.dance)return;snapshot();state.settings.dance=el.dataset.dance;settingsChanged();});
 for(const id of ['intensity','sensitivity']){$(id).addEventListener('pointerdown',snapshot);$(id).addEventListener('keydown',e=>{if(['ArrowRight','ArrowLeft','ArrowUp','ArrowDown'].includes(e.key))snapshot();});$(id).oninput=()=>{state.settings[id]=Number($(id).value);settingsChanged(id==='sensitivity');};}
