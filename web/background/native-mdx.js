@@ -5,15 +5,13 @@
  const abortError=()=>new DOMException('Analysis cancelled','AbortError');
  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  function parse(raw){const value=JSON.parse(raw);if(value?.error)throw Error(value.error);return value;}
- function base64(bytes){
-  let encoded='';
-  for(let first=0;first<bytes.length;first+=RAW_CHUNK){
-   const last=Math.min(bytes.length,first+RAW_CHUNK),part=bytes.subarray(first,last);let text='';
-   // Keep the argument list small on WebView versions with a shallow JS stack.
-   for(let i=0;i<part.length;i+=8192)text+=String.fromCharCode(...part.subarray(i,Math.min(part.length,i+8192)));
-   encoded+=btoa(text);
-  }
-  return encoded;
+ function encode(bytes){
+  if(typeof bytes.toBase64==='function')return bytes.toBase64();
+  // Older WebViews need a binary string. Bound the argument list and avoid
+  // expanding every byte through a typed-array iterator.
+  let text='';
+  for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
+  return btoa(text);
  }
  function decodeAudio(buffer){
   if(buffer.byteLength!==INPUT_BYTES)throw Error('Native balanced audio is incomplete.');
@@ -49,21 +47,25 @@
      signal?.addEventListener('abort',cancel,{once:true});
      const bytes=new Uint8Array(encoded.buffer,encoded.byteOffset,encoded.byteLength);
      for(let first=0;first<bytes.length;first+=RAW_CHUNK){
-      if(signal?.aborted)throw abortError();
-      const state=parse(bridge.nativeMdxAppend(jobId,current,base64(bytes.subarray(first,Math.min(bytes.length,first+RAW_CHUNK)))));
+      if(signal?.aborted||released)throw abortError();
+      const state=parse(bridge.nativeMdxAppend(jobId,current,encode(bytes.subarray(first,first+RAW_CHUNK))));
       if(state.token!==current||state.state!=='uploading')throw Error(state.message||'Native balanced input upload stopped.');
       onProgress({progress:Math.max(0,Math.min(.25,Number(state.progress)||0)),message:state.message||'Sending balanced spectrum'});
      }
+     if(signal?.aborted||released)throw abortError();
      let state=parse(bridge.nativeMdxRun(jobId,current));
      if(state.token!==current)throw Error('Native balanced passage identity changed.');
      while(true){
-      if(signal?.aborted)throw abortError();
+      if(signal?.aborted||released)throw abortError();
       if(state.state==='completed'){
        const expected='https://appassets.androidplatform.net/background/native-mdx/'+current+'.bin';
        if(state.url!==expected)throw Error('Invalid native balanced audio response.');
        onProgress({progress:1,message:state.message||'Balanced MDX complete'});
-       const response=await fetch(state.url,{cache:'no-store'});if(!response.ok)throw Error('Native balanced audio could not be read.');
-       return decodeAudio(await response.arrayBuffer());
+       if(signal?.aborted||released)throw abortError();
+       const response=await fetch(state.url,{cache:'no-store',signal});if(!response.ok)throw Error('Native balanced audio could not be read.');
+       const output=await response.arrayBuffer();
+       if(signal?.aborted||released)throw abortError();
+       return decodeAudio(output);
       }
       if(state.state!=='running')throw Error(state.message||'Native balanced analysis stopped.');
       onProgress({progress:Math.max(.25,Math.min(.99,Number(state.progress)||0)),message:state.message||'Running balanced MDX'});
@@ -71,6 +73,7 @@
      }
     }catch(error){
      cancel();
+     if(signal?.aborted||released)throw abortError();
      if(error?.name==='AbortError')throw error;
      disabled=true;
      root.LightForgeDiagnostics?.log('warn','native-mdx-fallback',error);

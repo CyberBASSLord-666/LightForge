@@ -7,7 +7,13 @@
  const parse=raw=>{const value=JSON.parse(raw);if(!value||typeof value!=='object'||value.error)throw Error(value?.error||'Invalid native singing response.');return value;};
  function retirementError(){const error=Error('Native singing cleanup could not be confirmed. Restart LightForge before resuming analysis.');error.code='native-game-retirement-pending';return error;}
  function pack(pcm){const bytes=new Uint8Array(pcm.length*4),view=new DataView(bytes.buffer);for(let i=0;i<pcm.length;i++){if(!Number.isFinite(pcm[i]))throw Error('Singing input contains invalid samples.');view.setFloat32(i*4,pcm[i],true);}return bytes;}
- function encode(bytes){let text='';for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(text);}
+ function encode(bytes){
+  if(typeof bytes.toBase64==='function')return bytes.toBase64();
+  // Keep the fallback bounded on older WebViews, including the final partial chunk.
+  let text='';
+  for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
+  return btoa(text);
+ }
  function result(state,samples,language,seed){
   if(state.sampleRate!==RATE||state.samples!==samples||state.language!==language||state.seed!==seed||state.steps!==8||state.model!==MODEL||!Array.isArray(state.notes)||state.notes.length>1601)throw Error('Native singing result identity is invalid.');
   let end=0;const duration=samples/RATE;

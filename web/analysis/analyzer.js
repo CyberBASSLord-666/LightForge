@@ -41,6 +41,12 @@ function nativeRuntimeProfile(options,hasNative,hasMdx,hasGame){
  return validNativeProfile(profile)?profile:null;
 }
 function validAssetRecord(value){return !!value&&Number.isSafeInteger(value.bytes)&&value.bytes>0&&typeof value.sha256==='string'&&HEX_256.test(value.sha256);}
+// Each MDX pass returns over three million floats on the WebView thread.
+// Scan the exact view without a generic array callback per element.
+function allFinite(samples){
+ for(let i=0,n=samples.length;i<n;i++)if(!Number.isFinite(samples[i]))return false;
+ return true;
+}
 async function assetsFingerprint(signal){
  if(implementationAssets)return implementationAssets;
  const response=await fetch(new URL(ASSET_MANIFEST,base),{cache:'no-store',signal});
@@ -152,7 +158,7 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
     };
     Promise.resolve().then(()=>nativeMdx(new Float32Array(m.buffer),controller.signal,reportNative)).then(result=>{
      if(finished)return;nativeMdxActive=false;lastActivity=clock.now();
-     const valid=result instanceof Float32Array&&result.length===expectedFloats&&Array.prototype.every.call(result,Number.isFinite);
+     const valid=result instanceof Float32Array&&result.length===expectedFloats&&allFinite(result);
      if(!valid){worker.postMessage({type:'native-mdx-result',requestId:m.requestId,fallback:true});return;}
      // Transfer only a standalone full ArrayBuffer. Shared buffers and subviews
      // are copied so unrelated samples never cross the worker boundary.
@@ -165,7 +171,7 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
     const validPassage=passage=>passage&&Object.keys(passage).length===3&&passage.buffer instanceof ArrayBuffer&&passage.buffer.byteLength>=4&&passage.buffer.byteLength<=44100*16*4&&passage.buffer.byteLength%4===0&&[0,1,2,3,4].includes(passage.language)&&Number.isInteger(passage.seed)&&passage.seed>=0&&passage.seed<=0xffffffff;
     if(stage!=='voice'||!hasGame||typeof nativeGame.batch!=='function'||nativeGameActive||!Number.isSafeInteger(m.requestId)||!Array.isArray(m.passages)||m.passages.length!==2||!validPassage(m.passages[0])||!validPassage(m.passages[1])||m.passages[0].buffer===m.passages[1].buffer){end(new Error('Invalid native singing pair request.'));return;}
     const requests=m.passages.map(passage=>({pcm:new Float32Array(passage.buffer),language:passage.language,seed:passage.seed}));
-    if(requests.some(request=>!request.pcm.every(Number.isFinite))){end(new Error('Invalid native singing audio.'));return;}
+    if(requests.some(request=>!allFinite(request.pcm))){end(new Error('Invalid native singing audio.'));return;}
     nativeGameActive=true;let nativeProgress=-1,nativeMessage='';
     const reportNative=p=>{
      if(finished||!p||!Number.isFinite(p.progress))return;
@@ -180,7 +186,7 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
    }
    if(m.type==='native-game'){
     if(stage!=='voice'||!hasGame||nativeGameActive||!Number.isSafeInteger(m.requestId)||!(m.buffer instanceof ArrayBuffer)||m.buffer.byteLength<4||m.buffer.byteLength>44100*16*4||m.buffer.byteLength%4!==0||![0,1,2,3,4].includes(m.language)||!Number.isInteger(m.seed)||m.seed<0||m.seed>0xffffffff){end(new Error('Invalid native singing request.'));return;}
-    const pcm=new Float32Array(m.buffer);if(!pcm.every(Number.isFinite)){end(new Error('Invalid native singing audio.'));return;}
+    const pcm=new Float32Array(m.buffer);if(!allFinite(pcm)){end(new Error('Invalid native singing audio.'));return;}
     nativeGameActive=true;let nativeProgress=-1,nativeMessage='';
     const reportNative=p=>{
      if(finished||!p||!Number.isFinite(p.progress))return;

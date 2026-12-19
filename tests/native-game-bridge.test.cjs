@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const token='12345678-1234-1234-1234-123456789abc';
-function load(){const window={LightForgeDiagnostics:{log(){}}};vm.runInNewContext(fs.readFileSync(require.resolve('../web/background/native-game.js'),'utf8'),{window,DOMException,setTimeout,clearTimeout,btoa,Float32Array,Uint8Array,DataView,Number,JSON,Error});return window.LightForgeNativeGame;}
+function load(Bytes=Uint8Array){const window={LightForgeDiagnostics:{log(){}}};vm.runInNewContext(fs.readFileSync(require.resolve('../web/background/native-game.js'),'utf8'),{window,DOMException,setTimeout,clearTimeout,btoa,Float32Array,Uint8Array:Bytes,DataView,Number,JSON,Error});return window.LightForgeNativeGame;}
 function fixture(change={}){
  const seen={chunks:[],release:0,cancel:0,begin:0},settings={samples:44100,language:0,seed:2025},notes=[{start:.1,end:.8,midi:60.123456789}];let state='idle';
  const status=()=>({token,state,progress:.5,sampleRate:44100,...settings,steps:8,model:'game-large-1.0.3-lightforge-1',notes});
@@ -22,6 +22,21 @@ test('GAME bridge uploads finite PCM in bounded little-endian chunks and retains
  const bytes=Buffer.concat(f.seen.chunks);assert.equal(bytes.length,pcm.byteLength);assert.equal(bytes.readFloatLE(0),.125);assert.equal(bytes.readFloatLE(bytes.length-4),-.5);
  assert.deepEqual(f.settings,{samples:44100,language:3,seed:0xffffffff});assert.equal(predict.analysisCacheProfile,api.analysisCacheProfile);
  await predict.release();await assert.rejects(()=>predict(pcm,0,2025),/closed/);
+});
+for(const fast of [false,true])test('GAME '+(fast?'native':'legacy')+' Base64 handles an unaligned tail with exact padding',async()=>{
+ const lengths=[];
+ class Bytes extends Uint8Array{}
+ Object.defineProperty(Bytes.prototype,'toBase64',{value:fast?function(){lengths.push(this.length);return Buffer.from(this).toString('base64');}:undefined});
+ const f=fixture(),predict=load(Bytes).create(f.bridge,'job'),pcm=new Float32Array(49153);
+ for(let i=0;i<pcm.length;i++)pcm[i]=i/32768-1;
+ const notes=await predict(pcm,0,2025);
+ assert.equal(notes.length,1);
+ const expected=new Uint8Array(pcm.byteLength),view=new DataView(expected.buffer);
+ for(let i=0;i<pcm.length;i++)view.setFloat32(i*4,pcm[i],true);
+ assert.deepEqual(Buffer.concat(f.seen.chunks),Buffer.from(expected));
+ assert.deepEqual(f.seen.chunks.map(chunk=>chunk.length),[49152,49152,49152,49152,4]);
+ assert.deepEqual(lengths,fast?[49152,49152,49152,49152,4]:[]);
+ await predict.release();
 });
 test('GAME bridge refuses invalid PCM and settings before native allocation',async()=>{
  const f=fixture(),predict=load().create(f.bridge,'job');
