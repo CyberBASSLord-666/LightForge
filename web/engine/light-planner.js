@@ -90,10 +90,19 @@
     function spaceEntrances(routes,bass){
       const nextOnLamp=new Map();
       for(let i=routes.length-1;i>=0;i--){
-        const cue=routes[i],{p,ids}=cue;
+        const cue=routes[i],{p}=cue;
         if(!ctx.active(p.start))continue;
+        // Adjacent notes can alternate beams while sharing a brake accent.
+        // Drop only the optional brake if it alone needs recovery. Never
+        // split a bilateral gesture or relax the 100 ms hold + 80 ms rest.
+        if(bass&&cue.ids.length>1&&cue.ids.includes('brakes')){
+          const tooClose=id=>(nextOnLamp.get(id)??Infinity)-p.start<.10+.08-1e-9;
+          if(tooClose('brakes')&&!cue.ids.some(id=>id!=='brakes'&&tooClose(id))){
+            cue.ids=cue.ids.filter(id=>id!=='brakes');
+          }
+        }
         let next=Infinity;
-        for(const id of ids){
+        for(const id of cue.ids){
           next=Math.min(next,nextOnLamp.get(id)??Infinity);
           nextOnLamp.set(id,p.start);
         }

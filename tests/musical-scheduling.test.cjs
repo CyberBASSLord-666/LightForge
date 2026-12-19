@@ -266,3 +266,27 @@ test('estimated vocal accents use the same recovery clock and manual holds keep 
     for(const hold of holds)assert.deepEqual([hold.a,hold.b],[Math.round(start/step),Math.round(end/step)]);
   }
 });
+
+test('a shared brake accent cannot erase alternate bass beams 165 ms apart',()=>{
+  for(const stepMs of [15,20])for(const offsetMs of [-137,0,173]){
+    const m=music();
+    m.bassNotes=[{start:2.745,end:2.91,confidence:.85,strength:.81,midi:36},
+      {start:2.91,end:4.075,confidence:.91,strength:.83,midi:37}];
+    const settings={stepMs,offsetMs,dance:'off',bassFocus:.9};
+    const show=Engine.generate(m,settings);
+    assert.equal(show.validation.valid,true);
+    assert.equal(show.synchronization.roles.bass.matched,2);
+    const bass=show.lightEvents.filter(e=>e.role==='bass');
+    assert.deepEqual(bass.filter(e=>e.id==='brakes').map(e=>e.sourceStart),[2.91]);
+    for(const [i,channel] of [1,2].entries()){
+      const target=m.bassNotes[i].start+offsetMs/1000;
+      assert.ok(frameAttacks(show,channel).some(t=>Math.abs(t-target)<=stepMs/2000+1e-8));
+    }
+    // If both notes require the same lamp there is no independent attack.
+    const shared=Engine.generate(m,{...settings,outputEnabled:{'left-outer':false}});
+    assert.equal(shared.validation.valid,true);
+    assert.equal(shared.synchronization.roles.bass.matched,1);
+    assert.equal(shared.synchronization.roles.bass.selected,2);
+    assert.ok(shared.lightEvents.every(e=>e.id!=='left-outer'));
+  }
+});
