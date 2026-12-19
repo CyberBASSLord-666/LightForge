@@ -73,6 +73,12 @@ coexist. Undo/Redo includes these changes.
 corrections move them earlier; explicit cue times are not shifted. Individual
 output switches and cues keep final ownership.
 
+Open **Review → Show feedback** to listen around a missed voice or bass
+accent or a sampled dark passage. Tap a suggestion to set a rehearsal loop,
+then press Play. This replaces the previous loop and leaves your lighting
+and saved cues unchanged. A pause can be intentional. Feedback uses the
+current arrangement on your device and sends no audio or project data.
+
 **Review synchronization** compares selected targets against final lamp commands,
 including output edits, and reports seekable exceptions. It does not measure
 vocal-detection accuracy, human preference or physical Tesla latency. Its report
