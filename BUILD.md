@@ -171,7 +171,13 @@ the pool. The original passing result is indexed in [VALIDATION.md](VALIDATION.m
 Ordinary verification
 retains its existing runner routing: only protected-main pushes may select the
 already-authorized `vars.LIGHTFORGE_INFERENCE_RUNNER` label. The default
-`ubuntu-24.04` runner matches the reviewed fixture decoder setup. The existing `inference_runner` dispatch input
+`ubuntu-24.04` runner uses `tools/prepare_consumer_decoder.py` for the official
+fixture decoder. It recognizes the exact AWS us-east-2 list from
+[GitHub's Ubuntu image](https://github.com/actions/runner-images/blob/869a8c5bac4db14fb1aa56a3a3aa28db5b23e253/images/ubuntu/scripts/build/configure-apt-sources.sh)
+alongside the original Azure configuration. Both use the same signed Ubuntu
+archives over HTTPS. The original installer and historical proof remain frozen.
+
+The existing `inference_runner` dispatch input
 selects only a diagnostic proof consumer. Do not use a
 privileged persistent host for untrusted code. No runner is provisioned, paid
 for or granted access by this workflow, and billing restrictions still require

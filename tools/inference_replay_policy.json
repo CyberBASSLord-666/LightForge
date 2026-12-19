@@ -11,6 +11,6 @@
     ".github/workflows/verify-v2.yml",
     "version.json"
   ],
-  "currentWorkflowSha256": "f67f57343dc66fa10d53989a83cbfee4a8b22eb1236beab2d8e14c8f63ce0cd1",
+  "currentWorkflowSha256": "59404b7403a787c108af1591f2823ffa545647e23eae4898bc7306694d95c389",
   "scope": "Immutable 2.4.2 bounded-host timing replay for the byte-identical Deux numerical source/model/runtime/class set in 2.4.3. Within the original 27-file closure, only release metadata and the reviewed verification entrypoint differ. Not a new measurement, Android or whole-analysis speedup, or a substitute for fresh app/Android/signing gates."
 }

@@ -30,11 +30,12 @@ def step(text, name):
 
 def assert_consumer_decoder_contract(consumer, producer):
     block = step(consumer, 'Ensure official fixture decoder is available')
-    assert consumer.count('run: python3 tools/prepare_fixture_decoder.py\n') == 1
+    assert consumer.count('run: python3 tools/prepare_consumer_decoder.py\n') == 1
     assert 'timeout-minutes: 15' in block
     assert '        if:' not in block and 'continue-on-error' not in block and '|| true' not in block
     assert 'sudo apt-get' not in consumer
-    assert 'prepare_fixture_decoder.py' not in producer and 'ffmpeg' not in producer
+    assert 'prepare_fixture_decoder.py' not in producer and 'prepare_consumer_decoder.py' not in producer
+    assert 'ffmpeg' not in producer
     names = ('Retrieve registered terminal proof before expensive preparation',
              'Ensure official fixture decoder is available', 'Reproduce bundled production models',
              'Prepare licensed reference excerpts', 'Actual offline model pipeline and cancellation')
@@ -251,8 +252,9 @@ class InferenceQualificationWorkflowTest(unittest.TestCase):
         for changed in mutations:
             with self.subTest(mutation=mutations.index(changed)), self.assertRaises((AssertionError, IndexError, ValueError)):
                 assert_consumer_decoder_contract(changed, PRODUCER)
-        with self.assertRaises(AssertionError):
-            assert_consumer_decoder_contract(CONSUMER, PRODUCER + '\npython3 tools/prepare_fixture_decoder.py\n')
+        for script in ('prepare_fixture_decoder.py', 'prepare_consumer_decoder.py'):
+            with self.subTest(script=script), self.assertRaises(AssertionError):
+                assert_consumer_decoder_contract(CONSUMER, PRODUCER + f'\npython3 tools/{script}\n')
 
     def test_fresh_candidate_admission_replays_after_dependencies_before_build(self):
         block = step(CONSUMER, 'Replay exact registered proof and seal fresh candidate host admission')
