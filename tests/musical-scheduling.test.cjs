@@ -202,3 +202,67 @@ test('manual masking is not mistaken for observed boundary continuation',()=>{
   const row=show.synchronization.eventEvidence.find(event=>event.eventClass==='vocals');
   assert.equal(row.realizationStatus,'outsideExport');assert.equal(row.boundaryClip.continuationObserved,false);assert.equal(row.commandTime,undefined);
 });
+
+test('automatic voice and sustained bass leave whole dark frames for every adjacent entrance in FSEQ',()=>{
+  for(const stepMs of [15,20])for(const offsetMs of [-137,0,173]){
+    const m=music(),voice=[3.163,3.363],bass=[1.221,1.771,2.321,2.871,3.421];
+    m.vocals={available:true,presence:'detected',source:'mixture-estimate',confidence:.96,
+      phrases:voice.map(start=>({start,end:start+.15,confidence:.96,strength:.9,kind:'singing'})),notes:[],accents:[]};
+    m.bassNotes=bass.map(start=>({start,end:start+1.9,confidence:.95,strength:.95,midi:36}));
+    const original=structuredClone(m);
+    const show=Engine.generate(m,{stepMs,offsetMs,dance:'off',seed:2025,vocalFocus:.85,bassFocus:.9});
+    assert.equal(show.validation.valid,true);
+    assert.deepEqual(m,original);
+    const step=stepMs/1000,bytes=Buffer.from(Engine.fseq(show)),frames=bytes.subarray(bytes.readUInt16LE(4));
+    for(const [role,starts,channels] of [['vocals',voice,[5,6]],['bass',bass,[1,2]]]){
+      assert.equal(show.synchronization.roles[role].selected,starts.length);
+      assert.equal(show.synchronization.roles[role].matched,starts.length);
+      const expected=starts.map(t=>Math.round((t+offsetMs/1000)/step));
+      for(const channel of channels){
+        for(const [i,f]of expected.entries()){
+          assert.equal(frames[f*200+channel-1],255);
+          assert.equal(frames[(f-1)*200+channel-1],0);
+          if(i>0)for(let k=1;k<=Math.ceil(80/stepMs);k++)assert.equal(frames[(f-k)*200+channel-1],0);
+        }
+      }
+    }
+    assert.ok(show.synchronization.maxErrorMs<=stepMs/2+1e-6);
+    assert.ok(frames.subarray(-200).every(v=>v===0));
+  }
+});
+
+test('minimum-length entrances stay eligible and a silent onset cannot shorten the previous bass note',()=>{
+  const note=start=>({start,end:start+.8,confidence:.95,strength:.95,midi:36});
+  for(const stepMs of [15,20]){
+    const m=music();m.bassNotes=[note(1),note(1.18)];
+    const settings={stepMs,dance:'off',bassFocus:.9};
+    const show=Engine.generate(m,settings);
+    assert.equal(show.synchronization.roles.bass.matched,2);
+    m.activityRanges=[{start:0,end:1.16},{start:1.22,end:8}];
+    const withSilent=Engine.generate(m,settings);
+    m.bassNotes.pop();
+    const withoutSilent=Engine.generate(m,settings);
+    const spans=s=>s.lightEvents.filter(e=>e.role==='bass').map(e=>[e.id,e.a,e.b]);
+    assert.ok(spans(withoutSilent).length>0);
+    assert.deepEqual(spans(withSilent),spans(withoutSilent));
+  }
+});
+
+test('estimated vocal accents use the same recovery clock and manual holds keep their full span',()=>{
+  for(const stepMs of [15,20]){
+    const m=music(),start=1.003,accent=2.321,end=3.535;
+    m.vocals={available:true,presence:'detected',source:'mixture-estimate',confidence:.96,
+      phrases:[{start,end,confidence:.96,strength:.9}],notes:[],accents:[{time:accent,strength:.97,confidence:.96}]};
+    const settings={stepMs,dance:'off',vocalFocus:.9};
+    const generated=Engine.generate(m,settings),step=stepMs/1000;
+    for(const id of ['left-signature','right-signature']){
+      const cues=generated.lightEvents.filter(e=>e.id===id&&e.role==='vocals');
+      assert.deepEqual(cues.map(e=>e.a),[start,accent].map(t=>Math.round(t/step)));
+      assert.ok((cues[1].a-cues[0].b)*stepMs>=80);
+    }
+    const manual=Engine.generate(m,{...settings,musicCues:[{role:'vocals',action:'hold',start,end,id:'keep',strength:.9}]});
+    const holds=manual.lightEvents.filter(e=>e.cueId==='keep');
+    assert.equal(holds.length,2);
+    for(const hold of holds)assert.deepEqual([hold.a,hold.b],[Math.round(start/step),Math.round(end/step)]);
+  }
+});
