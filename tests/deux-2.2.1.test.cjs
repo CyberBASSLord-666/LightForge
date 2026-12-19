@@ -2,6 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{createHash}=require('node:crypto');
 const root=path.resolve(__dirname,'..');require(root+'/web/analysis/dsp.js');
 const Deux=require(root+'/web/analysis/separator-deux.js');
+const Reader=require(root+'/web/analysis/wav-reader.js');
 const manifest=JSON.parse(fs.readFileSync(root+'/web/analysis/models/deux/manifest.json'));
 const RATE=44100,SAMPLES=573300,HALO=66150,STRIDE=220500,CORE=441000;
 global.fetch=async()=>({json:async()=>manifest});
@@ -202,6 +203,103 @@ test('native Studio separation skips the WASM transform workspace',async()=>{
  }
 });
 
+test('WASM reuses one packed batch and one mask per unique window, with the front tensor live through both heads',async()=>{
+ const encode=Deux.Transform.prototype.encode,decode=Deux.Transform.prototype.decode;
+ const frames=1301,width=60*256,live=new Set();
+ let separator,front,packed,mask,runs=0,decodes=0,sessions=0;
+ class Tensor{
+  constructor(type,data,dims){this.data=data;this.dims=dims;live.add(this);}
+  dispose(){assert.ok(live.delete(this),'double disposal');this.data=null;}
+ }
+ const runtime={Tensor,InferenceSession:{async create(url){
+  assert.equal(++sessions,1,'one live graph');
+  const name=new URL(url).pathname.split('/').pop();
+  let batch=0;
+  return {async release(){sessions--;},async run({input}){
+   runs++;
+   if(name==='front.onnx'){
+    // A subview catches accidental loss of byteOffset when constructing the next input.
+    const values=new Float32Array(frames*width+2).subarray(1,-1);
+    for(let b=0;b<60;b++)values[b*256]=b+1;
+    values[values.length-1]=-7;
+    front=new Tensor('float32',values,[1,frames,60,256]);
+    return {output:front};
+   }
+   assert.ok(live.has(front),'using a disposed tensor');
+   const data=input.data;
+   if(name.endsWith('-time.onnx')){
+    packed??=data.buffer;
+    assert.equal(data.buffer,packed);
+    assert.deepEqual(input.dims,[4,frames,256]);
+    for(let i=0;i<4;i++)assert.equal(data[i*frames*256],batch*4+i+1);
+    if(batch===14)assert.equal(data.at(-1),-7);
+    batch++;
+   }else{
+    const first=128*batch++,count=Math.min(128,frames-first);
+    assert.equal(data.buffer,front.data.buffer);
+    assert.equal(data.byteOffset,front.data.byteOffset+first*width*4);
+    assert.equal(data.length,count*width);
+    if(first+count===frames)assert.equal(data.at(-1),-7);
+    if(name.startsWith('head-')){
+     assert.deepEqual(input.dims,[1,count,60,256]);
+     const result=new Float32Array(manifest.indices.length*count*2);
+     result[0]=decodes+1;result[result.length-1]=-(decodes+1);
+     return {output:new Tensor('float32',result)};
+    }
+    assert.deepEqual(input.dims,[count,60,256]);
+   }
+   return {output:new Tensor('float32',data,input.dims)};
+  }};
+ }}};
+ try{
+  Deux.Transform.prototype.encode=()=>Float32Array.of(.25);
+  Deux.Transform.prototype.decode=(spectrum,values)=>{
+   assert.equal(sessions,0);assert.equal(spectrum[0],.25);
+   mask??=values.buffer;
+   assert.equal(values.buffer,mask);decodes++;
+   assert.equal(values[0],decodes);assert.equal(values.at(-1),-decodes);
+   return new Float32Array(SAMPLES).fill(decodes);
+  };
+  const saved=new Map(),checkpoint={readFloats:async key=>saved.get(key),writeFloats:async(key,pcm)=>saved.set(key,pcm)};
+  separator=await Deux.create({ort:runtime,baseUrl:'https://models.invalid/',checkpoint});
+  let reads=0;
+  const result=await separator.process(async()=>{
+   // Different guard samples outside the typed views must not affect identity.
+   const channels=new Float32Array(SAMPLES*2+2);channels[0]=++reads;
+   channels[HALO+1]=.5;channels[SAMPLES+HALO+1]=.75;
+   return [channels.subarray(1,SAMPLES+1),channels.subarray(SAMPLES+1,-1)];
+  },CORE+STRIDE,chunk=>{
+   assert.equal(chunk.vocals[0],1);assert.equal(chunk.accompaniment[0],2);
+  });
+  assert.equal(reads,2);assert.equal(result.restoredPassages,1);assert.equal(saved.size,2);
+  assert.equal(runs,335);assert.equal(live.size,0);
+ }finally{
+  Deux.Transform.prototype.encode=encode;Deux.Transform.prototype.decode=decode;
+  await separator?.release();
+ }
+});
+
+test('a transferred proxy input leaves the spectrum intact and releases invalid front output',async()=>{
+ const encode=Deux.Transform.prototype.encode,spectrum=Float32Array.of(.5);
+ let separator,released=0,disposed=0;
+ class Tensor{
+  constructor(type,data){this.data=data;}
+  dispose(){disposed++;this.data=null;}
+ }
+ const runtime={env:{wasm:{proxy:true}},Tensor,InferenceSession:{async create(){
+  return {async release(){released++;},async run({input}){
+   structuredClone(input.data,{transfer:[input.data.buffer]});
+   return {output:new Tensor('float32',new Float32Array(1))};
+  }};
+ }}};
+ try{
+  Deux.Transform.prototype.encode=()=>spectrum;
+  separator=await Deux.create({ort:runtime,baseUrl:'https://models.invalid/'});
+  await assert.rejects(separator.predict([]),/invalid features/);
+  assert.equal(spectrum[0],.5);assert.equal(disposed,2);assert.equal(released,1);
+ }finally{Deux.Transform.prototype.encode=encode;await separator?.release();}
+});
+
 test('failed native activity preflight preserves normal fallback and propagates cancellation',async()=>{
  for(const cancelled of [false,true]){
   const calls=[],budgets=[],pinned=source(RATE);
@@ -216,4 +314,120 @@ test('failed native activity preflight preserves normal fallback and propagates 
    else{assert.equal((await job).chunks,1);assert.deepEqual(calls,[-HALO]);assert.deepEqual(budgets,[-1]);}
   }finally{await separator.release();}
  }
+});
+
+function loopFixture(){
+ const total=5*STRIDE,raw=new Uint8Array(total*4).fill(1);
+ const reader=Object.assign(new Reader('/loop.wav'),{samples:total,rate:RATE,offset:0,channels:2,format:1,bits:16,align:4});
+ reader.bytes=async(first,last)=>raw.buffer.slice(first,last+1);
+ const read=reader.stereo44100.bind(reader),probes=[],calls=[],budgets=[],records=new Map();
+ read.immutableSource=true;
+ read.hasPcm16Signal44100=reader.hasPcm16Signal44100.bind(reader);
+ read.pcm16WindowProbe=(...args)=>{probes.push(args);return reader.pcm16WindowProbe(...args);};
+ const options={ort,baseUrl:'https://models.invalid/',checkpoint:{
+  readFloats:async key=>records.get(key),writeFloats:async(key,pcm)=>records.set(key,pcm)
+ },nativePredict:async(start,report,budget)=>{
+  calls.push(start);budgets.push(budget);
+  const [vocals,accompaniment]=await read(start,SAMPLES);
+  return {vocals,accompaniment};
+ }};
+ async function run(onChunk=()=>{},onProgress=()=>{}){
+  const separator=await Deux.create(options);
+  try{return await separator.process(read,total,onChunk,onProgress);}
+  finally{await separator.release();}
+ }
+ return {total,raw,read,probes,calls,budgets,records,options,run};
+}
+
+test('exact repeats skip one native model pass, save every checkpoint and preserve clock and overlap',async()=>{
+ const {run,total,calls,budgets,records,probes}=loopFixture(),progress=[];
+ let emitted=0;
+ const result=await run(chunk=>{
+  assert.equal(chunk.startSample,emitted);
+  for(const role of ['vocals','accompaniment'])assert.deepEqual(chunk[role],new Float32Array(chunk[role].length).fill(257/32768));
+  emitted+=chunk.vocals.length;
+ },p=>progress.push(p));
+ assert.equal(emitted,total);assert.equal(result.restoredPassages,1);
+ // Leading and trailing zero padding distinguish both edges from the two full windows.
+ assert.deepEqual(calls,[-HALO,STRIDE-HALO,3*STRIDE-HALO]);assert.deepEqual(budgets,[3,2,1]);
+ assert.deepEqual([...records.keys()],[0,1,2,3].map(i=>'deux-'+i*STRIDE));
+ assert.equal(progress.filter(p=>p.checkpointSaved).length,4);
+ assert.match(progress.find(p=>p.passagesCompleted===3&&p.checkpointSaved).message,/Reused matching/);
+ for(let i=1;i<progress.length;i++)assert.ok(progress[i].progress>=progress[i-1].progress);
+ probes.length=0;calls.length=0;
+ assert.equal((await run()).restoredPassages,4);assert.deepEqual(probes,[]);assert.deepEqual(calls,[]);
+});
+
+test('a one-bit difference at the last right-channel halo sample prevents reuse despite equal prefixes',async()=>{
+ const {run,raw,calls,budgets,probes}=loopFixture();
+ raw[(2*STRIDE-HALO+SAMPLES)*4-2]^=1;
+ assert.equal((await run()).restoredPassages,0);
+ assert.equal(calls.length,4);assert.deepEqual(budgets,[4,3,2,1]);
+ assert.equal(probes.filter(args=>args[3]).length,3,'each matching prefix is checked at most once');
+});
+
+test('ordinary unique PCM prefixes avoid all additional full reads',async()=>{
+ const {run,raw,calls,probes}=loopFixture();
+ for(let i=1;i<4;i++)raw[(i*STRIDE-HALO)*4]=i+1;
+ await run();assert.equal(calls.length,4);assert.equal(probes.length,4);
+ assert.ok(probes.every(args=>!args[3]));
+});
+
+test('native fingerprint input matches complete stereo windows and rejects short transfers',async()=>{
+ const {raw,read,total}=loopFixture();
+ for(const start of [-HALO,STRIDE-HALO,total-SAMPLES+HALO]){
+  const {pcm16}=await read.pcm16WindowProbe(start,SAMPLES,1e-7,'window');
+  const expected=new Uint8Array(SAMPLES*4);
+  expected.set(raw.subarray(Math.max(0,start)*4,(start+SAMPLES)*4),Math.max(0,-start)*4);
+  assert.deepEqual(pcm16,expected);
+ }
+ const reader=Object.assign(new Reader('/short.wav'),{samples:total,rate:RATE,offset:0,channels:2,format:1,bits:16,align:4});
+ reader.bytes=async()=>new ArrayBuffer(SAMPLES*4-1);
+ await assert.rejects(reader.pcm16WindowProbe(0,SAMPLES,1e-7,'window'),/incomplete/);
+});
+
+test('a missing or corrupt donor causes fresh inference and its own durable checkpoint',async()=>{
+ for(const missing of [false,true]){
+  const {run,options,records,calls,budgets}=loopFixture();
+  options.checkpoint.readFloats=async key=>{
+   const saved=records.get(key);
+   if(saved&&key==='deux-'+STRIDE){
+    if(missing)return null;
+    const bad=saved[1].slice();bad[SAMPLES-1]=Infinity;
+    return [saved[0],bad];
+   }
+   return saved;
+  };
+  assert.equal((await run()).restoredPassages,0);
+  assert.equal(calls.length,4);assert.deepEqual(budgets,[3,2,2,1]);
+  assert.equal(records.get('deux-'+2*STRIDE)[1].at(-1),257/32768);
+ }
+});
+
+test('untrusted sources and missing checkpoint support bypass native repeat probing',async()=>{
+ for(const mutable of [true,false]){
+  const {read,options,run,calls,probes}=loopFixture();
+  if(mutable)read.immutableSource=false;
+  else delete options.checkpoint;
+  assert.equal((await run()).restoredPassages,0);
+  assert.equal(calls.length,4);assert.deepEqual(probes,[]);
+ }
+});
+
+test('unavailable SHA-256 cannot authorize a reuse from a matching prefix',async t=>{
+ t.mock.method(globalThis.crypto.subtle,'digest',async()=>{throw Error('Unavailable');});
+ const {run,calls,budgets,probes}=loopFixture();
+ assert.equal((await run()).restoredPassages,0);
+ assert.equal(calls.length,4);assert.deepEqual(budgets,[4,3,2,1]);
+ assert.equal(probes.filter(args=>args[3]==='window').length,1,'no more full reads after a digest failure');
+});
+
+test('a donor checkpoint fence aborts processing before the repeat can be saved or emitted',async()=>{
+ const {run,records,options}=loopFixture();let chunks=0;
+ options.checkpoint.readFloats=async key=>{
+  if(records.has(key))throw Error('Analysis work was invalidated');
+  return null;
+ };
+ await assert.rejects(run(()=>chunks++),/invalidated/);
+ assert.equal(records.size,2);assert.equal(chunks,2);
 });

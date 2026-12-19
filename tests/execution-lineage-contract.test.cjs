@@ -25,6 +25,27 @@ function run(request,{cacheIdentity=wasmIdentity,onAnalyze=()=>({duration:12,ana
 
 function request(extra={}){return {projectId:'show',name:'Show',duration:12,analysisIdentity:'a'.repeat(64),needAnalysis:false,settings:{analysisQuality:'precision',sensitivity:.82},...extra};}
 
+test('Studio audio identity comes only from the bound request for both probing and analysis',async()=>{
+ const digest='ab'.repeat(32),rhythm='bc'.repeat(32),settings={...request().settings,studioPcmSha256:'cd'.repeat(32),studioRhythmSha256:'cd'.repeat(32)};
+ const music={duration:12,analysisVersion:8,engine:{cacheIdentity:{...wasmIdentity,workId:'stale'}}};
+ const {events,saved}=await run(request({studioPcmSha256:digest,studioRhythmSha256:rhythm,music,settings}));
+ const calls=events.filter(event=>event.options);
+ assert.deepEqual(calls.map(event=>event.type),['identity','analyze']);
+ for(const {options} of calls){
+  assert.equal(options.studioPcmSha256,digest);
+  assert.equal(options.studioRhythmSha256,rhythm);
+  assert.equal(options.analysisIdentity,request().analysisIdentity);
+  assert.equal(options.projectId,'show');
+ }
+ for(const key of ['studioPcmSha256','studioRhythmSha256']){
+  assert.equal(Object.hasOwn(saved,key),false);
+  for(const extra of [{},{[key]:digest.toUpperCase()},{[key]:digest.slice(1)},{[key]:[digest]}]){
+   const result=await run(request({...extra,settings,needAnalysis:true}));
+   assert.equal(Object.hasOwn(result.events.find(event=>event.type==='analyze').options,key),false);
+  }
+ }
+});
+
 test('fresh lineage E1 cannot reuse a completed E2 cache identity',async()=>{
  const savedIdentity={...wasmIdentity,refreshEpoch:E2};
  const {events}=await run(request({analysisExecutionMode:'fresh',analysisRefreshEpoch:E1,music:{duration:12,analysisVersion:8,engine:{cacheIdentity:savedIdentity}}}),{cacheIdentity:savedIdentity,onAnalyze:(url,options)=>{

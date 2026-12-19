@@ -170,6 +170,7 @@ async function importBrowser(file){
   await dbPut('audio',id,wav);if(job!==state.job)return;
   objectURL=URL.createObjectURL(wav);
   const project={id,name:file.name.replace(/\.[^.]+$/,''),duration:pcm.duration,createdAt:Date.now(),audioUrl:objectURL,browser:true};
+  browserSources.set(project,{blob:wav,url:objectURL});
   const projects=[project,...state.projects];
   // Publish only after durable audio and catalog writes succeed. A cancelled
   // import must never replace a newer operation or leave a phantom show.
@@ -203,6 +204,31 @@ async function readSavedProject(url,controller){
  })(),interrupted]);}
  finally{clearTimeout(timer);signal.removeEventListener('abort',cancelled);}
 }
+// Bind the exact immutable Blob used to create the playback URL. Nothing in a
+// restored project, catalog or export can provide a trusted audio fingerprint.
+const browserSources=new WeakMap();
+async function browserAnalysisBinding(project,signal){
+ const source=browserSources.get(project),store=window.LightForgeAnalysisStore;
+ if(!source||source.url!==project.audioUrl||project.analysisUrl||!store?.contentAddress)return {};
+ const check=()=>{if(signal.aborted||browserSources.get(project)!==source||source.url!==project.audioUrl)throw new DOMException('Analysis cancelled','AbortError');};
+ try{
+  check();
+  if(!source.sha256){
+   const blob=source.blob;
+   // WebCrypto handles short tracks off the UI thread. For large files keep
+   // the working set bounded with the existing streaming stem verifier.
+   const digest=blob.size<=16*1024*1024?await store.hash(await blob.arrayBuffer()):await window.LightForgeStemCache.digestFile(blob,signal);
+   check();
+   source.sha256=digest;
+  }
+  const analysisIdentity=await store.contentAddress('browser-audio',{projectId:project.id,pcm:source.sha256});
+  check();
+  return {analysisIdentity,studioPcmSha256:source.sha256};
+ }catch(error){
+  if(error?.name==='AbortError')throw error;
+  return {}; // Fingerprinting is optional. Keep uncached analysis available.
+ }
+}
 async function selectProject(project,isNew=false,{navigate=true,restoreLease=null,restoreSaved=undefined}={}){
  diagnostics?.protectText(project?.name);
  stopInspection();if(!project||state.busy)return false;
@@ -220,7 +246,7 @@ async function selectProject(project,isNew=false,{navigate=true,restoreLease=nul
  text($('trackTitle'),project.name||'Untitled show');text($('trackMeta'),isNew?'Audio ready':'Opening saved project…');text($('totalTime'),formatTime(project.duration));$('seek').max=project.duration||1;audio.src=project.previewUrl||project.audioUrl||'';if(navigate)nav('studio');else resizeCanvases();updateButtons();
  const previousSettings=state.settings;
  try{let saved=restoreSaved;
-  if(!isNew&&restoreSaved===undefined){if(project.browser){const blob=await dbGet('audio',id);if(!current())return;if(!blob)throw Error('The saved audio is unavailable. Restore a backup or import the song again.');if(project.audioUrl?.startsWith('blob:'))URL.revokeObjectURL(project.audioUrl);project.audioUrl=URL.createObjectURL(blob);audio.src=project.audioUrl;saved=await dbGet('projects',id);if(!current())return false;if(!saved&&project.hasShow)throw Error('The saved arrangement is unavailable. Retry opening it or restore a backup.');
+  if(!isNew&&restoreSaved===undefined){if(project.browser){const blob=await dbGet('audio',id);if(!current())return;if(!blob)throw Error('The saved audio is unavailable. Restore a backup or import the song again.');if(project.audioUrl?.startsWith('blob:'))URL.revokeObjectURL(project.audioUrl);project.audioUrl=URL.createObjectURL(blob);browserSources.set(project,{blob,url:project.audioUrl});audio.src=project.audioUrl;saved=await dbGet('projects',id);if(!current())return false;if(!saved&&project.hasShow)throw Error('The saved arrangement is unavailable. Retry opening it or restore a backup.');
    }else if(project.projectUrl){const controller=new AbortController();state.projectReadAbort=controller;try{saved=await readSavedProject(project.projectUrl,controller);}finally{if(state.projectReadAbort===controller)state.projectReadAbort=null;}if(!current())return false;}}
   if(!current())return;
   if(saved!==undefined&&(saved===null||typeof saved!=='object'||Array.isArray(saved)||(saved.settings!=null&&(typeof saved.settings!=='object'||Array.isArray(saved.settings)))||(saved.music!=null&&(typeof saved.music!=='object'||Array.isArray(saved.music)))||(saved.compiled!=null&&(typeof saved.compiled!=='object'||Array.isArray(saved.compiled)))||(saved.projectId&&saved.projectId!==id)))throw Error('The saved project is damaged or belongs to another show. Restore a backup to recover it.');
@@ -273,9 +299,9 @@ function updateRangeFill(el){el.style.setProperty('--fill',100*(Number(el.value)
 function settingsChanged(needsAnalysis=false){
  if(state.saveBlocked||state.loadingProject)return;
  state.compileAbort?.abort();state.compileId++;state.composing=false;clearTimeout(regenTimer);
- if(needsAnalysis){state.needAnalysis=true;state.analysisExecutionMode='fresh';}syncControls();scheduleSave();
+ if(needsAnalysis){state.needAnalysis=true;state.analysisExecutionMode='resume';}syncControls();scheduleSave();
  if(state.music&&!needsAnalysis&&!state.needAnalysis){state.composing=true;updateButtons();regenTimer=setTimeout(()=>regenerate(),220);}
- else if(state.needAnalysis&&state.music){$('validationCard').hidden=true;text($('generationHint'),'Create again to analyze the music with your updated music settings.');}
+ else if(state.needAnalysis&&state.music){$('validationCard').hidden=true;text($('generationHint'),state.settings.analysisQuality==='balanced'?'Create again to update the beat timing.':'Create again to update the beat timing. Studio will reuse matching voice and backing tracks.');}
 }
 function updateButtons(){
  const has=!!state.show,waiting=state.busy||state.loadingProject||state.composing||state.auditionLoading,ready=currentShowMatches()&&state.show.validation?.valid;
@@ -593,7 +619,17 @@ async function generate(){
  try{
   await setAudition('mix',{internal:true,resume:false});if(job!==state.job)return;
   let music=state.music;const settings=clone(state.settings);
-  if(!music||state.needAnalysis||(music.analysisVersion||1)<5)music=await MusicAnalyzer.analyze(state.project.audioUrl,{sensitivity:settings.sensitivity,bpmOverride:settings.bpmOverride||undefined,analysisQuality:settings.analysisQuality,vocalSemanticEnrichment:settings.vocalSemanticEnrichment===true,recurrenceAnalysis:settings.recurrenceAnalysis===true,projectId:state.project.id,analysisUrl:state.project.analysisUrl||undefined},p=>{if(job===state.job)setProgress({...p,progress:.96*Math.max(0,Math.min(1,Number(p.progress)||0))});},state.abort.signal);
+  if(!music||state.needAnalysis||(music.analysisVersion||1)<5){
+   const project=state.project,signal=state.abort.signal;
+   // Only Android persists a forced-refresh epoch for retries. A one-off
+   // browser refresh keeps its completed audition files, but must not leave
+   // an unreachable copy of every passage checkpoint behind.
+   const binding=state.analysisExecutionMode==='fresh'
+    ?{analysisRefreshEpoch:crypto.randomUUID()}:await browserAnalysisBinding(project,signal);
+   if(job!==state.job||project!==state.project||signal.aborted)return;
+   state.analysisExecutionMode='resume';
+   music=await MusicAnalyzer.analyze(project.audioUrl,{...binding,sensitivity:settings.sensitivity,bpmOverride:settings.bpmOverride||undefined,analysisQuality:settings.analysisQuality,vocalSemanticEnrichment:settings.vocalSemanticEnrichment===true,recurrenceAnalysis:settings.recurrenceAnalysis===true,projectId:project.id,analysisUrl:project.analysisUrl||undefined},p=>{if(job===state.job)setProgress({...p,progress:.96*Math.max(0,Math.min(1,Number(p.progress)||0))});},signal);
+  }
   if(job!==state.job)return;setProgress({progress:.96,stage:'generate',detail:'Composing phrases and preparing movements for musical arrivals.'});
   music=alignedMusic(music);
   const result=await ShowCompiler.generate(music,settings,p=>{if(job===state.job)setProgress({...p,progress:.96+.04*Math.max(0,Math.min(1,Number(p.progress)||0))});},state.abort.signal);
@@ -661,7 +697,7 @@ function finishProjectDeletion(id){
 }
 async function deleteProject(p){
  if(state.busy)return;
- if(!await confirmAction('Delete “'+p.name+'”?','This removes its music and saved project from this device. Exported files are kept.'))return;
+ if(!await confirmAction('Delete “'+p.name+'”?','This deletes the project and original song. Temporary analysis audio may remain on this device. Exported files are kept.'))return;
  if(state.busy)return;
  const job=beginBusy('Deleting your show','Removing this project and its music from this device.');$('cancelWork').disabled=true;
  try{

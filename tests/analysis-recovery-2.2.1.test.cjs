@@ -207,7 +207,7 @@ function workerHarness({cached=null,brokenStems=false,nativeBytes=null,nativeBud
  }})}});context.self=context;configureCapabilities?.(context);context.location={href:'https://app.test/analysis/worker.js'};
  context.postMessage=m=>{messages.push(m);if(m.type==='native-deux')setImmediate(async()=>{await context.onmessage({data:{type:'native-deux-progress',requestId:m.requestId,value:{progress:.5,message:'Block'}}});await context.onmessage({data:{type:'native-deux-result',requestId:m.requestId,url:'https://app.test/native.bin'}});});};
  vm.runInContext(source('worker.js'),context);
- return {messages,invalidations,writes,received,progress,reservations,storagePlan:context.separationStoragePlan,get created(){return created;},get aborted(){return aborted;},get released(){return released;},get wasmThreads(){return context.ort.env.wasm.numThreads;},run:()=>context.onmessage({data:{stage:'separation',audioUrl:'/song.wav',value:{duration:1},options:{workId:key,cacheKey:'test',supportsNativeDeux:nativeBytes!==null}}})};
+ return {messages,invalidations,writes,received,progress,reservations,storagePlan:context.separationStoragePlan,get created(){return created;},get aborted(){return aborted;},get released(){return released;},get wasmThreads(){return context.ort.env.wasm.numThreads;},run:(extra={})=>context.onmessage({data:{stage:'separation',audioUrl:'/song.wav',value:{duration:1},options:{workId:key,cacheKey:'test',supportsNativeDeux:nativeBytes!==null,...extra}}})};
 }
 test('worker capability getters fall back to one WASM thread without aborting recovery',async()=>{
  const hostile=[
@@ -309,4 +309,69 @@ test('analyzer acquires one heavy-job lease and releases it after success, failu
  await assert.rejects(failing.analyze('/song.wav',{analysisIdentity:key}),/scheduled model failure/);assert.deepEqual(failureCalls,['released']);
  const fallback=analyzerHarness(),logs=[];fallback.context.LightForgeDiagnostics={log:(...entry)=>logs.push(entry),progress:()=>{}};fallback.context.LightForgeAnalysisScheduler={acquire:async()=>{throw Error('optional lock unavailable');}};
  const recovered=await fallback.analyze('/song.wav',{analysisIdentity:key});assert.equal(recovered.engine.scheduler,undefined);assert.deepEqual(fallback.stageStarts,['rhythm','separation','voice','bass']);assert.ok(logs.some(entry=>entry[1]==='analysis-scheduler'));
+});
+
+test('Studio scopes inference to the audio and implementation while projects and rhythm controls keep independent results',async()=>{
+ async function run(override={},setup={}){
+  const h=analyzerHarness(setup);
+  vm.runInContext(source('work-store.js'),h.context);
+  const options={analysisIdentity:key,studioPcmSha256:'1'.repeat(64),projectId:'one',analysisQuality:'precision',...override};
+  const music=await h.analyze('/song.wav',options);
+  const request=h.workers[0].request.options;
+  assert.equal(Object.hasOwn(request,'studioPcmSha256'),false);
+  assert.equal(Object.hasOwn(request,'studioRhythmSha256'),false);
+  assert.equal(music.engine.cacheIdentity.workId,request.workId);
+  assert.equal(h.workers.every(w=>w.request.options.studioWorkId===request.studioWorkId),true);
+  return request;
+ }
+ const a=await run(),b=await run({projectId:'two',analysisIdentity:'2'.repeat(64),sensitivity:.65,bpmOverride:140});
+ assert.match(a.studioWorkId,/^[a-f0-9]{64}$/);
+ assert.match(a.studioRhythmId,/^[a-f0-9]{64}$/);
+ assert.notEqual(a.studioWorkId,a.studioRhythmId);
+ assert.equal(a.studioWorkId,b.studioWorkId);assert.equal(a.studioRhythmId,b.studioRhythmId);
+ assert.equal(a.cacheKey,b.cacheKey);assert.notEqual(a.workId,b.workId);
+ const different=await run({studioPcmSha256:'3'.repeat(64)});
+ assert.notEqual(a.studioWorkId,different.studioWorkId);assert.notEqual(a.studioRhythmId,different.studioRhythmId);
+ const android=await run({analysisUrl:'/analysis.wav',studioRhythmSha256:'4'.repeat(64)});
+ assert.equal(android.studioWorkId,a.studioWorkId);
+ assert.notEqual(android.studioRhythmId,a.studioRhythmId);
+ assert.notEqual(android.studioRhythmId,(await run({analysisUrl:'/analysis.wav',studioRhythmSha256:'5'.repeat(64)})).studioRhythmId);
+ assert.equal((await run({analysisUrl:'/analysis.wav'})).studioRhythmId,null);
+ for(const options of [{analysisQuality:'balanced'},{analysisIdentity:null},{studioPcmSha256:null},{studioPcmSha256:'invalid'},
+    {analysisRefreshEpoch:'47e111a1-b82b-4229-b337-c9abb2ad69bc'}]){
+  const bypass=await run({...options,studioWorkId:a.studioWorkId,studioRhythmId:a.studioRhythmId});
+  assert.equal(bypass.studioWorkId,null);assert.equal(bypass.studioRhythmId,null);
+  assert.notEqual(bypass.cacheKey,a.cacheKey);
+ }
+ assert.equal((await run({},{failImplementationManifest:true})).studioWorkId,null);
+ assert.notEqual(a.studioWorkId,(await run({},{implementationTag:'changed'})).studioWorkId);
+ const native=await run({nativePredict:async()=>{},nativeRuntimeProfile:'native-deux-1'});
+ assert.notEqual(a.studioWorkId,native.studioWorkId);
+ assert.notEqual(native.studioWorkId,(await run({nativePredict:async()=>{},nativeRuntimeProfile:'native-deux-2'})).studioWorkId);
+});
+
+test('shared Studio restores only checksummed stems with the correct opaque source and cache key',async()=>{
+ const studioWorkId='1'.repeat(64),options={studioWorkId,projectId:'private-project'};
+ const stemCache={key:'test',version:2,sourceId:studioWorkId};
+ for(const [meta,match] of [[stemCache,true],[{...stemCache,version:1},false],[{...stemCache,key:'wrong'},false],[{...stemCache,sourceId:options.projectId},false]]){
+  const opened=[],h=workerHarness({cached:{stemCache:meta,separation:{}},configureCapabilities:ctx=>{
+   const open=ctx.LightForgeAnalysisStore.open;
+   ctx.LightForgeAnalysisStore.open=async(id,info)=>{opened.push([id,info.sourceId]);return open(id,info);};
+  }});
+  await h.run(options);
+  assert.deepEqual(opened,[[studioWorkId,studioWorkId]]);
+  assert.equal(h.messages.at(-1).type,'result');
+  assert.equal(h.messages.at(-1).restored,match);
+  assert.equal(h.created,match?0:1);
+ }
+});
+
+test('Studio uses eight WASM threads only with positive desktop capacity and isolation signals',async()=>{
+ const desktop={hardwareConcurrency:9,userAgentData:{mobile:false},deviceMemory:8};
+ for(const [navigator,isolated,expected] of [[desktop,true,8],[desktop,false,1],[{...desktop,hardwareConcurrency:8},true,4],
+   [{...desktop,deviceMemory:4},true,4],[{...desktop,userAgentData:{mobile:true}},true,4],[{...desktop,userAgentData:undefined},true,4],
+   [{...desktop,get deviceMemory(){throw Error('withheld');}},true,4]]){
+  const h=workerHarness({configureCapabilities:context=>{context.SharedArrayBuffer=SharedArrayBuffer;context.crossOriginIsolated=isolated;context.navigator=navigator;}});
+  await h.run();assert.equal(h.wasmThreads,expected);
+ }
 });

@@ -25,7 +25,23 @@ const runtime={Tensor:ort.Tensor,InferenceSession:{create:async(url,opts)=>{
   return{run:async feeds=>{runs++;return session.run(feeds);},release:()=>session.release()};
 }}};
 (async()=>{
-  const bytes=fs.readFileSync(fixture),reader=new Reader('');
+  const original=fs.readFileSync(fixture),reader=new Reader('');
+  let bytes=original,passage;
+  // A single core plus the separator's normal zero-padded context makes an
+  // affordable, repeatable cold CPU comparison. Keep the input in memory.
+  if(options['passage-start-second']!==undefined){
+    const second=Number(options['passage-start-second']),stride=44100*4;
+    if(!Number.isSafeInteger(second)||second<0||44+(second+10)*stride>original.length||
+       original.toString('ascii',0,4)!=='RIFF'||original.toString('ascii',8,16)!=='WAVEfmt '||
+       original.readUInt32LE(16)!==16||original.readUInt16LE(20)!==1||original.readUInt16LE(22)!==2||
+       original.readUInt32LE(24)!==44100||original.readUInt16LE(32)!==4||original.readUInt16LE(34)!==16||
+       original.toString('ascii',36,40)!=='data'||original.readUInt32LE(40)!==original.length-44){
+      throw Error('A passage needs ten available seconds in a canonical 44.1 kHz stereo PCM16 WAV.');
+    }
+    bytes=Buffer.concat([original.subarray(0,44),original.subarray(44+second*stride,44+(second+10)*stride)]);
+    bytes.writeUInt32LE(bytes.length-8,4);bytes.writeUInt32LE(bytes.length-44,40);
+    passage={startSecond:second,seconds:10,originalSHA256:sha(original)};
+  }
   reader.bytes=async(a,b)=>{reader.totalBytes=bytes.length;return Uint8Array.from(bytes.subarray(a,b+1)).buffer;};await reader.open();
   const manifestBytes=fs.readFileSync(path.join(models,'manifest.json')),manifest=JSON.parse(manifestBytes);
   for(const [name,entry]of Object.entries(manifest.files||{})){
@@ -40,6 +56,7 @@ const runtime={Tensor:ort.Tensor,InferenceSession:{create:async(url,opts)=>{
     if(performance.now()-lastLog>15000||progress.progress===1){lastLog=performance.now();process.stderr.write(JSON.stringify({progress:progress.progress,elapsedSeconds:(performance.now()-start)/1000,rssMiB:process.memoryUsage().rss/1048576})+'\n');}
   });}finally{await separator.release();}
   const report={schema:1,passed:true,errors:[],fixture:path.relative(root,fixture),fixtureSHA256:sha(bytes),sourceSHA256:implementationSHA256,manifestSHA256:sha(manifestBytes),modelId:manifest.id,model:{id:manifest.id,checkpointSHA256:manifest.checkpointSHA256,manifestSHA256:sha(manifestBytes)},source_hashes:{[path.relative(root,implementation)]:implementationSHA256,'tools/benchmark_deux_runtime.cjs':sha(fs.readFileSync(__filename))},threads,seconds:(performance.now()-start)/1000,peakRssMiB:process.resourceUsage().maxRSS/1024,sessionLoads:loads,inferenceRuns:runs,samples:reader.samples,result,pcm:{}};
+  if(passage)report.passage=passage;
   report.runtime={elapsedMs:report.seconds*1000,peakRssBytes:report.peakRssMiB*1048576,threads};
   if(options.reference)report.referenceProvenance=options.provenance||'Float32 PCM oracle at '+path.resolve(options.reference)+'-{vocals,accompaniment}.f32; exact hashes below.';
   for(const role of ['vocals','accompaniment']){
@@ -58,6 +75,17 @@ const runtime={Tensor:ort.Tensor,InferenceSession:{create:async(url,opts)=>{
     }
     report.pcm[role]=info;
     if(options.pcm){const target=path.resolve(options.pcm+'-'+role+'.f32');fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,data);}
+  }
+  if(options['exact-report']){
+    const expected=JSON.parse(fs.readFileSync(path.resolve(options['exact-report']),'utf8'));
+    if(expected.passed!==true||expected.fixtureSHA256!==report.fixtureSHA256||
+       expected.manifestSHA256!==report.manifestSHA256||expected.samples!==report.samples)throw Error('Benchmark input or model differs from the reference report.');
+    for(const role of ['vocals','accompaniment']){
+      if(expected.pcm?.[role]?.sha256!==report.pcm[role].sha256){
+        report.passed=false;report.errors.push(role+' PCM differs from the exact reference report.');
+      }
+    }
+    report.exactReference={sourceSHA256:expected.sourceSHA256,threads:expected.threads,seconds:expected.seconds};
   }
   fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');process.stdout.write(JSON.stringify(report,null,2)+'\n');
   if(!report.passed)process.exitCode=1;

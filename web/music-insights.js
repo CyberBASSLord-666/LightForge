@@ -204,7 +204,7 @@
     }
   }
   $('recomposeShow').onclick = async () => { if (window.StudioTools) return window.StudioTools.newVariation(); try { const seed = new Uint32Array(1); crypto.getRandomValues(seed); await app.commitChannelSettings({ seed: seed[0] }); app.toast('New musical variation ready. Your custom cues stay in place.'); } catch (e) { app.toast(e.message, true); } };
-  $('reanalyzeMusic').onclick = async () => { if (app.state.busy || app.state.composing || app.state.loadingProject || app.state.auditionLoading) return; try { app.state.needAnalysis = true; await app.generate(); } catch (e) { app.toast(e.message, true); } };
+  $('reanalyzeMusic').onclick = async () => { if (app.state.busy || app.state.composing || app.state.loadingProject || app.state.auditionLoading) return; try { app.state.needAnalysis = true; app.state.analysisExecutionMode = 'fresh'; await app.generate(); } catch (e) { app.toast(e.message, true); } };
   document.addEventListener('lightforge:changed', refresh);
   window.MusicInsights = { refresh, roleStateAt };
   refresh();

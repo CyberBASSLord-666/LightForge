@@ -83,6 +83,25 @@ async function analysisCacheIdentity(options={},signal,refreshEpoch=null){
  const workId=await scope.LightForgeAnalysisStore.hash(new TextEncoder().encode(JSON.stringify(binding)));
  return {schemaVersion:1,pipeline:ANALYSIS_PIPELINE_REVISION,persistent,verified:implementation.verified===true,workId,execution,refreshEpoch:epoch,implementationFingerprint:implementation.fingerprint,assetFingerprint:implementation.assets,nativeRuntimeProfile:implementation.native};
 }
+// Studio separation and singing inference use the original 44.1 kHz WAV and
+// its sample clock. Neither consumes a beat grid, user overrides or a project
+// name. Only these stages can share a namespace. A forced refresh (including
+// its retries) stays entirely inside the original epoch-scoped namespace.
+async function studioWorkIdentity(options,identity){
+ const store=scope.LightForgeAnalysisStore,pcm=options.studioPcmSha256;
+ if(!identity.persistent||!identity.verified||identity.refreshEpoch||options.analysisQuality==='balanced'||
+    typeof pcm!=='string'||!HEX_256.test(pcm)||typeof store.contentAddress!=='function')return null;
+ try{
+  const key=await store.contentAddress('studio-stems',{
+   version:1,pipeline:identity.pipeline,release:scope.LightForgeVersion?.name||'unknown',
+   quality:'precision',pcm,execution:identity.execution,implementationFingerprint:identity.implementationFingerprint
+  });
+  return typeof key==='string'&&HEX_256.test(key)?key:null;
+ }catch(error){
+  if(error?.name==='AbortError')throw error;
+  return null;
+ }
+}
 function createDiagnosticClock(){
  let factory;try{factory=scope.LightForgeDiagnosticClock;}catch(_){return {start:0,now:()=>null,elapsed:()=>0};}
  if(factory&&typeof factory.create==='function')try{
@@ -113,7 +132,25 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
  if(suppliedRefreshEpochIsInvalid(requestedRefreshEpoch))throw Error('Analysis refresh epoch is invalid. Start a fresh analysis again.');
  const refreshEpoch=normalizeRefreshEpoch(requestedRefreshEpoch);
  const {hasNative,hasMdx,hasGame}=nativeCapabilities(actualOptions),cacheIdentity=await analysisCacheIdentity(actualOptions,signal,refreshEpoch),persistent=cacheIdentity.persistent,workId=cacheIdentity.workId;
- const id=workId.slice(0,32),cacheKey='stem-'+[id.slice(0,8),id.slice(8,12),id.slice(12,16),id.slice(16,20),id.slice(20)].join('-');
+ const studioWorkId=await studioWorkIdentity(actualOptions,cacheIdentity);
+ // The Android rhythm pass has a second WAV. It is only portable with
+ // both source digests. Browser imports use the original Blob throughout.
+ let studioRhythmId=null;
+ if(studioWorkId){
+  const rhythm=actualOptions.analysisUrl?actualOptions.studioRhythmSha256:actualOptions.studioPcmSha256;
+  if(typeof rhythm==='string'&&HEX_256.test(rhythm))try{
+   studioRhythmId=await scope.LightForgeAnalysisStore.contentAddress('studio-beat-this',{
+    version:1,studioWorkId,rhythm,source:actualOptions.analysisUrl?'analysis':'original'
+   });
+  }catch(error){if(error?.name==='AbortError')throw error;}
+ }
+ const id=(studioWorkId||workId).slice(0,32),cacheKey='stem-'+[id.slice(0,8),id.slice(8,12),id.slice(12,16),id.slice(16,20),id.slice(20)].join('-');
+ // Only opaque addresses go to the stage workers. Ignore any caller-supplied
+ // address, including a previous native execution's address on WASM fallback.
+ delete serializableOptions.studioPcmSha256;
+ delete serializableOptions.studioRhythmSha256;
+ delete serializableOptions.studioRhythmId;
+ delete serializableOptions.studioWorkId;
  const fallbackDiagnostic=requestedNativeFallback&&typeof requestedNativeFallback==='object'&&typeof requestedNativeFallback.attemptedExecution==='string'&&typeof requestedNativeFallback.reason==='string'?{schemaVersion:1,attemptedExecution:requestedNativeFallback.attemptedExecution.slice(0,80),reason:requestedNativeFallback.reason.slice(0,120),resultExecution:'wasm-v1'}:null;
  const clock=createDiagnosticClock(),runOptions={...serializableOptions,cacheKey,workId,supportsNativeDeux:hasNative,supportsNativeMdx:hasMdx,supportsNativeGame:hasGame,supportsNativeGameBatch:hasGame&&typeof nativeGame.batch==='function',analysisImplementationFingerprint:cacheIdentity.implementationFingerprint,analysisAssetFingerprint:cacheIdentity.assetFingerprint,nativeRuntimeProfile:cacheIdentity.nativeRuntimeProfile},stages=stagesFor(actualOptions),timings={},started=clock.start;let value={},progress=0;
  function runStage(stage){return new Promise((resolve,reject)=>{
@@ -206,7 +243,7 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
   };
   worker.onerror=e=>end(new Error(e.message||'The '+stage+' engine stopped. Completed passages are saved; reopen and resume.'));
   worker.onmessageerror=()=>end(new Error('The '+stage+' engine returned an unreadable response.'));
-  try{worker.postMessage({audioUrl:String(audioUrl),options:runOptions,stage,value});}catch(error){end(error);}
+  try{worker.postMessage({audioUrl:String(audioUrl),options:{...runOptions,studioWorkId,studioRhythmId},stage,value});}catch(error){end(error);}
  });}
  let schedulerLease=null,schedulerDiagnostics=null,restartWithWasm=false,restartProgress=0,restartReason=null;
  try{
@@ -258,8 +295,8 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
    if(fallbackDiagnostic)value.engine.nativeFallback=fallbackDiagnostic;
    const resources=resourceDiagnostics(timings,schedulerDiagnostics,clock.elapsed(started));
    if(resources)value.engine.resourceDiagnostics=resources;
-   // Browsers lack a durable source fingerprint. Keep their audition stems, but
-   // do not retain an unreachable checkpoint namespace after successful work.
+   // Sources without a durable fingerprint can still audition their stems.
+   // Do not retain their unreachable checkpoint namespace after success.
    if(!persistent)await Promise.allSettled([scope.LightForgeAnalysisStore.discard(workId)]);
    return value;
   }

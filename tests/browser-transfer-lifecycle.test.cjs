@@ -341,3 +341,34 @@ test('deletion retires pending load and composition before storage yields and re
  deletion.reject(Error('Delete interrupted'));await pending;
  assert.equal(t.state.deletingProjectId,null);assert.equal(t.state.projects.length,1);assert.equal(t.state.project.id,'original');assert.equal(t.state.busy,false);
 });
+
+test('browser Studio fingerprints only the Blob bound to the selected URL, and honors cancellation',async()=>{
+ let reads=0;
+ const security=require('node:crypto'),hash=async value=>security.createHash('sha256').update(new Uint8Array(value)).digest('hex');
+ const {context,run,state}=harness({encodeWav:()=>({size:2,arrayBuffer:async()=>{reads++;return Uint8Array.of(1,2).buffer;}}),DOMException});
+ context.window.LightForgeAnalysisStore={hash,contentAddress:async(domain,value)=>hash(Buffer.from(JSON.stringify([domain,value])))};
+ await run();
+ const project=state.project,controller=new AbortController();
+ const binding=await context.browserAnalysisBinding(project,controller.signal);
+ assert.equal(binding.studioPcmSha256,await hash(Uint8Array.of(1,2)));
+ assert.equal((await context.browserAnalysisBinding(project,controller.signal)).analysisIdentity,binding.analysisIdentity);
+ assert.equal(reads,1);
+ assert.equal(JSON.stringify(project).includes(binding.studioPcmSha256),false);
+ assert.deepEqual(Object.keys(await context.browserAnalysisBinding({...project,...binding},controller.signal)),[]);
+ controller.abort();
+ await assert.rejects(context.browserAnalysisBinding(project,controller.signal),{name:'AbortError'});
+ project.audioUrl='blob:replacement';
+ assert.deepEqual(Object.keys(await context.browserAnalysisBinding(project,new AbortController().signal)),[]);
+});
+
+test('explicit browser re-analysis bypasses shared work and leaves no unreachable persistent namespace',async()=>{
+ const calls=[],state={project:{id:'p',audioUrl:'blob:p'},settings:{},music:{analysisVersion:8},job:0,compileId:0,needAnalysis:true,analysisExecutionMode:'fresh'};
+ const api={analyze:async(url,options)=>{calls.push(options);return {analysisVersion:8};}};
+ const context={state,crypto:require('node:crypto').webcrypto,MusicAnalyzer:api,window:{MusicAnalyzer:api,ShowCompiler:{}},stopInspection(){},clearTimeout(){},regenTimer:0,
+  backgroundSupported:()=>false,captureSnapshot:()=>({}),beginBusy:()=>{state.busy=true;return ++state.job;},AbortController,setAudition:async()=>{},clone:value=>({...value}),
+  browserAnalysisBinding:async()=>{throw Error('unexpected shared identity');},alignedMusic:value=>value,setProgress(){},ShowCompiler:{generate:async()=>({})},adoptShow(){},saveProject:async()=>true,
+  endBusy:()=>state.busy=false,refreshAuditionAvailability:async()=>{},toast(){},$:()=>({focus(){}}),updateButtons(){},diagnostics:null,analysisFallback:null};
+ vm.createContext(context);vm.runInContext(extract('generate','function alignedMusic('),context);
+ await context.generate();assert.equal(calls.length,1);assert.match(calls[0].analysisRefreshEpoch,/^[a-f0-9-]{36}$/);
+ assert.equal(calls[0].analysisIdentity,undefined);assert.equal(calls[0].studioPcmSha256,undefined);assert.equal(state.analysisExecutionMode,'resume');
+});

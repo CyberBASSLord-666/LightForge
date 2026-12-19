@@ -166,6 +166,8 @@
    const baseAnalysisOptions={projectId,analysisIdentity:request.analysisIdentity,analysisUrl:new URL(base+'analysis.wav',location.href).href,sensitivity:settings.sensitivity,
     bpmOverride:settings.bpmOverride||undefined,analysisQuality:settings.analysisQuality,
     vocalSemanticEnrichment:settings.vocalSemanticEnrichment===true,recurrenceAnalysis:settings.recurrenceAnalysis===true};
+   for(const key of ['studioPcmSha256','studioRhythmSha256'])
+    if(own(request,key)&&typeof request[key]==='string'&&/^[a-f0-9]{64}$/.test(request[key]))baseAnalysisOptions[key]=request[key];
    let expectedCacheIdentity=null;
    if(!needsAnalysis&&typeof MusicAnalyzer.cacheIdentity==='function'){
     // This probe reconstructs only a fully validated completed identity. Its

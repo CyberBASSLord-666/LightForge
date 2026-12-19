@@ -108,7 +108,7 @@ function validateConfiguration(config) {
   requireValue(['precision', 'balanced'].includes(config.analysis_options.analysisQuality), 'Choose explicit precision or balanced analysisQuality');
   // The harness owns source/cache identity and cannot claim a native bridge.
   for (const key of Object.keys(config.analysis_options)) {
-    requireValue(!/native|identity|fingerprint|refresh|projectId|cacheKey|workId|supportsNative/i.test(key), 'Reserved analysis option: ' + key);
+    requireValue(!/native|identity|fingerprint|refresh|projectId|cacheKey|workId|supportsNative|^studio(?:PcmSha256|RhythmSha256|RhythmId)$/i.test(key), 'Reserved analysis option: ' + key);
   }
   requireValue(Number.isSafeInteger(config.show_settings.seed) && config.show_settings.seed >= 0 && config.show_settings.seed <= 0xffffffff, 'An explicit uint32 show seed is required');
   requireValue([15, 20].includes(config.show_settings.stepMs), 'An explicit 15 or 20 ms show frame interval is required');
@@ -180,7 +180,7 @@ function createServer(webRoot, wav, lock, served) {
     if (!isAudio) served.add(relative);
     let range;
     try { range = parseRange(request.headers.range, stat.size); } catch { response.setHeader('Content-Range', 'bytes */' + stat.size); response.writeHead(416).end(); return; }
-    response.setHeader('Content-Type', ({ '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.wav': 'audio/wav' })[path.extname(file)] || 'application/octet-stream');
+    response.setHeader('Content-Type', ({ '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.wav': 'audio/wav' })[path.extname(file)] || 'application/octet-stream');
     response.setHeader('Content-Length', stat.size === 0 ? 0 : range.end - range.start + 1);
     if (range.partial) { response.statusCode = 206; response.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${stat.size}`); }
     if (request.method === 'HEAD' || stat.size === 0) response.end();

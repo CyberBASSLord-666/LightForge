@@ -30,6 +30,17 @@ analysis. These modes have different resource costs; they are explicit user
 choices, not interchangeable quality settings. Analysis can take much longer
 than the song and requires substantial memory and temporary storage.
 
+When you change tempo or sensitivity, choose **Analyze & recreate**. Studio
+checks the saved audio and model versions, reuses matching beat measurements,
+separated parts and sung notes, then updates the timing and lights. A second
+project made from identical decoded audio can reuse that work too. The settings
+and light cues stay independent. You can keep the default Studio quality.
+
+Use **Re-analyze music** when you want a fresh pass. That takes longer.
+Missing or damaged files, app updates and a change of analysis engine can
+also require new processing. Saved analysis files stay on the device and can
+remain in its temporary storage after a project is removed.
+
 After the first analysis, switch between Festival, Cinematic and Pulse without analyzing the song again. Fine tune offers
 light intensity, movement frequency, timing offsets, rhythm interpretation,
 interior palettes, voice/bass emphasis and individual section edits. The export

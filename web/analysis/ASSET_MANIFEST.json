@@ -4,8 +4,8 @@
     "sha256": "eadf8ab99ca8f0e37d2f575f0dbef4bafe09f0b5b4fd8d242687b66b5276b9ba"
   },
   "analyzer.js": {
-    "bytes": 27721,
-    "sha256": "babdfbe7b55556e21e29fcf95b980a2d539307a832c0f1eba2f0950a9d419f6b"
+    "bytes": 29832,
+    "sha256": "909d478c175ae002e821a4bb37075889d6c05573378f50d1d9ccaa579fd4b11c"
   },
   "bass-notes.js": {
     "bytes": 20479,
@@ -280,16 +280,16 @@
     "sha256": "1928c13321c87e0cc1d4deb4b7e140027f9a4f502d14c36db45abd124dfc1c06"
   },
   "separator-deux.js": {
-    "bytes": 15598,
-    "sha256": "2aa2c8a8334c0055bbfe9295c506914ebe811229c66e95abce45eeeb310c42c4"
+    "bytes": 19209,
+    "sha256": "add6858c1b1021d500b4f988c17231e01597af3e5c1c9a5e3006b93340872fa3"
   },
   "separator-mdx.js": {
     "bytes": 14538,
     "sha256": "3dc2ea45d5feff8d775b03221f180d476de3f1ac790d0b42b0eee323b2fee035"
   },
   "stem-cache.js": {
-    "bytes": 18096,
-    "sha256": "d464a6759188c19e83e9ea7b22fdcbfcdaaca99c06fea930f2fbe9306dcdd5fd"
+    "bytes": 18367,
+    "sha256": "510a075be65b1d314ad9458d333a6420070b469c93e9f1795d8ba136be114934"
   },
   "stem-routing.js": {
     "bytes": 8980,
@@ -328,15 +328,15 @@
     "sha256": "e6ad2b32659d136fc68282073e1e05018647a1a793f697152b3a33e151ecad61"
   },
   "wav-reader.js": {
-    "bytes": 12187,
-    "sha256": "d4da8f86ae2a357544257e40b4035d6c8db1a6f34cafed07351ed7570bfacd36"
+    "bytes": 13201,
+    "sha256": "54dd0af4308f9aa9c4ccf89f4553f0f0fa5020eea489a0c903324bcc4aaf6750"
   },
   "work-store.js": {
-    "bytes": 23043,
-    "sha256": "14b223531da867df95e69d1f4e2a92f20cb881cbeec5645b150e462100262dd4"
+    "bytes": 24384,
+    "sha256": "747788ef2c0d4d60894707bcd241d3b37b3036d03f7bd0aac92904f8c9d26c5a"
   },
   "worker.js": {
-    "bytes": 56982,
-    "sha256": "8d0edbd022ddcc46f165b75cc5e785579cb353cb1724bef4a3d09dcd4e4ad495"
+    "bytes": 60852,
+    "sha256": "a965bb804a47148013923ea0fafe74f92eabcad3ed87f508f2bfa41679dfd5a6"
   }
 }

@@ -52,6 +52,8 @@ final class AnalysisJobStore {
         request.remove("analysisNativeFallbackReason");
         request.remove("analysisNativeAttemptedExecution");
         request.remove("analysisJobId");
+        request.remove("studioPcmSha256");
+        request.remove("studioRhythmSha256");
         request.remove("forceFreshAnalysis");
         if(!new File(dir,"audio.wav").isFile())throw new IOException("This project's audio is missing.");
         JSONObject meta=ProjectStore.describe(new File(files,"projects"),projectId);
@@ -66,8 +68,11 @@ final class AnalysisJobStore {
             try{validateCheckpoint(request.optJSONObject("music"),meta.getDouble("duration"));}
             catch(Exception incomplete){request.put("needAnalysis",true);}
         }
-        String sourceHash=hash(source),analysisIdentity=analysisIdentity(dir,projectId,request);
-        request.put("analysisIdentity",analysisIdentity);
+        // Reuse the two existing WAV scans. An absent rhythm copy may be
+        // repaired on first read, so it cannot supply a trusted digest yet.
+        String sourceHash=hash(source),studioPcmSha256=hash(new File(dir,"audio.wav")),studioRhythmSha256=rhythmHash(dir);
+        String analysisIdentity=analysisIdentity(projectId,request,studioPcmSha256,studioRhythmSha256);
+        request.put("analysisIdentity",analysisIdentity).put("studioPcmSha256",studioPcmSha256).put("studioRhythmSha256",studioRhythmSha256);
         JSONObject old=status(files);
         File checkpoint=new File(directory(files),"checkpoint.json");
         boolean matchingPrior=old!=null&&!"completed".equals(old.optString("state"))
@@ -109,6 +114,7 @@ final class AnalysisJobStore {
         request.put("analysisJobId",jobId);
         JSONObject job=new JSONObject().put("id",jobId).put("projectId",projectId)
             .put("name",meta.getString("name")).put("sourceSHA256",sourceHash).put("analysisIdentity",analysisIdentity)
+            .put("studioPcmSha256",studioPcmSha256).put("studioRhythmSha256",studioRhythmSha256)
             .put("analysisExecutionMode",executionMode).put("requestId",jobId).put("state","preparing")
             .put("stage",reuse?"Restoring completed analysis":"Preparing background analysis").put("progress",0)
             .put("createdAt",System.currentTimeMillis()).put("updatedAt",System.currentTimeMillis()).put("hasCheckpoint",reuse)
@@ -176,13 +182,23 @@ final class AnalysisJobStore {
         validateNativeAttempt(fallbackReason,execution,request);
         return execution;
     }
-        static String analysisIdentity(File dir,String projectId,JSONObject request)throws Exception {
+    private static String rhythmHash(File dir)throws Exception {
+        File analysis=new File(dir,"analysis.wav");
+        return analysis.isFile()?hash(analysis):null;
+    }
+    static String analysisIdentity(File dir,String projectId,JSONObject request)throws Exception {
+        String studioPcmSha256=hash(new File(dir,"audio.wav")),studioRhythmSha256=rhythmHash(dir);
+        if((request.has("studioPcmSha256")&&!studioPcmSha256.equals(request.opt("studioPcmSha256")))
+            ||(request.has("studioRhythmSha256")&&(studioRhythmSha256==null||!studioRhythmSha256.equals(request.opt("studioRhythmSha256")))))
+            throw new IOException("The audio no longer matches the Studio analysis request.");
+        return analysisIdentity(projectId,request,studioPcmSha256,studioRhythmSha256);
+    }
+    private static String analysisIdentity(String projectId,JSONObject request,String studioPcmSha256,String studioRhythmSha256)throws Exception {
         JSONObject settings=request.optJSONObject("settings");if(settings==null)settings=new JSONObject();
         String quality="balanced".equals(settings.optString("analysisQuality"))?"balanced":"precision";
         double sensitivity=settings.optDouble("sensitivity",.82),bpm=settings.optDouble("bpmOverride",0);
         if(!Double.isFinite(sensitivity)||!Double.isFinite(bpm))throw new IOException("Invalid analysis settings.");
-        File analysis=new File(dir,"analysis.wav");
-        String input="bounded-analysis-v3|"+request.optString("analysisAppVersion")+"|"+projectId+"|"+hash(new File(dir,"audio.wav"))+"|"+(analysis.isFile()?hash(analysis):"")+"|"+quality+"|"+sensitivity+"|"+bpm;
+        String input="bounded-analysis-v3|"+request.optString("analysisAppVersion")+"|"+projectId+"|"+studioPcmSha256+"|"+(studioRhythmSha256==null?"":studioRhythmSha256)+"|"+quality+"|"+sensitivity+"|"+bpm;
         MessageDigest digest=MessageDigest.getInstance("SHA-256");
         byte[] bytes=digest.digest(input.getBytes(StandardCharsets.UTF_8));
         StringBuilder out=new StringBuilder();for(byte b:bytes)out.append(String.format(java.util.Locale.ROOT,"%02x",b&255));return out.toString();
@@ -197,6 +213,13 @@ final class AnalysisJobStore {
             ||!job.optString("projectId").equals(request.optString("projectId"))
             ||!job.optString("analysisIdentity").equals(request.optString("analysisIdentity")))
             throw new IOException("The analysis request lineage is invalid.");
+        // Jobs frozen before Studio reuse have no digest on either side.
+        for(String key:new String[]{"studioPcmSha256","studioRhythmSha256"}){
+            if(!job.has(key)&&!request.has(key))continue;
+            Object digest=job.opt(key);
+            if(!(digest instanceof String)||!((String)digest).matches("[a-f0-9]{64}")||!digest.equals(request.opt(key)))
+                throw new IOException("The Studio audio identity does not match its job.");
+        }
         if("fresh".equals(jobMode)&&!canonicalRefreshEpoch(job.optString("analysisRefreshEpoch")).equals(canonicalRefreshEpoch(request.optString("analysisRefreshEpoch"))))
             throw new IOException("The analysis refresh epoch does not match its job.");
         String jobAttempt=nativeFallbackExecution(job,request),requestAttempt=nativeFallbackExecution(request,request);

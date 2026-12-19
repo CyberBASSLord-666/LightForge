@@ -5,6 +5,12 @@
  */
 (function(root){'use strict';
 const NS='lightforge-analysis-v1',MAX_JSON=24*1024*1024,MAX_FLOATS=16*1024*1024;
+// Binary passages are always little-endian Float32, including old records.
+const LITTLE_ENDIAN=new Uint8Array(Uint32Array.of(1).buffer)[0]===1;
+function finiteSamples(pcm){
+ for(let i=0;i<pcm.length;i++)if(!Number.isFinite(pcm[i]))return false;
+ return true;
+}
 const IDENTITY='identity',CONTROL='cache-control',RECORD_VERSION=3,CONTROL_VERSION=1,FENCE_VERSION=1,FENCE_PREFIX='cache-fence-';
 const validKey=k=>typeof k==='string'&&/^[a-f0-9]{64}$/.test(k);
 const validName=n=>typeof n==='string'&&/^[a-z][a-z0-9-]{0,79}$/.test(n);
@@ -175,19 +181,47 @@ async function writeFence(prefixes){const token=newFenceToken(),name=fenceFile(t
    const metaGeneration=meta.version===1?0:meta.generation,metaFences=meta.version===RECORD_VERSION?meta.fences:[];
    const current=await currentControl(),after=await matchingFences(name);
    if((meta.version!==1&&meta.version!==2&&meta.version!==RECORD_VERSION)||meta.key!==key||meta.name!==name||!Array.isArray(meta.counts)||meta.counts.length<1||meta.counts.length>4||meta.counts.some(n=>!Number.isSafeInteger(n)||n<1)||!Number.isSafeInteger(metaGeneration)||metaGeneration<0||!Array.isArray(metaFences)||metaFences.some(token=>!validFenceToken(token))||new Set(metaFences).size!==metaFences.length||metaFences.some((token,index)=>index&&metaFences[index-1]>=token)||meta.counts.reduce((a,b)=>a+b,0)*4!==bytes.byteLength||await hash(bytes)!==meta.sha256||!sameFences(before,after)||metaGeneration!==generation(name,current)||!sameFences(metaFences,after))return null;
-   const data=new DataView(bytes),arrays=[];let at=0;
-   for(const count of meta.counts){const pcm=new Float32Array(count);memory('allocation',pcm.byteLength);for(let i=0;i<count;i++,at+=4){pcm[i]=data.getFloat32(at,true);if(!Number.isFinite(pcm[i]))return null;}memory('copy',pcm.byteLength);arrays.push(pcm);}return arrays;
+   // Blob.slice().arrayBuffer() owns a fresh, aligned payload for this read.
+   // Channels occupy disjoint ranges. Never transfer one channel's backing
+   // buffer independently: it contains the other channels of this passage.
+   const arrays=[];let at=0;
+   if(LITTLE_ENDIAN){
+    const pcm=new Float32Array(bytes);
+    if(!finiteSamples(pcm))return null;
+    for(const count of meta.counts){arrays.push(pcm.subarray(at,at+count));at+=count;}
+   }else{
+    const data=new DataView(bytes);
+    for(const count of meta.counts){
+     const pcm=new Float32Array(count);memory('allocation',pcm.byteLength);
+     for(let i=0;i<count;i++,at+=4){pcm[i]=data.getFloat32(at,true);if(!Number.isFinite(pcm[i]))return null;}
+     memory('copy',pcm.byteLength);arrays.push(pcm);
+    }
+   }
+   return arrays;
   }catch(e){if(e instanceof SyntaxError||e instanceof RangeError||e instanceof TypeError)return null;throw e;}
  }
  async function writeFloats(name,arrays){
   nameOf(name,'.bin');
   if(!Array.isArray(arrays)||!arrays.length||arrays.length>4||arrays.some(a=>!(a instanceof Float32Array)||!a.length))throw Error('Invalid passage checkpoint.');
-  const size=arrays.reduce((n,a)=>n+a.byteLength,0);if(size>MAX_FLOATS-4100)throw Error('Passage checkpoint is too large.');
+  const counts=arrays.map(a=>a.length),size=arrays.reduce((n,a)=>n+a.byteLength,0);if(size>MAX_FLOATS-4100)throw Error('Passage checkpoint is too large.');
   const current=await currentControl();if(generation(name,current)!==generation(name,authorizedControl))throw staleWorkError('Analysis work was invalidated by another session. Reopen and resume this song.');
-  const fenceIds=await writableFences(name),bytes=new Uint8Array(size),view=new DataView(bytes.buffer);let at=0;memory('allocation',bytes.byteLength);
-  for(const pcm of arrays)for(const value of pcm){if(!Number.isFinite(value))throw Error('A passage contains invalid audio.');view.setFloat32(at,value,true);at+=4;}
+  const fenceIds=await writableFences(name),bytes=new Uint8Array(size);let at=0;memory('allocation',bytes.byteLength);
+  if(arrays.length!==counts.length||counts.some((count,i)=>!(arrays[i] instanceof Float32Array)||arrays[i].length!==count))throw Error('Invalid passage checkpoint.');
+  // Keep hashing and OPFS writes on the same private snapshot. Typed set
+  // respects each input's bounds even if the channels share a larger buffer.
+  if(LITTLE_ENDIAN){
+   const snapshot=new Float32Array(bytes.buffer);
+   for(const pcm of arrays){snapshot.set(pcm,at);at+=pcm.length;}
+   if(!finiteSamples(snapshot))throw Error('A passage contains invalid audio.');
+  }else{
+   const view=new DataView(bytes.buffer);
+   for(const pcm of arrays)for(let i=0;i<pcm.length;i++){
+    const value=pcm[i];if(!Number.isFinite(value))throw Error('A passage contains invalid audio.');
+    view.setFloat32(at,value,true);at+=4;
+   }
+  }
   memory('copy',bytes.byteLength);
-  const header=new TextEncoder().encode(JSON.stringify({version:RECORD_VERSION,key,name,generation:generation(name,current),fences:fenceIds,counts:arrays.map(a=>a.length),sha256:await hash(bytes)})),prefix=new Uint8Array(4);
+  const header=new TextEncoder().encode(JSON.stringify({version:RECORD_VERSION,key,name,generation:generation(name,current),fences:fenceIds,counts,sha256:await hash(bytes)})),prefix=new Uint8Array(4);
   new DataView(prefix.buffer).setUint32(0,header.length,true);await atomic(name+'.bin',[prefix,header,bytes]);
   if(!sameFences(fenceIds,await matchingFences(name)))throw staleWorkError('Analysis work was invalidated while saving. Reopen and resume this song.');
  }

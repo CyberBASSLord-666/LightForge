@@ -6,7 +6,7 @@
 const RATE=22050,NS='lightforge-stems-v1',HASH_CHUNK=1024*1024;
 const validKey=k=>typeof k==='string'&&/^stem-[a-f0-9-]{36}$/.test(k);
 const validDigest=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
-const verified=new Set();
+const verified=new Set(),littleEndian=new Uint8Array(Uint32Array.of(1).buffer)[0]===1;
 // Optional CPU-kernel observations are separate from stem identity and IO.
 const timed=(telemetry,name,fn,scope)=>telemetry?.measure?telemetry.measure(name,fn,{scope}):fn();
 // Cache timestamps are retention/diagnostic metadata, never integrity input.
@@ -41,7 +41,14 @@ class Sha256{
   return Array.from(this.state,value=>value.toString(16).padStart(8,'0')).join('');
  }
 }
-async function digestFile(file){const digest=new Sha256();for(let at=0;at<file.size;at+=HASH_CHUNK)digest.update(new Uint8Array(await file.slice(at,Math.min(file.size,at+HASH_CHUNK)).arrayBuffer()));return digest.hex();}
+async function digestFile(file,signal){
+ const digest=new Sha256();
+ for(let at=0;at<file.size;at+=HASH_CHUNK){
+  if(signal?.aborted)throw new DOMException('Analysis cancelled','AbortError');
+  digest.update(new Uint8Array(await file.slice(at,Math.min(file.size,at+HASH_CHUNK)).arrayBuffer()));
+ }
+ return digest.hex();
+}
 function descriptor(meta,name){const value=meta?.files?.[name];if(!value||!Number.isSafeInteger(value.bytes)||value.bytes<44||!validDigest(value.sha256))throw Error('The separated audio integrity record is invalid. Analyze this song again.');return value;}
 function verificationKey(meta,name,file,entry){return [meta.key,meta.createdAt,name,entry.sha256,file.size,Number(file.lastModified)||0].join('|');}
 async function verify(file,meta,name){if(meta.version!==2)return;const entry=descriptor(meta,name),tag=verificationKey(meta,name,file,entry);if(verified.has(tag))return;if(file.size!==entry.bytes)throw Error('The separated audio is incomplete. Analyze this song again.');if(await digestFile(file)!==entry.sha256)throw Error('The separated audio integrity check failed. Analyze this song again.');verified.add(tag);}
@@ -77,7 +84,7 @@ class DownsampleWriter{
   const joined=new Float32Array(this.buffer.length+pcm.length);joined.set(this.buffer);joined.set(pcm,this.buffer.length);this.buffer=joined;this.received+=pcm.length;
   const end=final?Math.ceil(this.total/2):Math.max(0,Math.floor((this.received-32)/2)+1),values=new Float32Array(Math.max(0,end-this.next));
   if(values.length)timed(this.telemetry,'performance.resample_normalize',()=>{for(let i=0;i<values.length;i++){const center=(this.next+i)*2;let value=0;for(let j=0;j<this.filter.length;j++)value+=(this.buffer[center+j-31-this.base]||0)*this.filter[j];values[i]=Number.isFinite(value)?value:0;}},'stem-output-half-rate-fir');
-  if(values.length){const encoded=timed(this.telemetry,'performance.postprocessing',()=>{const bytes=new ArrayBuffer(values.length*4),view=new DataView(bytes);for(let i=0;i<values.length;i++)view.setFloat32(i*4,values[i],true);return new Uint8Array(bytes);},'stem-output-float32-encoding');await this.stream.write(encoded);this.digest.update(encoded);}
+  if(values.length){const encoded=timed(this.telemetry,'performance.postprocessing',()=>{if(littleEndian)return new Uint8Array(values.buffer);const bytes=new ArrayBuffer(values.length*4),view=new DataView(bytes);for(let i=0;i<values.length;i++)view.setFloat32(i*4,values[i],true);return new Uint8Array(bytes);},'stem-output-float32-encoding');await this.stream.write(encoded);this.digest.update(encoded);}
   this.next=end;const keep=Math.max(this.base,this.next*2-31),offset=Math.min(this.buffer.length,Math.max(0,keep-this.base));this.buffer=this.buffer.slice(offset);this.base+=offset;
  }
  async finish(){if(this.received!==this.total)throw Error('Separated audio ended before the music did.');await this.push(new Float32Array(0),this.received,true);await this.stream.close();return this.digest.hex();}
@@ -129,7 +136,7 @@ async function fullVoice(meta,telemetry=null){
  const {dir,stored}=await storedMeta(meta),file=await(await dir.getFileHandle('voice-full.wav')).getFile();
  if(file.size!==44+meta.fullSamples*4)throw Error('Full-resolution voice audio is incomplete.');
  const actual=new Uint8Array(await file.slice(0,44).arrayBuffer()),expected=header(meta.fullSamples,44100);if(actual.length!==44||actual.some((v,i)=>v!==expected[i]))throw Error('Full-resolution voice header is invalid.');await verify(file,stored,'voice-full.wav');
- return async(start,count)=>{if(!Number.isSafeInteger(start)||!Number.isSafeInteger(count)||start<0||count<0||start+count>meta.fullSamples)throw Error('Invalid full-resolution voice bounds.');const buffer=await file.slice(44+start*4,44+(start+count)*4).arrayBuffer();return timed(telemetry,'performance.audio_decode',()=>{const view=new DataView(buffer),out=new Float32Array(count);for(let i=0;i<count;i++)out[i]=view.getFloat32(i*4,true);return out;},'cached-full-voice-float32-pcm-decode');};
+ return async(start,count)=>{if(!Number.isSafeInteger(start)||!Number.isSafeInteger(count)||start<0||count<0||start+count>meta.fullSamples)throw Error('Invalid full-resolution voice bounds.');const buffer=await file.slice(44+start*4,44+(start+count)*4).arrayBuffer();return timed(telemetry,'performance.audio_decode',()=>{if(littleEndian)return new Float32Array(buffer,0,count);const view=new DataView(buffer),out=new Float32Array(count);for(let i=0;i<count;i++)out[i]=view.getFloat32(i*4,true);return out;},'cached-full-voice-float32-pcm-decode');};
 }
 root.LightForgeStemCache={create,files,readers,fullVoice,discard,prune,validKey,header,DownsampleWriter,FloatWriter,Sha256,digestFile};
 })(typeof self!=='undefined'?self:globalThis);

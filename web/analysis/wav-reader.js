@@ -94,6 +94,9 @@ class WavReader{
   });}
  const out=new Float32Array(count);if(factor===1){out.set(raw.subarray(-rawStart+start,-rawStart+start+count));}else{measure(count>0?this.telemetry:null,'resample_normalize',()=>{const filter=config.resampleHalfFIR;for(let i=0;i<count;i++){let center=(start+i)*2-rawStart,sum=0;for(let j=0;j<filter.length;j++)sum+=(raw[center+j-31]||0)*filter[j];out[i]=sum;}});}return out;}
  async hasPcm16Signal44100(start,count,minPeak){
+  return (await this.pcm16WindowProbe(start,count,minPeak,'activity'))?.active??null;
+ }
+ async pcm16WindowProbe(start,count,minPeak,mode='prefix'){
   // The native Studio separator reads the original WAV itself. An imported
   // PCM16 file cannot contain a nonzero sample smaller than one PCM step.
   // This shortcut is exact only for thresholds within that step and for
@@ -104,19 +107,39 @@ class WavReader{
   if(!Number.isSafeInteger(start)||!Number.isSafeInteger(count)||
      !Number.isSafeInteger(start+count)||count<0||count>44100*40)throw new Error('Invalid stereo audio read bounds.');
   const lo=Math.max(0,start),hi=Math.min(this.samples,start+count);
-  if(hi<=lo)return false;
+  if(hi<=lo)return {active:false};
+  const block=async(first,end)=>{
+   const data=await this.bytes(this.offset+first*this.align,this.offset+end*this.align-1);
+   if(data.byteLength!==(end-first)*this.align)throw new Error('The stereo audio transfer was incomplete. Reopen the project and try again.');
+   return new Uint8Array(data);
+  };
+  // Native Studio reads interleaved PCM16 stereo with zeros outside the song.
+  // Only candidate repeats need this full, byte-exact model input.
+  if(mode==='window'){
+   if(this.channels!==2)return null;
+   const bytes=await block(lo,hi);
+   if(hi-lo===count)return {pcm16:bytes};
+   const pcm16=new Uint8Array(count*this.align);
+   pcm16.set(bytes,(lo-start)*this.align);
+   return {pcm16};
+  }
   // Most passages contain signal in the first 2,048 frames. A silent prefix
   // proves nothing about the rest: read it before classifying a quiet passage.
   const prefixEnd=Math.min(lo+2048,hi);
   for(let first=lo;first<hi;){
    const end=first===lo?prefixEnd:hi;
-   const data=await this.bytes(this.offset+first*this.align,this.offset+end*this.align-1);
-   if(data.byteLength!==(end-first)*this.align)throw new Error('The stereo audio transfer was incomplete. Reopen the project and try again.');
-   const bytes=new Uint8Array(data);
-   for(let i=0;i<bytes.length;i++)if(bytes[i]!==0)return true;
+   const bytes=await block(first,end);
+   for(let i=0;i<bytes.length;i++)if(bytes[i]!==0){
+    if(mode!=='prefix'||this.channels!==2)return {active:true};
+    // A cheap filter on bytes we already read. This can only nominate
+    // candidates, never authorize reuse. Include the leading silence length.
+    let prefix=(first-start)*this.align+i;
+    for(let j=i;j<i+4096;j++)prefix=Math.imul(prefix^(j<bytes.length?bytes[j]:0),16777619);
+    return {active:true,prefix};
+   }
    first=end;
   }
-  return false;
+  return {active:false};
  }
  async stereo44100(start,count){
   if(this.rate!==44100)throw new Error('Voice separation needs the original 44.1 kHz music. Import the track through the app first.');
