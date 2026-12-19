@@ -8,7 +8,7 @@ uninstalling or changing phones.
 ## Create a show
 
 1. Tap **Choose a song** and select an unprotected local audio file. You can also use **Try the demo**.
-2. Pick a style and tap **Create my light show**. The app starts with Studio analysis. **Customize** opens the full editor.
+2. Pick a style and tap **Create my light show**. Keep **Studio** for full detail or choose **Balanced** under **On this phone** to use less memory. Both run offline for free. **Customize** opens the full editor.
 3. Tap **Play show** to watch the result in 3D. Drag the car to change your view. **Edit show** lets you change the style or fine-tune individual moments.
 4. When you like the result, tap **Export** to save your USB-ready ZIP.
 
@@ -30,7 +30,7 @@ analysis. These modes have different resource costs; they are explicit user
 choices, not interchangeable quality settings. Analysis can take much longer
 than the song and requires substantial memory and temporary storage.
 
-Festival, Cinematic and Pulse supply different visual styles. Fine tune offers
+After the first analysis, switch between Festival, Cinematic and Pulse without analyzing the song again. Fine tune offers
 light intensity, movement frequency, timing offsets, rhythm interpretation,
 interior palettes, voice/bass emphasis and individual section edits. The export
 frame interval is 15 or 20 ms. Finer command placement does not imply equally

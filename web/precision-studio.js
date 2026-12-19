@@ -131,7 +131,12 @@
     if(current!==feedbackShow){feedbackShow=current;renderFeedback(current);}
     const changed=lastProject!==state.project?.id||lastMusic!==state.music||lastSettings!==state.settings||lastShow!==state.show;
     if(!changed){renderEvents();return;}
-    if(lastProject!==state.project?.id){reset();page=0;message('');}
+    if(lastProject!==state.project?.id){
+      // Clear the old draft before binding the editor to a different song.
+      // The part selector lives outside the form and needs its own reset.
+      $('musicCueForm').reset();$('cueRole').selectedIndex=0;$('cueWorkspace').open=false;
+      reset();page=0;message('');
+    }
     lastProject=state.project?.id;lastMusic=state.music;lastSettings=state.settings;lastShow=state.show;
     if(document.activeElement!==$('vocalOffset'))$('vocalOffset').value=state.settings.vocalOffsetMs||0;
     if(document.activeElement!==$('bassOffset'))$('bassOffset').value=state.settings.bassOffsetMs||0;

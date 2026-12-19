@@ -18,6 +18,9 @@ panels.outputs.append($('channelStudio'));$('channelStudio').open=true;
 panels.music.append($('musicIntelligence'));panels.review.append($('precisionStudio'));
 const sections=document.querySelector('.sections-card');panels.compose.append(sections);
 const unavailable=document.createElement('p');unavailable.className='cockpit-unavailable';unavailable.textContent='Analyze your track to inspect its musical detail.';panels.music.prepend(unavailable);
+const reviewPrompt=unavailable.cloneNode(false);
+reviewPrompt.textContent='Create your show to review the timing and practice individual moments.';
+panels.review.prepend(reviewPrompt);
 controls.replaceChildren(workspace,action);
 function select(id){for(const b of tabs.children){const yes=b.dataset.workspace===id;b.setAttribute('aria-selected',String(yes));b.tabIndex=yes?0:-1;panels[b.dataset.workspace].hidden=!yes;}document.dispatchEvent(new CustomEvent('lightforge:workspace',{detail:id}));}
 select('compose');
@@ -27,6 +30,7 @@ $('quickTune').onclick=()=>{select('compose');controls.scrollIntoView({behavior:
 // Reuse the real style controls while a new track waits for its first show.
 // Reattach them before a project switch so the editor's read-only guard applies.
 const starter=$('startStyle'),styles=feel.querySelector('.style-options'),styleHeading=feel.querySelector('h3');
+const analysisMode=$('analysisMode'),advancedControls=analysisMode.parentElement;
 function updateStudio(){
  const {project,show,loadingProject,saveBlocked,busy,composing,needAnalysis}=app.state;
  const choosing=!!project&&!show&&!loadingProject&&!saveBlocked;
@@ -34,6 +38,9 @@ function updateStudio(){
  document.body.classList.toggle('has-project',!!project);
  if(choosing&&styles.parentElement!==starter)starter.append(styles);
  else if(!choosing&&styles.parentElement===starter)feel.querySelector('.section-heading').after(styles);
+ if(choosing&&analysisMode.parentElement!==starter)starter.append(analysisMode);
+ else if(!choosing&&analysisMode.parentElement===starter)advancedControls.prepend(analysisMode);
+ reviewPrompt.hidden=!!app.state.music;
  starter.hidden=!choosing;
  starter.inert=busy;
  if(choosing){
@@ -44,7 +51,7 @@ function updateStudio(){
  $('playShow').hidden=!ready;
  $('playShow').disabled=!ready||busy||composing||app.state.auditionLoading;
  $('quickAction').setAttribute('aria-label',ready?'Export USB-ready show':$('quickAction').textContent);
- $('trackPhase').textContent=saveBlocked?'Reopen saved show':loadingProject?'Opening show':composing?'Updating lights':ready?'Ready to play':needAnalysis?'Analysis needed':'Your song';
+ $('trackPhase').textContent=saveBlocked?'Reopen saved show':loadingProject?'Opening show':composing?'Updating lights':ready?'Ready to play':needAnalysis&&app.state.music?'Analysis needed':'Your song';
  $('quickTune').textContent=ready?'Edit show ↓':'Customize ↓';
 }
 document.addEventListener('lightforge:changed',updateStudio);

@@ -275,15 +275,15 @@ function settingsChanged(needsAnalysis=false){
  state.compileAbort?.abort();state.compileId++;state.composing=false;clearTimeout(regenTimer);
  if(needsAnalysis){state.needAnalysis=true;state.analysisExecutionMode='fresh';}syncControls();scheduleSave();
  if(state.music&&!needsAnalysis&&!state.needAnalysis){state.composing=true;updateButtons();regenTimer=setTimeout(()=>regenerate(),220);}
- else if(state.needAnalysis){$('validationCard').hidden=true;text($('generationHint'),'Create again to analyze the music with your updated music settings.');}
+ else if(state.needAnalysis&&state.music){$('validationCard').hidden=true;text($('generationHint'),'Create again to analyze the music with your updated music settings.');}
 }
 function updateButtons(){
  const has=!!state.show,waiting=state.busy||state.loadingProject||state.composing||state.auditionLoading,ready=currentShowMatches()&&state.show.validation?.valid;
  const locked=state.loadingProject||state.saveBlocked;
  document.querySelector('.controls-column').inert=locked;$('quickTune').disabled=locked;
- $('generate').disabled=!state.project||waiting||state.saveBlocked;text($('quickAction'),state.saveBlocked?'Retry opening show':state.composing?'Updating your show…':ready?'Export':state.needAnalysis?'Analyze & recreate':'Create my light show');
+ $('generate').disabled=!state.project||waiting||state.saveBlocked;text($('quickAction'),state.saveBlocked?'Retry opening show':state.composing?'Updating your show…':ready?'Export':state.needAnalysis&&state.music?'Analyze & recreate':'Create my light show');
  $('quickAction').classList.toggle('export',!!ready);$('quickAction').disabled=waiting||!!(state.saveBlocked&&state.backgroundApplying);
- text($('generate').querySelector('span'),state.needAnalysis?'Analyze & recreate':has?'Recreate light show':'Create my light show');$('play').disabled=!state.project||state.loadingProject||state.auditionLoading;$('seek').disabled=state.auditionLoading;$('backBeat').disabled=state.auditionLoading;$('forwardBeat').disabled=state.auditionLoading;
+ text($('generate').querySelector('span'),state.needAnalysis&&state.music?'Analyze & recreate':has?'Recreate light show':'Create my light show');$('play').disabled=!state.project||state.loadingProject||state.auditionLoading;$('seek').disabled=state.auditionLoading;$('backBeat').disabled=state.auditionLoading;$('forwardBeat').disabled=state.auditionLoading;
  $('undo').disabled=!state.history.length||state.busy||state.loadingProject;if($('redo'))$('redo').disabled=!state.future.length||state.busy||state.loadingProject;
  $('export').disabled=waiting||!ready;$('noShowOverlay').hidden=has;
  if(state.saveBlocked)text($('generationHint'),'Retry opening this show before making edits.');
@@ -738,7 +738,16 @@ $('newProject').onclick=openAudioPicker;$('restoreBackup').onclick=()=>{if(!nati
 function safeName(name){return String(name||'My_Show').replace(/[^a-zA-Z0-9_-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,70)||'My_Show';}
 function zipStored(files){const encoder=new TextEncoder(),table=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xedb88320^(c>>>1):c>>>1;table[n]=c>>>0;}const crc=data=>{let c=0xffffffff;for(const b of data)c=table[(c^b)&255]^(c>>>8);return(c^0xffffffff)>>>0;};const local=[],central=[];let offset=0,centralSize=0;for(const [name,data] of files){const n=encoder.encode(name),sum=crc(data),h=new Uint8Array(30+n.length),v=new DataView(h.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,0x800,true);v.setUint32(14,sum,true);v.setUint32(18,data.length,true);v.setUint32(22,data.length,true);v.setUint16(26,n.length,true);h.set(n,30);local.push(h,data);const c=new Uint8Array(46+n.length),cv=new DataView(c.buffer);cv.setUint32(0,0x02014b50,true);cv.setUint16(4,20,true);cv.setUint16(6,20,true);cv.setUint16(8,0x800,true);cv.setUint32(16,sum,true);cv.setUint32(20,data.length,true);cv.setUint32(24,data.length,true);cv.setUint16(28,n.length,true);cv.setUint32(42,offset,true);c.set(n,46);central.push(c);centralSize+=c.length;offset+=h.length+data.length;}const end=new Uint8Array(22),ev=new DataView(end.buffer);ev.setUint32(0,0x06054b50,true);ev.setUint16(8,files.length,true);ev.setUint16(10,files.length,true);ev.setUint32(12,centralSize,true);ev.setUint32(16,offset,true);return new Blob([...local,...central,end],{type:'application/zip'});}
 function exported(data){state.pendingExport=null;state.acceptProgress=false;endBusy();state.exportId=data.id||data.exportId||state.exportId;text($('exportName'),data.name||'Your light show ZIP');$('shareExport').hidden=!native();$('exportSuccess').hidden=false;}
-function resetStudio(){if(state.loadingProject||state.saveBlocked)return;snapshot();state.settings=clone(defaults);state.needAnalysis=!!state.music;settingsChanged(true);toast('Recommended settings restored.');}
+function resetStudio(){
+ if(state.loadingProject||state.saveBlocked||state.busy)return;
+ // Lighting edits alone do not invalidate a completed analysis for this track.
+ const canReuse=!!state.music&&state.music.analysisVersion===8&&!state.needAnalysis&&
+  ['analysisQuality','sensitivity','bpmOverride','vocalSemanticEnrichment','recurrenceAnalysis']
+   .every(key=>state.settings[key]===defaults[key]);
+ snapshot();state.settings=clone(defaults);
+ settingsChanged(!!state.music&&!canReuse);
+ toast(canReuse?'Settings reset. Reusing this song’s analysis.':'Recommended settings restored.');
+}
 function canvasSize(canvas){const rect=canvas.getBoundingClientRect(),ratio=Math.min(window.devicePixelRatio||1,2);if(!rect.width||!rect.height)return null;const w=Math.round(rect.width*ratio),h=Math.round(rect.height*ratio);if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}return {ctx:canvas.getContext('2d'),w:rect.width,h:rect.height,ratio};}
 function resizeCanvases(){if(previewPaused||document.hidden)return;renderFrame(audio.currentTime||0);drawWave();}
 function rounded(ctx,x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}

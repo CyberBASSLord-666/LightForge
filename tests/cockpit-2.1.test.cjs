@@ -39,7 +39,17 @@ test('cockpit navigation preserves real transactional cue editing and project ch
   val('vocalOffset',-125);val('bassOffset',210);await d.getElementById('roleTimingForm').onsubmit({preventDefault(){}});assert.equal(app.state.settings.vocalOffsetMs,-125);assert.equal(app.state.settings.musicCues[0].start,3.137);
   await app.saveProject();assert.equal(writes.at(-1).provenance.app,require('../web/version.js').name);assert.equal(writes.at(-1).settings.musicCues[0].label,'Final note');assert.ok(writes.at(-1).compiled.sha256);
   d.getElementById('listenMusicCue').onclick();assert.equal(loops.length,1);
+  // An unfinished draft belongs to this song, even when it has no saved cue ID.
+  const workspace=d.getElementById('cueWorkspace');
+  workspace.open=true;
+  val('cueRole','bass');d.getElementById('cueRole').onchange();
+  val('musicCueLabel','First song only');val('musicCueStrength',57);val('musicCuePitch',41);
+  d.dispatchEvent(new w.Event('lightforge:changed'));
+  assert.equal(workspace.open,true);assert.equal(d.getElementById('musicCueLabel').value,'First song only');
   await app.selectProject({id:'b',name:'New song',duration:12,audioUrl:'new.wav'},true);assert.equal(app.state.settings.musicCues.length,0);assert.equal(app.state.settings.vocalOffsetMs,0);assert.equal(app.state.settings.bassOffsetMs,0);
+  assert.equal(workspace.open,false);
+  const defaults={cueRole:'vocals',musicCueLabel:'',musicCueStart:'0',musicCueEnd:'0.3',musicCueAction:'accent',musicCueStrength:'80',musicCuePitch:''};
+  for(const [id,value] of Object.entries(defaults))assert.equal(d.getElementById(id).value,value,id);
   assert.equal(starter.hidden,false);assert.equal(playShow.hidden,true);
   assert.equal(starter.querySelector('.style-options'),styles);
   assert.equal(d.querySelectorAll('.style-options').length,1);

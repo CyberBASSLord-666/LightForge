@@ -248,3 +248,18 @@ body { background:var(--bg); color:var(--text); font-family:Inter,system-ui,sans
 
 .preview-top #previewBadge { display:inline; font:inherit; letter-spacing:inherit; margin:0 }
 .facts-grid h3 { font-size:15px; margin:0 0 6px; font-weight:620 }
+
+#analysisMode { min-width:0 }
+#startStyle #analysisMode { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:5px 10px; border-top:1px solid #ffffff18; padding-top:13px; margin-top:15px }
+#startStyle #analysisMode label { color:#dbe0fb; margin:0; font-size:12px; letter-spacing:0; text-transform:none }
+#startStyle #analysisQuality { margin:0; width:100%; min-width:0; min-height:44px; padding:8px 6px; font-size:13px; color:#edecff; background-color:#22263e; border:1px solid #474c69; border-radius:12px }
+#startStyle #analysisQualityNote { grid-column:1/-1; max-width:none; font-size:12px; margin:2px 0 0 }
+@media(min-width:900px) {
+  #startStyle { display:grid; grid-template-columns:minmax(0,1fr) minmax(320px,1fr); gap:6px 32px }
+  #startStyle .style-options { width:100%; grid-column:2; grid-row:1/4; align-self:center }
+  #startStyle #analysisMode { margin-top:4px; padding-top:10px }
+}
+@media(max-width:360px) {
+  #startStyle #analysisQuality { font-size:12px }
+  #startStyle #analysisMode { gap:4px 6px }
+}
