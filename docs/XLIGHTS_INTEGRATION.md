@@ -47,10 +47,12 @@ inference. The reader check measures compatibility, not a performance gain.
 The release regression gate now:
 
 - Parses Tesla's official xLights layout and checks all profile output addresses.
-- Runs 15 ms and 20 ms production FSEQ exports through Tesla's official Python
-  validator, then independently checks the 200-channel payload, version,
-  metadata bounds and uncompressed layout. Tesla's validator by itself is a
-  format check; it does not validate vehicle choreography or physical timing.
+- Checks both reference hashes before loading Tesla's validator and channel map.
+- Runs 15 ms and 20 ms production FSEQ exports through the validator. Cases
+  cover a fractional final frame and closely spaced vocal and bass cues with
+  a 173 ms offset. The test separately checks the 200-channel payload hash,
+  version, metadata bounds, uncompressed layout and final all-off frame.
+  These checks establish file compatibility. Physical timing needs a vehicle test.
 - Checks raw frame access and physical preview against the same frame boundary
   across 17,498 timestamps. Previously, floating-point conversion could select
   the preceding raw frame, for example at 4.02 seconds with a 20 ms interval.

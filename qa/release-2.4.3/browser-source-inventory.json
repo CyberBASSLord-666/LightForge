@@ -51,6 +51,7 @@
     "qa/release-2.4.3/browser.cjs",
     "qa/release-1.6.0/actual-music-user-glass-prefix64-analysis.json",
     "version.json",
+    "web/model-3-stage.webp",
     "web/demo/glass-castle.wav"
   ],
   "background": [

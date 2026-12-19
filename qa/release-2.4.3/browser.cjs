@@ -36,6 +36,22 @@ async function captureApplicationDiagnostics(page,receipt,phase){
  recordApplicationDiagnostics(receipt,phase,snapshot);
  writeJsonAtomic(output,receipt);
 }
+// Run Deque's engine in the QA browser only. Retain rule IDs and counts,
+// never DOM fragments, accessible names, form values or project data.
+async function checkAccessibility(page,view){
+ if(!await page.evaluate(()=>!!window.axe))await page.addScriptTag({path:require.resolve('axe-core/axe.min.js')});
+ const findings=await page.evaluate(async()=>{
+  await document.fonts.ready;
+  // Measure the settled panel, not the first translucent frame of a tab change.
+  await Promise.allSettled(document.getAnimations()
+   .filter(a=>Number.isFinite(a.effect?.getComputedTiming().endTime))
+   .map(a=>a.finished));
+  const tags=['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa','best-practice'];
+  const result=await window.axe.run(document,{runOnly:{type:'tag',values:tags}});
+  return result.violations.map(rule=>({id:rule.id,count:rule.nodes.length}));
+ });
+ assert.deepEqual(findings,[],view+' accessibility findings: '+JSON.stringify(findings));
+}
 async function captureVisibleScore(page,width){
  await page.locator('#scoreCanvas').scrollIntoViewIfNeeded();
  await page.waitForFunction(()=>{const canvas=document.getElementById('scoreCanvas'),box=canvas.getBoundingClientRect(),dpr=Math.min(2,devicePixelRatio||1);return canvas.clientWidth>0&&box.top<innerHeight&&box.bottom>0&&canvas.width===Math.round(canvas.clientWidth*dpr)&&canvas.height===Math.round(canvas.clientHeight*dpr);},{},{timeout:10000});
@@ -121,11 +137,17 @@ const hashes=()=>Object.fromEntries(sourceNames().map(f=>[f,crypto.createHash('s
   }
   await captureApplicationDiagnostics(page,receipt,'after-responsive-captures');
   receipt.checks.push('Score captures follow visibility, intrinsic/CSS dimensions at the effective DPR, and two animation frames.');
-  for(const id of ['compose','music','outputs','review']){await page.locator('#workspace-'+id).click();assert.equal(await page.locator('#panel-'+id).isVisible(),true);await page.locator('#panel-'+id).screenshot({path:path.join(out,'workspace-'+id+'.png')});await captureApplicationDiagnostics(page,receipt,'workspace-'+id);}await page.locator('#workspace-compose').focus();await page.keyboard.press('ArrowRight');assert.equal(await page.locator('#workspace-music').getAttribute('aria-selected'),'true');await page.locator('#scoreZoomIn').click();await page.waitForFunction(()=>document.getElementById('scoreScale').textContent!=='Full track');assert.doesNotMatch(await page.locator('#scoreScale').innerText(),/Full track/);receipt.checks.push('Workspace tabs support keyboard navigation; musical score zoom is operational.');await captureApplicationDiagnostics(page,receipt,'after-keyboard-and-zoom');
+  for(const id of ['compose','music','outputs','review']){await page.locator('#workspace-'+id).click();assert.equal(await page.locator('#panel-'+id).isVisible(),true);await page.locator('#panel-'+id).screenshot({path:path.join(out,'workspace-'+id+'.png')});await checkAccessibility(page,id);await captureApplicationDiagnostics(page,receipt,'workspace-'+id);}await page.locator('#workspace-compose').focus();await page.keyboard.press('ArrowRight');assert.equal(await page.locator('#workspace-music').getAttribute('aria-selected'),'true');await page.locator('#scoreZoomIn').click();await page.waitForFunction(()=>document.getElementById('scoreScale').textContent!=='Full track');assert.doesNotMatch(await page.locator('#scoreScale').innerText(),/Full track/);receipt.checks.push('Workspace tabs support keyboard navigation; musical score zoom is operational.');await captureApplicationDiagnostics(page,receipt,'after-keyboard-and-zoom');
   receipt.checks.push('320, 393, 768 and 1440 px layouts have no horizontal overflow or duplicate IDs; screenshots retained.');
-  for(const width of [393,1440]){await page.setViewportSize({width,height:960});for(const view of ['shows','guide']){await page.locator('.nav-item[data-navigate="'+view+'"]').click();assert.equal(await page.locator('#'+view).isVisible(),true);assert.equal(await page.locator('#'+view+'Title').isVisible(),true);assert.equal(await page.locator('.nav-item[data-navigate="'+view+'"]').getAttribute('aria-current'),'page');if(view==='shows')assert.equal(await page.locator('#showList .saved-show').count(),1);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));await page.screenshot({path:path.join(out,view+'-'+width+'.png'),fullPage:true,animations:'disabled'});await captureApplicationDiagnostics(page,receipt,view+'-'+width);}}
+  for(const width of [393,1440]){await page.setViewportSize({width,height:960});for(const view of ['shows','guide']){await page.locator('.nav-item[data-navigate="'+view+'"]').click();assert.equal(await page.locator('#'+view).isVisible(),true);assert.equal(await page.locator('#'+view+'Title').isVisible(),true);assert.equal(await page.locator('.nav-item[data-navigate="'+view+'"]').getAttribute('aria-current'),'page');if(view==='shows')assert.equal(await page.locator('#showList .saved-show').count(),1);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));await page.screenshot({path:path.join(out,view+'-'+width+'.png'),fullPage:true,animations:'disabled'});if(width===393)await checkAccessibility(page,view);await captureApplicationDiagnostics(page,receipt,view+'-'+width);}}
   const backgroundDraws=await page.evaluate(async()=>{await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);const canvas=document.getElementById('scoreCanvas'),context=canvas.getContext('2d'),original=context.clearRect;let draws=0;context.clearRect=function(...args){draws++;return original.apply(this,args);};const audio=document.getElementById('audio');await audio.play();await new Promise(r=>setTimeout(r,400));audio.pause();context.clearRect=original;return draws;});assert.equal(backgroundDraws,0);receipt.checks.push('The source-time score stops drawing when its workspace is offscreen during audio playback.');
-  fresh=await browser.newPage({viewport:{width:393,height:852}});fresh.on('pageerror',e=>errors.push(e.message));await fresh.addInitScript(()=>{window.Android={pickAudio(){},getBootstrap:()=>JSON.stringify({projects:[],version:'2.4.3'})};});await fresh.goto('http://127.0.0.1:'+server.address().port);await fresh.waitForFunction(()=>!!window.LightForgeApp);assert.equal(await fresh.locator('#emptyCard').isVisible(),true);assert.ok(await fresh.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));await fresh.screenshot({path:path.join(out,'first-launch-393.png'),fullPage:true,animations:'disabled'});await captureApplicationDiagnostics(fresh,receipt,'first-launch');await fresh.close();receipt.checks.push('First launch, saved-show collection and vehicle guide render without overflow or page errors at phone and desktop sizes.');
+  fresh=await browser.newPage({viewport:{width:393,height:852}});fresh.on('pageerror',e=>errors.push(e.message));await fresh.addInitScript(()=>{window.Android={pickAudio(){},getBootstrap:()=>JSON.stringify({projects:[],version:'2.4.3'})};});await fresh.goto('http://127.0.0.1:'+server.address().port);await fresh.waitForFunction(()=>!!window.LightForgeApp);assert.equal(await fresh.locator('#emptyCard').isVisible(),true);assert.ok(await fresh.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));await fresh.locator('.launch-art img').evaluate(img=>img.decode());
+  await fresh.screenshot({path:path.join(out,'first-launch-393.png'),fullPage:true,animations:'disabled'});await captureApplicationDiagnostics(fresh,receipt,'first-launch');await checkAccessibility(fresh,'launch');
+  await fresh.evaluate(()=>LightForgeApp.selectProject({id:'style-check',name:'Style check',duration:64,audioUrl:'/demo/glass-castle.wav'},true));
+  await fresh.locator('#startStyle').waitFor();
+  await checkAccessibility(fresh,'style selection');
+  receipt.checks.push('axe-core found no automated violations across launch, style selection, four workspaces, saved shows and the guide.');
+  await fresh.close();receipt.checks.push('First launch, saved-show collection and vehicle guide render without overflow or page errors at phone and desktop sizes.');
   await captureApplicationDiagnostics(page,receipt,'final');
   // Persist diagnostic evidence before failing even if no pageerror was raised.
   writeJsonAtomic(output,receipt);
