@@ -7,8 +7,15 @@ uninstalling or changing phones.
 
 ## Create a show
 
-Select **Choose music**, choose an unprotected local audio file, choose a style
-and analysis mode, then select **Create my light show**. WAV, MP3, M4A/AAC, FLAC
+1. Tap **Choose a song** and select an unprotected local audio file. You can also use **Try the demo**.
+2. Pick a style and tap **Create my light show**. The app starts with Studio analysis. **Customize** opens the full editor.
+3. Tap **Play show** to watch the result in 3D. Drag the car to change your view. **Edit show** lets you change the style or fine-tune individual moments.
+4. When you like the result, tap **Export** to save your USB-ready ZIP.
+
+Open **Audio layers and looping** below the player to practice a passage. Open
+**Lighting and display** to change the scene or rendering quality.
+
+WAV, MP3, M4A/AAC, FLAC
 and OGG/Opus support depends on Android's installed decoders. Protected streaming
 downloads are not ordinary importable files.
 
@@ -130,7 +137,7 @@ only copy of the saved show.
 
 ## Export to USB
 
-Select **Export USB-ready show** and choose a location in Android's Save dialog.
+Select **Export** beside the player or **Export USB-ready show** in the editor and choose a location in Android's Save dialog.
 The exporter validates FSEQ bytes against the soundtrack, checks movement budgets,
 and verifies ZIP-entry sizes and CRCs before presenting the completed archive.
 

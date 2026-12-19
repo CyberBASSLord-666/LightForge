@@ -68,6 +68,7 @@
     $('setLoopEnd').textContent = loop.b === null ? 'Set B' : `B ${stamp(loop.b)}`;
     $('toggleLoop').disabled = !loopValid() || unavailable();
     $('toggleLoop').classList.toggle('selected', loop.enabled);
+    $('loopTag').hidden = !loop.enabled;
     $('toggleLoop').setAttribute('aria-pressed', String(loop.enabled));
     $('toggleLoop').textContent = loop.enabled ? 'Loop on' : 'Loop';
     $('clearLoop').disabled = loop.a === null && loop.b === null;

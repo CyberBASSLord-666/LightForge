@@ -19,9 +19,10 @@ source or a successful build is not, by itself, a published release.
 
 ## Create, edit and export
 
-Choose **Choose music**, select an unprotected local audio file, select a style
-and analysis mode, then use **Create my light show**. Studio prioritizes the full
-Deux separation path; Balanced is an explicit lighter MDX alternative. Both
+Tap **Choose a song**, pick a local audio file and a style, then tap
+**Create my light show**. Use **Play show** to preview it in 3D and
+**Export** to save it. **Customize** opens detailed settings. Studio uses full
+Deux separation. Balanced offers a lighter MDX alternative. Both
 include learned rhythm and sung-note analysis. Model outputs remain estimates,
 not lyric alignment or guaranteed musical accuracy.
 

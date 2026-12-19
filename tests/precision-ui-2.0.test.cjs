@@ -74,6 +74,7 @@ test('show feedback loops the strongest available cue per part and a sampled pau
   assert.equal(w.StudioTools.getLoop().enabled,false);
   for(const [index,a,b] of [[0,11.375,12],[1,0,.75],[2,4.5,7.5]]){
    rows()[index].click();
+   assert.equal($('playbackOptions').open,true);assert.equal($('loopTag').hidden,false);
    assert.deepEqual({...w.StudioTools.getLoop()},{a,b,enabled:true});
    assert.equal($('audio').currentTime,a);
   }

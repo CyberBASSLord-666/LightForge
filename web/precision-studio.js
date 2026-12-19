@@ -56,6 +56,8 @@
         if(!row.isConnected||!details.open||reviewableShow()!==show||app.state.selection!==selection||app.state.project!==project)return;
         const looped=window.StudioTools?.loopPassage?.(a,b);
         if(!looped)seek(start);
+        else $('playbackOptions').open=true;
+        document.querySelector('.preview-card')?.scrollIntoView?.({behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});
         status.textContent=looped?`Loop set from ${time(a)} to ${time(b)}. Use the player to start or stop playback.`:'Moved to this moment. Looping is unavailable.';
       });
       const title=document.createElement('strong');
