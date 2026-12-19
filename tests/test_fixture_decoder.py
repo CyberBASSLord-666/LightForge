@@ -51,21 +51,24 @@ class FixtureDecoderTests(unittest.TestCase):
         self.assertEqual(components, ['main', 'multiverse', 'restricted', 'universe'])
 
     def test_consumer_aws_runner_uses_identical_authenticated_archive_sources(self):
-        aws = MIRRORS.replace(b'azure.archive', b'us-east-2.ec2.archive')
-        self.assertEqual(hashlib.sha256(aws).hexdigest(),
-                         'af9816b59bc904eaf28838ae673ac2b625b6628bebfc67a7cbeae78ba06e226a')
         expected = D.canonical_source(SOURCE, OS, 'amd64', MIRRORS)
-        for mirrors in (aws, MIRRORS):
-            self.assertEqual(consumer.canonical_source(SOURCE, OS, 'amd64', mirrors), expected)
-        with self.assertRaises(ValueError):
-            D.canonical_source(SOURCE, OS, 'amd64', aws)
-        with mock.patch.object(D, 'canonical_source', consumer.canonical_source):
-            self.assertIsNone(self.exercise(mirrors=aws)[2])
-            self.assertIsInstance(self.exercise(mirrors=aws, mirror_drift=True)[2], ValueError)
+        self.assertEqual(consumer.canonical_source(SOURCE, OS, 'amd64', MIRRORS), expected)
+        for region, digest in (
+                (b'us-east-1', 'a2bb2df22268b8c38a7f8654324d15a598d4e20fac9f3ee733b68cae85c460cd'),
+                (b'us-east-2', 'af9816b59bc904eaf28838ae673ac2b625b6628bebfc67a7cbeae78ba06e226a')):
+            with self.subTest(region=region):
+                aws = MIRRORS.replace(b'azure.archive', region + b'.ec2.archive')
+                self.assertEqual(hashlib.sha256(aws).hexdigest(), digest)
+                self.assertEqual(consumer.canonical_source(SOURCE, OS, 'amd64', aws), expected)
+                with self.assertRaises(ValueError):
+                    D.canonical_source(SOURCE, OS, 'amd64', aws)
+                with mock.patch.object(D, 'canonical_source', consumer.canonical_source):
+                    self.assertIsNone(self.exercise(mirrors=aws)[2])
+                    self.assertIsInstance(self.exercise(mirrors=aws, mirror_drift=True)[2], ValueError)
 
     def test_consumer_rejects_altered_aws_mirrors_or_source_fields(self):
-        aws = consumer.AWS_MIRRORS
-        for mirrors in (aws.replace(b'us-east-2', b'us-east-1'), aws + b'# extra\n',
+        aws = MIRRORS.replace(b'azure.archive', b'us-east-2.ec2.archive')
+        for mirrors in (aws.replace(b'us-east-2', b'us-east-3'), aws + b'# extra\n',
                         aws.replace(b'priority:2', b'priority:1'), aws.replace(b'https:', b'http:'),
                         aws.replace(b'.com/', b'.com.invalid/'), None):
             with self.subTest(mirrors=mirrors), self.assertRaises(ValueError):

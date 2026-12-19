@@ -172,9 +172,10 @@ Ordinary verification
 retains its existing runner routing: only protected-main pushes may select the
 already-authorized `vars.LIGHTFORGE_INFERENCE_RUNNER` label. The default
 `ubuntu-24.04` runner uses `tools/prepare_consumer_decoder.py` for the official
-fixture decoder. It recognizes the exact AWS us-east-2 list from
+fixture decoder. It recognizes the exact us-east-2 mirror list from
 [GitHub's Ubuntu image](https://github.com/actions/runner-images/blob/869a8c5bac4db14fb1aa56a3a3aa28db5b23e253/images/ubuntu/scripts/build/configure-apt-sources.sh)
-alongside the original Azure configuration. Both use the same signed Ubuntu
+and its us-east-1 counterpart alongside the original Azure configuration.
+The first mirror is never used. All three yield the same signed Ubuntu
 archives over HTTPS. The original installer and historical proof remain frozen.
 
 The existing `inference_runner` dispatch input
