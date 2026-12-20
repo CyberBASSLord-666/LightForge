@@ -15,7 +15,7 @@ import sys
 import tempfile
 import zipfile
 
-from package_release import SIGNING_SHA256
+from package_release import RELEASE_SIGNERS
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'CyberBASSLord-666/LightForge'
@@ -159,7 +159,8 @@ def main():
         check(len(found) == 1, 'Expected exactly one verified APK signer')
         return found[0]
 
-    check(certificate(source_apk) == CI_CERTIFICATE != SIGNING_SHA256, 'Input is not the pinned ephemeral CI APK')
+    check(certificate(source_apk) == CI_CERTIFICATE and CI_CERTIFICATE not in RELEASE_SIGNERS,
+          'Input is not the pinned ephemeral CI APK')
     before = payloads(source_apk)
     (provenance / 'input-payloads.json').write_text(json.dumps(before, indent=2) + '\n')
     out = ROOT / 'build/readiness-probe'
@@ -214,7 +215,8 @@ def main():
             '--v1-signing-enabled', 'true', '--v2-signing-enabled', 'true', '--v3-signing-enabled', 'true',
             '--v4-signing-enabled', 'false', '--alignment-preserved', 'true', '--out', target, aligned)
         new_certificate = certificate(target)
-        check(new_certificate not in (SIGNING_SHA256, CI_CERTIFICATE), 'Fresh diagnostic signer was not created')
+        check(new_certificate not in RELEASE_SIGNERS and new_certificate != CI_CERTIFICATE,
+              'Fresh diagnostic signer was not created')
         run(build / 'zipalign', '-c', '-P', '16', '4', target)
         after = payloads(target)
         check(before.keys() == after.keys(), 'Diagnostic patch added or removed a non-signature APK entry')

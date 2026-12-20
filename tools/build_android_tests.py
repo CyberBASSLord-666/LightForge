@@ -2,7 +2,7 @@
 """Build a separate instrumentation APK using the ephemeral CI signing identity."""
 import argparse, json, os, subprocess, zipfile
 from pathlib import Path
-from package_release import SIGNING_SHA256
+from package_release import contains_release_signer
 
 ROOT=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser();parser.add_argument('--compile-only',action='store_true');args=parser.parse_args()
@@ -20,7 +20,7 @@ if args.compile_only:
     print('Instrumentation compiled against the production Android classes.');raise SystemExit(0)
 key=Path(os.environ['LIGHTFORGE_SIGNING_DIR'])
 certificate=run(java/'keytool','-list','-v','-keystore',key/'lightforge-release.jks','-storepass:file',key/'keystore-password.txt')
-if SIGNING_SHA256 in certificate.lower().replace(':',''):
+if contains_release_signer(certificate):
     raise SystemExit('Instrumentation must never use the private release signing identity. Use the ephemeral CI identity.')
 classpath=out/'target-classes.jar';run(java/'jar','cf',classpath,'-C',native,'.')
 dex=out/'dex';dex.mkdir(exist_ok=True)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay the immutable 2.4.2 inference experiment for the unchanged 2.4.3 engine.
+"""Replay the immutable 2.4.2 inference experiment for the unchanged 2.4.4 engine.
 
 No function measures, warms or runs a model. The original authority and numerical
 verifiers execute against an exact historical source view, never a version-edited
@@ -32,13 +32,13 @@ HELPER_SHA = 'dc0dbe2168831b1d741f0197bdeb6adf8c33a5158202bd22dc8925259817419b'
 OLD_POLICY_SHA = 'af4ac4c7706fde42abd99a92c583565206a1e07b2d80810a1e5db01bf7a60af1'
 REGISTRATION_SHA = '42049411c3014dca6072a0dc2e983cd2987b7dbac0fa0244b52e9d2872187131'
 METADATA_PATHS = frozenset({'version.json', '.github/workflows/verify-v2.yml'})
-TARGET = {'name': '2.4.3', 'code': 20403}
+TARGET = {'name': '2.4.4', 'code': 20404}
 GRAPH_FILES = {'front.onnx', 'head-0.onnx', 'head-1.onnx'} | {
     'block-%02d-%s.onnx' % (index, axis) for index in range(12) for axis in ('time', 'frequency')}
 PREREQUISITE = 'research/inference-current/production-parallel-qualification.json'
 PREREQUISITE_SCHEMA = 'lightforge.replayed-inference-prerequisite.v1'
 SCOPE = ('Immutable 2.4.2 bounded-host timing replay for the byte-identical Deux '
-         'numerical source/model/runtime/class set in 2.4.3. Within the original '
+         'numerical source/model/runtime/class set in 2.4.4. Within the original '
          '27-file closure, only release metadata and the reviewed verification '
          'entrypoint differ. Not a new measurement, Android or whole-analysis '
          'speedup, or a substitute for fresh app/Android/signing gates.')

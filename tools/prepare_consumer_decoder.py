@@ -9,13 +9,13 @@ else:
 
 # actions/runner-images@869a8c5bac4db14fb1aa56a3a3aa28db5b23e253
 # images/ubuntu/scripts/build/configure-apt-sources.sh, Ubuntu 24.04 20261129.29
-# The deployed AWS pool also runs in us-east-1. The first choice is
+# The deployed AWS pool also runs in us-east-1 and us-west-2. The first choice is
 # validated but never contacted. Both fallback lines must match exactly.
 FALLBACKS = (b'https://archive.ubuntu.com/ubuntu/\tpriority:2\n'
              b'https://security.ubuntu.com/ubuntu/\tpriority:3\n')
 AWS_LISTS = tuple(
     b'http://' + region + b'.ec2.archive.ubuntu.com/ubuntu/\tpriority:1\n' + FALLBACKS
-    for region in (b'us-east-1', b'us-east-2')
+    for region in (b'us-east-1', b'us-east-2', b'us-west-2')
 )
 _pinned_source = decoder.canonical_source
 

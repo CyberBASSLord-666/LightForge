@@ -7,10 +7,14 @@ there is no account, API key, backend or runtime model download.
 
 ## Install
 
-Download the original-signed APK from [LightForge 2.4.3](https://github.com/CyberBASSLord-666/LightForge/releases/tag/v2.4.3).
-**Install over the existing app; do not uninstall first.** A matching update
-preserves private projects. Development and CI APKs use a different identity and
-must not be substituted for the published update.
+**LightForge 2.4.4 requires a fresh install.** The Android package name stays
+the same, but the [signing certificate](VERSIONING.md) changes.
+
+1. Download the official 2.4.4 APK from [GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases) once it is available. Keep your current app installed until you have the APK.
+2. If you have 2.4.3 or earlier, **uninstalling deletes all local projects and settings**. To keep a show, first use **Export** and save its ZIP outside the app, for example in Downloads.
+3. Uninstall the old version once, then install the official APK. New users can install it directly. To recover a saved ZIP, use **My shows → Restore backup**.
+
+Future releases signed with the new certificate should install over 2.4.4.
 
 Android 8 or newer and a current Android System WebView are required. Analysis is
 memory- and storage-intensive and may take substantially longer than the song.
@@ -57,7 +61,7 @@ diagnostics preserve both kinds of evidence. See
 
 ## Verification and limitations
 
-The 2.4.3 build uses Android version code **20403**. Its qualification replays
+The 2.4.4 source uses Android version code **20404**. Its qualification replays
 the original 2.4.2 registered
 [bounded host experiment](https://github.com/CyberBASSLord-666/LightForge/actions/runs/40085980189)
 that measured **18.8% lower median complete-passage time** (66.459 to 53.952 seconds),
@@ -69,11 +73,10 @@ The 18.8% result is not an additional gain over published 2.4.1: its historical
 32.6% result and the earlier experimental 43.6% result used different conditions.
 
 [Validation](VALIDATION.md) records the immutable evidence and its scope. A host
-experiment does not qualify an APK. For a published download, check the version,
-qualified source, original signing certificate and payload hashes in the
-[published verification report](https://github.com/CyberBASSLord-666/LightForge/releases/download/v2.4.3/release-verification.json)
-against the [2.4.3 release](https://github.com/CyberBASSLord-666/LightForge/releases/tag/v2.4.3).
-A retained report for an older version does not qualify newer source bytes.
+experiment alone cannot qualify an APK. For each published download, check the
+version, source, signing certificate and payload hashes in that release’s
+verification report. The [2.4.3 report](https://github.com/CyberBASSLord-666/LightForge/releases/download/v2.4.3/release-verification.json)
+covers the [historical 2.4.3 release](https://github.com/CyberBASSLord-666/LightForge/releases/tag/v2.4.3) only.
 
 **Comparative musical quality, a 75% analysis-time reduction, whole-song
 acceleration and physical phone/Tesla performance remain unestablished.**
@@ -89,7 +92,7 @@ not be relabelled as current results.
 
 The [Android separation benchmarks](research/android-separation/README.md)
 cover overlapping independent Studio windows, exact reuse across edits and
-paired Balanced inference in this development branch. They include instructions
+paired Balanced inference in the 2.4.4 source. They include instructions
 for reproducing the measurements and explain when the app stays on one worker.
 
 ## Development
@@ -115,7 +118,7 @@ repository-cleanup technique.
 | [Architecture](ARCHITECTURE.md) | Module ownership and dependency boundaries |
 | [Validation](VALIDATION.md) | Evidence scope and unresolved claims |
 | [Assets](ASSETS.md) | Model reproduction and licensing |
-| [Versioning](VERSIONING.md) | Source identity and original update certificate |
+| [Versioning](VERSIONING.md) | Source versions and Android signing certificates |
 | [Maintenance](REPOSITORY.md) | Repository layout, cleanup policy and history |
 | [Changelog](CHANGELOG.md) | Version history |
 

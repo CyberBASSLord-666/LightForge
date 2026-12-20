@@ -4,10 +4,15 @@
 
 After intentionally changing a release version, update `package.json` and its lockfile, then run `python3 tools/sync_version.py`. This generates `web/version.js`, which the application, compiler and engine read. Builds and tests use `--check` to reject stale generated metadata.
 
-The original update certificate is:
+## Android signing certificates
 
-`7187d6aa935d5b7d2d656cb87913af95fe1ca3a4b1653036d1d8d890e2016c6b`
+| Release line | Public certificate SHA-256 |
+| --- | --- |
+| Through 2.4.3 (historical) | `7187d6aa935d5b7d2d656cb87913af95fe1ca3a4b1653036d1d8d890e2016c6b` |
+| Starting with 2.4.4 | `d2c8a645083928fc4e54611af51a28bba10296192cf4109b970f6720986c87ca` |
 
-Keep the existing keystore and password together outside Git. Production builds require this identity. `LIGHTFORGE_ALLOW_NEW_SIGNING=1` explicitly permits an isolated development identity; it cannot update the installed app. CI uses this option for its candidate artifact. Only an exact locally re-signed candidate that passes the original-certificate publication gate can become a release.
+The package stays `com.cyberbasslord.lightforge`. The certificate change requires a fresh install. Users on 2.4.3 or earlier must obtain the official APK before uninstalling the old app. Uninstalling deletes local projects and settings. The [installation guide](docs/USER_GUIDE.md) explains optional ZIP backups and restoration. Future releases using the new certificate and higher version codes should support in-place updates.
+
+Keep signing credentials out of Git. Reserve `LIGHTFORGE_ALLOW_NEW_SIGNING=1` for isolated development and CI candidates. For publication, verify the exact qualified payload and the certificate pinned for that release line.
 
 Compiled snapshot `engineVersion` describes the version that originally created its frames. Opening a legacy arrangement does not rewrite that identity. `settingsMigration` records a checksum-verified default-only upgrade, and `provenance.app` records the current app.

@@ -32,6 +32,7 @@ else:
     from test_host_inference_campaign import FakeGitHub, archive as host_archive
 import host_inference_campaign as campaign
 import verify_inference_improvement as host_verifier
+import replay_inference_proof as release_replay
 
 
 RELEASE = {"name": "2.2.5", "code": 20205}
@@ -159,6 +160,22 @@ class ReleaseVerificationEvidenceTest(unittest.TestCase):
                 "CyberBASSLord-666/LightForge", ci, RELEASE, HEAD, TREE, candidate
             )
         return result, inventory, download, commands, expected_wrapper
+
+    def test_current_release_publisher_uses_exact_cross_version_replay(self):
+        self.assertEqual(json.loads((ROOT / "version.json").read_text()), release_replay.TARGET)
+        admission = host_admission()
+        context = pipeline()
+        api = object()
+        with patch.object(publisher, "_HostAdmissionAPI", return_value=api), \
+                patch.object(release_replay, "verify_release_admission",
+                             side_effect=ValueError("replay rejected")) as replay, \
+                patch.object(campaign, "fetch_proof") as legacy:
+            with self.assertRaisesRegex(ValueError, "replay rejected"):
+                publisher.verify_host_release_admission(
+                    evidence.REPOSITORY, {"admission": admission}, context)
+        replay.assert_called_once_with(ROOT, admission, context, api=api,
+                                       output_dir=ROOT / "build/release-host-proof")
+        legacy.assert_not_called()
 
     def _host_proof(self, root, *, indented=False):
         # The synthetic proof below is deliberately not numerical evidence.

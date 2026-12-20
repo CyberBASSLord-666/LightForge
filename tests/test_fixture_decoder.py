@@ -55,6 +55,7 @@ class FixtureDecoderTests(unittest.TestCase):
         self.assertEqual(consumer.canonical_source(SOURCE, OS, 'amd64', MIRRORS), expected)
         for region, digest in (
                 (b'us-east-1', 'a2bb2df22268b8c38a7f8654324d15a598d4e20fac9f3ee733b68cae85c460cd'),
+                (b'us-west-2', '1d37d869d0c853abf8b235c1935fa2ad67b208485f11c4ac5e7b8a04acc51146'),
                 (b'us-east-2', 'af9816b59bc904eaf28838ae673ac2b625b6628bebfc67a7cbeae78ba06e226a')):
             with self.subTest(region=region):
                 aws = MIRRORS.replace(b'azure.archive', region + b'.ec2.archive')

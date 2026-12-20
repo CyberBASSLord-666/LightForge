@@ -1,9 +1,21 @@
 # LightForge user guide
 
-Start with the original-signed APK from the [latest published release](https://github.com/CyberBASSLord-666/LightForge/releases/latest).
-Install over the existing app to keep private projects. A development or CI APK
-is not a compatible update. Export backups before clearing Android app storage,
-uninstalling or changing phones.
+## Install LightForge 2.4.4
+
+**A fresh install is required.** The Android package name stays the same, but
+the signing certificate changes. If this is your first installation, download
+the official APK from [GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases)
+when available and open it to install.
+
+If you have 2.4.3 or earlier, follow these steps once.
+
+1. Download the official 2.4.4 APK first. Keep your current app until you have the APK.
+2. **Uninstalling deletes local projects and settings.** To start over, skip backups. To keep a show, open it, tap **Export** and save the ZIP in Downloads or another location outside LightForge. Check that the file is there. Repeat for each show you want to keep.
+3. Uninstall the old app, then open the downloaded APK to install 2.4.4.
+4. To recover a show, tap **My shows → Restore backup** and select its original ZIP.
+
+Future releases signed with the new certificate should install over 2.4.4.
+Keep backups before clearing Android app storage or changing phones.
 
 ## Create a show
 

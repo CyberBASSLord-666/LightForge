@@ -135,7 +135,7 @@ class ReplayMigrationTests(unittest.TestCase):
 
     def test_metadata_version_and_workflow_are_exact_not_ignored(self):
         version = self.current / 'version.json'
-        version.write_text(json.dumps(dict(B.TARGET, code=20404)))
+        version.write_text(json.dumps(dict(B.TARGET, code=B.TARGET['code'] + 1)))
         with self.assertRaisesRegex(ValueError, 'target release'):
             B.current_projection(self.current)
         version.write_text(json.dumps(B.TARGET))

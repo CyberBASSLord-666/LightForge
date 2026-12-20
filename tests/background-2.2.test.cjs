@@ -89,6 +89,20 @@ test('native studio delegates work, blocks stale saves, reconnects, and loads th
  try{
   w.eval(fs.readFileSync(path.join(root,'web/app.js'),'utf8'));const app=w.LightForgeApp;await app.selectProject(project);await app.generate();
   assert.equal(starts,1);assert.equal(app.state.busy,true);assert.equal(d.getElementById('backgroundContinue').hidden,false);
+  const note=d.getElementById('processingNote'),power=d.getElementById('backgroundPower'),resume=d.getElementById('backgroundContinue');
+  for(const batteryOptimized of [false,true]){
+   w.onNativeEvent('deviceCapabilities',{batteryRestricted:true,batteryOptimized,notifications:false});
+   assert.match(note.textContent,/Keep LightForge open and the screen on/);
+   assert.doesNotMatch(note.textContent,/lock the screen/);
+   assert.equal(resume.hidden,true);assert.equal(power.hidden,false);
+   assert.equal(power.textContent,'Open battery settings');
+  }
+  w.onNativeEvent('deviceCapabilities',{batteryRestricted:false,batteryOptimized:true,notifications:false});
+  assert.equal(resume.hidden,false);assert.equal(power.hidden,false);
+  assert.match(note.textContent,/Notifications are off/);
+  w.onNativeEvent('deviceCapabilities',{batteryRestricted:false,batteryOptimized:false,notifications:true});
+  assert.equal(resume.hidden,false);assert.equal(power.hidden,true);
+  assert.match(note.textContent,/lock the screen/);
   assert.match(d.getElementById('progressElapsed').textContent,/Elapsed 1m/);
   assert.equal(d.getElementById('progressPassage').textContent,'Passage 3 of 8');
   assert.match(d.getElementById('progressSaved').textContent,/2 passages completed.*1 reused/);
@@ -108,6 +122,8 @@ test('native studio delegates work, blocks stale saves, reconnects, and loads th
   assert.equal(w.localStorage.getItem('lightforge-background-ack'),'native-job');
   job={...job,id:'later-interrupted-job',state:'interrupted',hasCheckpoint:true,stage:'Android stopped analysis.'};w.onNativeEvent('analysisJob',job);
   assert.equal(d.getElementById('backgroundRecovery').hidden,false);
+  assert.equal(d.getElementById('backgroundRecovery').hasAttribute('role'),false);
+  assert.equal(d.getElementById('backgroundRecoveryMessage').getAttribute('role'),'status');
   assert.match(d.getElementById('backgroundRecoveryMessage').textContent,/resume skips straight to choreography/);
   assert.equal(d.getElementById('backgroundRetry').textContent,'Resume analysis');
  }finally{dom.window.close();}

@@ -35,16 +35,42 @@ npm test
 # Obtain a fresh candidate-specific host admission by the registered-proof
 # replay flow below. Do not run a new benchmark or copy an old current receipt.
 python3 tools/replay_inference_proof.py verify --root .
-LIGHTFORGE_SIGNING_DIR=/absolute/path/to/original-private-signing bash build.sh
+LIGHTFORGE_SIGNING_DIR=/absolute/path/to/release-signing bash build.sh
 VERSION="$(python3 -c 'import json; print(json.load(open("version.json"))["name"])')"
 python3 tests/verify_native_release.py --release "$VERSION"
 ```
 
-The signing directory must contain the original `lightforge-release.jks` and
-`keystore-password.txt`, outside the checkout. The build rejects a missing or
-incompatible update identity. Do not generate a replacement key or uninstall an
-existing app to work around a signing error. The certificate and version-change
-procedure are documented once in [VERSIONING.md](VERSIONING.md).
+For local production builds, supply `lightforge-release.jks` and
+`keystore-password.txt` through `LIGHTFORGE_SIGNING_DIR` outside the checkout.
+Verify the public certificate fingerprint for the target version against
+[VERSIONING.md](VERSIONING.md). Stop on a mismatch.
+
+**2.4.4 requires a fresh install.** The Android package name stays the same,
+but the release certificate changes. Obtain the official release APK before
+uninstalling 2.4.3 or earlier. Uninstalling removes all local projects and
+settings. The [user guide](docs/USER_GUIDE.md) covers optional ZIP backups
+and restoration. Future updates should use the new certificate.
+
+### Private release signing from 2.4.4 onward
+
+The repository's `lightforge-signing-20404` GitHub environment holds two
+encrypted Actions secrets. `LIGHTFORGE_KEYSTORE_BASE64` is the base64 encoding
+of the PKCS12 keystore with alias `lightforge`. `LIGHTFORGE_KEYSTORE_PASSWORD`
+unlocks that store and key. GitHub restricts the environment to the `main`
+branch and requires the repository owner's approval. Repository readers cannot
+retrieve these values. GitHub does not offer a plaintext download of a stored
+secret.
+
+For a future release, review the exact workflow revision and candidate SHA-256
+before approving a signing job. Use a manual job on protected `main` with that
+environment, read-only permissions and no checkout of application code. Verify
+the successful main run, its sealed APK hash and version before signing. Limit
+both secrets to the signing step. Use a private temporary directory, disable
+tracing, pass the password by file and clean up on every exit. Check the single
+signer against [VERSIONING.md](VERSIONING.md) and compare all application entries
+with the candidate before passing public signature data to the publisher.
+Never upload the keystore, password or temporary directory. Regular build,
+pull request and publication jobs do not need these secrets.
 
 For an isolated development installation only:
 
@@ -54,14 +80,15 @@ LIGHTFORGE_ALLOW_NEW_SIGNING=1 \
   bash build.sh
 ```
 
-A development APK cannot update the original installation. The build produces
+A development APK cannot update an official installation. The build produces
 `dist/LightForge-<version>.apk`, an `.apk.json` receipt and an `.apk.sha256` file.
-The receipt's `update_compatible` must be `true` for an original-key update.
-Building locally does not satisfy all publication gates.
+Check `signing_certificate_sha256` in the receipt. The `update_compatible` flag
+alone cannot establish compatibility across different signing certificates.
+Local builds still require the full publication checks.
 
 ## Bounded host proof and current-build admission
 
-The 2.4.3 consumer uses [the reviewed replay policy](tools/inference_replay_policy.json)
+The 2.4.4 consumer uses [the reviewed replay policy](tools/inference_replay_policy.json)
 and `tools/replay_inference_proof.py`. It preserves the original 2.4.2 producer,
 request, registration, proof, verifier and QA protocol. Only release metadata
 and the explicitly pinned current verification workflow may differ from the
@@ -72,8 +99,8 @@ overwriting the current checkout.
 
 This is reuse of the original measured result, with a fresh current
 commit/tree/session admission. It does not allocate another timing campaign or
-claim another speedup. Current 2.4.3 browser, actual-model, Android, source,
-original-signature and payload checks still run. CI supplies its scoped
+claim another speedup. Current 2.4.4 browser, actual-model, Android, source,
+release-signature and payload checks still run. CI supplies its scoped
 `GITHUB_TOKEN` for independent Actions/proof retrieval; a standalone local
 replay also needs authenticated access and a fresh evidence session. A copied
 receipt or downloaded artifact alone is not admission.
@@ -153,7 +180,7 @@ packages a candidate or runs the Android publication chain, even though it is
 started by a protected-main request push. Ordinary main/PR verification
 replays a passing proof with exact measured source/class/policy/model/runtime/
 audio identity. Protected-main source publication and all same-session core,
-actual-model, Android, original signing and publication gates remain required.
+actual-model, Android, release signing and publication gates remain required.
 
 Reruns must replay the original terminal result, never warm up or time again.
 Failed proof remains failed; unknown, deleted, cancelled, incomplete or expired
@@ -175,7 +202,9 @@ already-authorized `vars.LIGHTFORGE_INFERENCE_RUNNER` label. The default
 fixture decoder. It recognizes the exact us-east-2 mirror list from
 [GitHub's Ubuntu image](https://github.com/actions/runner-images/blob/869a8c5bac4db14fb1aa56a3a3aa28db5b23e253/images/ubuntu/scripts/build/configure-apt-sources.sh)
 and its us-east-1 counterpart alongside the original Azure configuration.
-The first mirror is never used. All three yield the same signed Ubuntu
+The us-west-2 list observed in verification run 50586307780 is also accepted
+only with the same two exact fallback lines. The first mirror is never used.
+All four yield the same signed Ubuntu
 archives over HTTPS. The original installer and historical proof remain frozen.
 
 The existing `inference_runner` dispatch input
@@ -243,7 +272,7 @@ claimed from the configuration alone.
 The same workflow is authoritative for the complete order of native comparison,
 profile, APK, instrumentation and emulator checks. Browser adapters and host JVM
 checks cannot substitute for Android lifecycle tests. The instrumentation builder
-uses an ephemeral identity and refuses the original release certificate. Do not
+uses an ephemeral identity. Keep release signing separate from instrumentation. Do not
 distribute test instrumentation as the application.
 
 `npm test` writes current-release diagnostic receipts. These are generated
@@ -315,12 +344,18 @@ claims must remain explicitly unverified.
 The [2.4.2 / 20402 declaration](releases/v2.4.2/quality-gate-declaration.json)
 records the earlier next-build policy; its exact published source and original
 bounded-host result are historical records in [VALIDATION](VALIDATION.md).
-The current [2.4.3 / 20403 declaration](releases/v2.4.3/quality-gate-declaration.json)
+The [2.4.3 / 20403 declaration](releases/v2.4.3/quality-gate-declaration.json)
 continues the exact-version automated-only scope under the owner's updated-APK
 request. It preserves fresh source-bound production, actual-model, packaged
 Android, sealed-evidence, original-signature and qualified-payload requirements.
 The reviewed cross-version replay admits only the unchanged Deux execution
 identity; it does not report a new timing result or a whole-analysis gain.
+The [2.4.4 / 20404 declaration](releases/v2.4.4/quality-gate-declaration.json)
+applies the automated release checks to this requested update. Full verification
+uses a fresh Android 15 emulator with Mesa software graphics. Reconstruction
+uses the same Ubuntu 24.04 decoder setup as verification. Publication requires
+the new 2.4.4 signing certificate and a byte-for-byte match of the qualified
+application payload.
 No future version is automatically admitted.
 
 `build.sh` additionally requires a passing exact-source inference admission
@@ -345,8 +380,8 @@ The release path retains these controls:
 2. Prepare the signing index through
    [prepare-release.yml](.github/workflows/prepare-release.yml). Keep the candidate
    artifact, source identity and evidence bound together.
-3. Sign the exact qualified candidate outside Git with the original private
-   identity. `tools/apk_delta.py make candidate.apk signed.apk signed-apk.delta.json`
+3. Sign the exact qualified candidate with the release identity for its version.
+   Keep credentials outside Git. `tools/apk_delta.py make candidate.apk signed.apk signed-apk.delta.json`
    records the public-byte delta; the catalog alternative is
    `tools/apk_delta.py make --from-catalog candidate-index.json signed.apk signed-apk.delta.json`.
    A delta contains neither a key nor permission to sign another APK.
@@ -356,7 +391,7 @@ The release path retains these controls:
    [published 2.2.5 request](releases/v2.2.5/request.json) is historical reference,
    not a template that authorizes another version.
 5. [publish-release.yml](.github/workflows/publish-release.yml) reconstructs and
-   verifies the original-signed APK, unchanged payload, manifest, alignment,
+   verifies the pinned signing certificate, unchanged payload, manifest, alignment,
    evidence and uploaded digest. Completion means a public, non-draft release
    with the APK, checksum, release notes and verification report—not just a green
    build or an Actions artifact.

@@ -118,7 +118,7 @@ class ReleaseQualityGateTest(unittest.TestCase):
         self.assertEqual(gate.validate_release_declaration(declaration, version=self.version), declaration)
         for next_version in ({"name": "2.3.2", "code": 20302}, {"name": "2.4.0", "code": 20400},
                              {"name": "2.4.1", "code": 20401}, {"name": "2.4.2", "code": 20402},
-                             {"name": "2.4.3", "code": 20403}):
+                             {"name": "2.4.3", "code": 20403}, {"name": "2.4.4", "code": 20404}):
             next_declaration = dict(declaration, release=next_version)
             self.assertEqual(gate.validate_release_declaration(next_declaration, version=next_version), next_declaration)
         for version in (
@@ -135,7 +135,9 @@ class ReleaseQualityGateTest(unittest.TestCase):
             {"name": "2.4.2", "code": 20403},
             {"name": "2.4.3", "code": 20402},
             {"name": "2.4.3", "code": 20404},
-            {"name": "2.4.4", "code": 20404},
+            {"name": "2.4.4", "code": 20403},
+            {"name": "2.4.4", "code": 20405},
+            {"name": "2.4.5", "code": 20405},
             {"name": "2.5.0", "code": 20500},
         ):
             with self.subTest(version=version):
@@ -157,11 +159,19 @@ class ReleaseQualityGateTest(unittest.TestCase):
                     )
 
     def test_updated_apk_policy_preserves_fresh_gates_and_unverified_claims(self):
-        version = {"name": "2.4.3", "code": 20403}
-        declaration = json.loads((ROOT / "releases/v2.4.3/quality-gate-declaration.json").read_text())
+        for version in ({"name": "2.4.3", "code": 20403}, {"name": "2.4.4", "code": 20404}):
+            with self.subTest(version=version):
+                self.check_updated_apk_policy(version)
+
+    def check_updated_apk_policy(self, version):
+        declaration = json.loads((ROOT / "releases" / ("v" + version["name"]) / "quality-gate-declaration.json").read_text())
         self.assertEqual(gate.validate_release_declaration(declaration, version=version), declaration)
         self.assertEqual(declaration["requirement"], "automated_verification_only")
         self.assertEqual(declaration["classification"], "performance")
+        if version["code"] == 20404:
+            for constraint in ("fresh install", "new signing lineage", "pinned 2.4.4 signing certificate",
+                               "original signing identity for 2.4.3 cannot authorize this release"):
+                self.assertIn(constraint, declaration["reason"])
         for retained_constraint in (
             "this exact version only", "Fresh source-bound production", "actual-model",
             "packaged Android verification", "same-session evidence", "original signing identity",
@@ -175,7 +185,7 @@ class ReleaseQualityGateTest(unittest.TestCase):
         self.assertEqual(gate.AUTOMATED_VERIFICATION_ONLY_RELEASES, frozenset({
             ("2.2.5", 20205), ("2.3.0", 20300), ("2.3.1", 20301),
             ("2.3.2", 20302), ("2.4.0", 20400), ("2.4.1", 20401),
-            ("2.4.2", 20402), ("2.4.3", 20403),
+            ("2.4.2", 20402), ("2.4.3", 20403), ("2.4.4", 20404),
         }))
         version = {"name": "2.4.2", "code": 20402}
         declaration = json.loads((ROOT / "releases/v2.4.2/quality-gate-declaration.json").read_text())
@@ -198,7 +208,8 @@ class ReleaseQualityGateTest(unittest.TestCase):
         for version in ({"name": "2.2.5", "code": 20205}, {"name": "2.3.0", "code": 20300},
                         {"name": "2.3.1", "code": 20301}, {"name": "2.3.2", "code": 20302},
                         {"name": "2.4.0", "code": 20400},
-                        {"name": "2.4.1", "code": 20401}, {"name": "2.4.2", "code": 20402}):
+                        {"name": "2.4.1", "code": 20401}, {"name": "2.4.2", "code": 20402},
+                        {"name": "2.4.3", "code": 20403}, {"name": "2.4.4", "code": 20404}):
             with self.subTest(version=version):
                 self.version = version
                 self.declaration.update(release=version, requirement="automated_verification_only")

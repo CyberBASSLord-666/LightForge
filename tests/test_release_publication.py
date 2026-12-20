@@ -13,6 +13,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import publish_github_release as publication
+import package_release as signing
 import android_evidence_manifest as android_evidence
 
 
@@ -25,6 +26,52 @@ class PublicationTest(unittest.TestCase):
         self.release = {'id': 23, 'tag_name': 'v2.1.0', 'draft': True, 'assets': [
             {'name': name, 'size': info['bytes'], 'digest': 'sha256:' + info['sha256'], 'state': 'uploaded'}
             for name, info in self.expected.items()]}
+
+    def test_certificate_and_update_compatibility_cross_the_fresh_install_boundary(self):
+        legacy = '7187d6aa935d5b7d2d656cb87913af95fe1ca3a4b1653036d1d8d890e2016c6b'
+        current = 'd2c8a645083928fc4e54611af51a28bba10296192cf4109b970f6720986c87ca'
+        self.assertEqual(publication.SIGNING_SHA256, current)
+        for name, code, expected, compatible in (
+            ('2.4.3', 20403, legacy, True),
+            ('2.4.4', 20404, current, False),
+            ('2.4.5', 20405, current, True),
+        ):
+            with self.subTest(release=name):
+                version = {'name': name, 'code': code}
+                signature = 'Number of signers: 1\nSigner #1 certificate SHA-256 digest: ' + expected + '\n'
+                self.assertEqual(signing.build_signing(version, signature), (expected, compatible))
+                receipt = dict(version_name=name, version_code=code,
+                               signing_certificate_sha256=expected, update_compatible=compatible)
+                self.assertEqual(signing.verify_signing_receipt(receipt, version), expected)
+                for value in (not compatible, None, int(compatible)):
+                    with self.assertRaisesRegex(ValueError, 'compatibility'):
+                        signing.verify_signing_receipt(dict(receipt, update_compatible=value), version)
+                other = legacy if expected == current else current
+                with self.assertRaisesRegex(ValueError, 'pinned sole signer'):
+                    signing.build_signing(version, signature.replace(expected, other), allow_development=True)
+                with self.assertRaisesRegex(ValueError, 'signing certificate'):
+                    signing.verify_signing_receipt(dict(receipt, signing_certificate_sha256=other), version)
+        for name, code in (('2.4.3', 20404), ('2.4.4', 20403), ('2.4.4', 20405), ('2.4.5', 20404)):
+            with self.subTest(name=name, code=code), self.assertRaisesRegex(ValueError, 'disagree'):
+                signing.release_signing({'name': name, 'code': code})
+
+    def test_ci_signers_never_qualify_for_publication_and_release_keys_stay_out_of_instrumentation(self):
+        ephemeral = 'a' * 64
+        for digest in (signing.SIGNING_SHA256, signing.LEGACY_SIGNING_SHA256, ephemeral):
+            listing = 'SHA256: ' + bytes.fromhex(digest).hex(':').upper()
+            self.assertIs(signing.contains_release_signer(listing), digest != ephemeral)
+        for version in ({'name': '2.4.4', 'code': 20404}, {'name': '2.4.5', 'code': 20405}):
+            signature = 'Signer #1 certificate SHA-256 digest: ' + ephemeral
+            self.assertEqual(signing.build_signing(version, signature, allow_development=True), (ephemeral, False))
+            valid = signature.replace(ephemeral, signing.SIGNING_SHA256)
+            for invalid in (signature, signature.replace(ephemeral, signing.LEGACY_SIGNING_SHA256),
+                            valid + '\n' + signature.replace('#1', '#2'), 'Number of signers: 2\n' + valid,
+                            valid + '\n' + valid, valid + 'invalid', ''):
+                with self.subTest(version=version, invalid=invalid), \
+                        patch.object(publication, 'run', return_value=invalid) as run, \
+                        self.assertRaisesRegex(ValueError, 'signer'):
+                    publication.verify_apk(Path('fixture.apk'), version)
+                run.assert_called_once()
 
     def test_apk_source_only_exclusions_keep_runtime_manifest_hashes_mandatory(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -60,7 +107,7 @@ class PublicationTest(unittest.TestCase):
 
             version = {'name': '2.4.2', 'code': 20402}
             tools = [
-                'Signer #1 certificate SHA-256 digest: ' + publication.SIGNING_SHA256,
+                'Signer #1 certificate SHA-256 digest: ' + signing.LEGACY_SIGNING_SHA256,
                 '',
                 "package: name='com.cyberbasslord.lightforge' versionName='2.4.2' "
                 "versionCode='20402' minSdkVersion:'26' targetSdkVersion:'35'",

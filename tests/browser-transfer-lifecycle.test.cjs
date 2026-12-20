@@ -106,6 +106,7 @@ function selectionHarness(overrides={}){
  const element=id=>{if(!elements.has(id))elements.set(id,{hidden:false});return elements.get(id);};
  const context={state,$:element,diagnostics:null,saveProject:async()=>true,stopInspection(){},abandonAudition(){},clearTimeout,setTimeout,AbortController,DOMException,saveTimer:0,regenTimer:0,lastSection:-1,audio:{pause(){},src:''},URL,location:{href:'https://test.local/'},
  document:{querySelector:()=>({inert:false})},text:(el,value)=>el.textContent=value,formatTime:String,nav(){},resizeCanvases(){},updateButtons(){},syncControls(){},renderFrame(){},drawWave(){},recommendedExpression:{},
+ defaults:{bpmOverride:null,offsetMs:0,tempoScale:1,meterOverride:null,downbeatAnchor:null},
  mergeSettings:value=>({...value}),scheduleSave:()=>calls.scheduled++,refreshAuditionAvailability:async()=>{},toast:msg=>calls.messages.push(msg),
  regenerate:async options=>{calls.regenerated.push(options);return {duration:1};},fetch:async()=>({ok:true,json:async()=>({settings:{style:'festival'},music:{duration:1},compiled:{frameData:'saved-bytes'}})}),...overrides};
  vm.createContext(context);vm.runInContext(savedReadSource+'\n'+selectSource,context);return {context,state,calls,elements,open:(p={id:'a',name:'Saved',projectUrl:'project.json'})=>context.selectProject(p)};
