@@ -1,0 +1,15 @@
+{
+  "version": {
+    "name": "2.4.4",
+    "code": 20404
+  },
+  "source_commit": "33800c27ec72bf91511d332f1665883fa44f9f19",
+  "run_id": 50604387935,
+  "quality_gate_policy": {
+    "schema_version": 1,
+    "source_commit": "33800c27ec72bf91511d332f1665883fa44f9f19",
+    "source_tree_sha": "a902cd7ca5174a3fa050780e61a3621960735cfb",
+    "declaration_sha256": "35bb67303aff4c98646449966d5b8039e3a7e3ae85635f441c1cdf3a51bf4912"
+  },
+  "delta_sha256": "e5c3ea69bcabde4dc5df921baf8612d9a0a1f3fa1f67819b115a9065d8153216"
+}
