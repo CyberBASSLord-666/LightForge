@@ -17,7 +17,7 @@ from android_evidence_manifest import RECEIPTS as ANDROID_RECEIPTS
 from android_evidence_manifest import candidate_binding, validate_source_hashes, verify_evidence
 from apk_archive import distributable_assets, repository_only_asset, verify_native_libraries
 from apk_delta import apply_delta, digest
-from package_release import SIGNING_SHA256
+from package_release import SIGNING_SHA256, build_signing, verify_signing_receipt
 from physical_validation_gate import (
     VEHICLE_PROFILE_SOURCE_PATH,
     load_attestation as load_physical_validation_attestation,
@@ -63,6 +63,11 @@ RELEASE_ENFORCEMENT_PATHS = (
     'tools/apk_archive.py',
     'tools/apk_delta.py',
     'tools/package_release.py',
+    'tools/package_v2.py',
+    'build.sh',
+    'tools/build_android_tests.py',
+    'tools/build_diagnostics_tests.py',
+    'tools/prepare_android_readiness_probe.py',
     'tools/performance_quality_gate.py',
     'tools/analysis_benchmark_contract.py',
     'tools/locked_benchmark_runner.py',
@@ -992,8 +997,7 @@ def verify_apk(apk, version):
     sdk = toolchain / 'android-sdk/build-tools/35.0.0'
     env = dict(os.environ, JAVA_HOME=str(toolchain / 'jdk17'))
     signature = run(str(sdk / 'apksigner'), 'verify', '--verbose', '--print-certs', str(apk), env=env)
-    certs = re.findall(r'Signer #\d+ certificate SHA-256 digest: ([0-9a-f]+)', signature)
-    require(certs == [SIGNING_SHA256], 'APK does not have the original sole signer')
+    build_signing(version, signature)
     run(str(sdk / 'zipalign'), '-c', '-P', '16', '4', str(apk))
     badging = run(str(sdk / 'aapt2'), 'dump', 'badging', str(apk))
     for marker in ["package: name='com.cyberbasslord.lightforge'", f"versionName='{version['name']}'", f"versionCode='{version['code']}'", "minSdkVersion:'26'", "targetSdkVersion:'35'"]:
@@ -1232,6 +1236,9 @@ def main(argv=None):
     verify_candidate_payload_equivalence(candidate_apk, apk)
     receipt = json.loads((ROOT / 'release-verification.json').read_text())
     require(receipt['release']['sha256'] == digest(apk), 'Packaged release receipt mismatch')
+    expected_signer = verify_signing_receipt(receipt['release'], version)
+    require(receipt.get('signing_certificate_sha256') == expected_signer,
+            'Public receipt signing certificate differs from the release signer')
     verify_apk(apk, version)
     # Public receipts disclose the source-bound qualification policy and any
     # missing observations. Replace request-supplied claims with the results

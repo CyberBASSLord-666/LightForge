@@ -1,10 +1,80 @@
 #!/usr/bin/env python3
 """Verify a built release, then atomically publish APK and complete private source."""
 from pathlib import Path, PurePosixPath
-import hashlib,json,os,tempfile,zipfile
+import hashlib,json,os,re,tempfile,zipfile
 
-SIGNING_SHA256='7187d6aa935d5b7d2d656cb87913af95fe1ca3a4b1653036d1d8d890e2016c6b'
+LEGACY_SIGNING_SHA256='7187d6aa935d5b7d2d656cb87913af95fe1ca3a4b1653036d1d8d890e2016c6b'
+SIGNING_SHA256='d2c8a645083928fc4e54611af51a28bba10296192cf4109b970f6720986c87ca'
+RELEASE_SIGNERS=frozenset((LEGACY_SIGNING_SHA256,SIGNING_SHA256))
 CHUNK_BYTES=1024*1024
+
+def release_signing(version):
+    """Return the sole allowed signer and compatibility with the preceding release.
+
+    The package name is unchanged. 2.4.4 starts a new signing identity without
+    a key rotation proof, so only this boundary requires a fresh installation.
+    """
+    name, code = version.get('name'), version.get('code')
+    if (not isinstance(name, str) or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', name)
+            or type(code) is not int or code <= 0):
+        raise ValueError('Invalid signing policy version.')
+    parts = tuple(map(int, name.split('.')))
+    if parts < (2, 4, 4) and code < 20404:
+        return LEGACY_SIGNING_SHA256, True
+    if name == '2.4.4' and code == 20404:
+        return SIGNING_SHA256, False
+    if parts > (2, 4, 4) and code > 20404:
+        return SIGNING_SHA256, True
+    raise ValueError('Release name and code disagree at the signing identity change.')
+
+
+def sole_signer(signature):
+    """Read the single certificate from successful apksigner verify --print-certs output."""
+    lines = [line for line in signature.splitlines()
+             if re.match(r'Signer #\d+ certificate SHA-256 digest:', line)]
+    counts = [line for line in signature.splitlines() if line.startswith('Number of signers:')]
+    if (len(lines) != 1 or not re.fullmatch(r'Signer #1 certificate SHA-256 digest: [0-9a-f]{64}', lines[0])
+            or (counts and counts != ['Number of signers: 1'])):
+        raise ValueError('APK must have exactly one verified signer.')
+    return lines[0].split()[-1]
+
+
+def build_signing(version, signature, *, allow_development=False):
+    """Only isolated development and CI builds may use an ephemeral certificate."""
+    certificate = sole_signer(signature)
+    expected, compatible = release_signing(version)
+    if certificate == expected:
+        return certificate, compatible
+    if allow_development and certificate not in RELEASE_SIGNERS:
+        return certificate, False
+    raise ValueError('APK does not have the pinned sole signer for this release.')
+
+
+def verify_signing_receipt(receipt, version):
+    expected, compatible = release_signing(version)
+    if receipt.get('version_name') != version['name'] or receipt.get('version_code') != version['code']:
+        raise ValueError('APK version does not match source.')
+    if receipt.get('signing_certificate_sha256') != expected:
+        raise ValueError('APK receipt does not match the pinned signing certificate.')
+    if receipt.get('update_compatible') is not compatible:
+        raise ValueError('APK receipt has incorrect update compatibility.')
+    return expected
+
+
+def verify_packaged_signing(receipt, version, signature):
+    try:
+        expected = verify_signing_receipt(receipt, version)
+        build_signing(version, signature)
+        return expected
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
+
+def contains_release_signer(keytool_listing):
+    """Keep both generations of release keys out of test instrumentation."""
+    normalized = keytool_listing.lower().replace(':', '')
+    return any(digest in normalized for digest in RELEASE_SIGNERS)
+
 
 def sha(data):return hashlib.sha256(data).hexdigest()
 def sha_stream(stream):
@@ -126,7 +196,7 @@ def main():
  require(receipt.get('version_name')==VERSION and receipt.get('version_code')==VERSION_CODE,'Build the current release version before packaging.')
  require(all(receipt.get(k)==v for k,v in [('zip_integrity','passed'),('alignment','passed'),('signature','verified')]),'APK build checks did not pass.')
  signature=(p/'build/signature-verification.txt').read_text()
- require('Signer #1 certificate SHA-256 digest: '+SIGNING_SHA256 in signature,'Signing identity differs from the installed LightForge update key.')
+ certificate=verify_packaged_signing(receipt,version,signature)
  require(sha_file(apk)==receipt['sha256'],'APK checksum differs from its build receipt.')
  web=[f for f in (p/'web').rglob('*') if distributable(f,p/'web')]
  with zipfile.ZipFile(apk) as z:
@@ -179,7 +249,7 @@ def main():
  provenance=['research/model-source/download-receipt.json','research/model-source/split-verification.json','research/model-source/model-verification.json']
  source_hashes={f.relative_to(p).as_posix():sha_file(f) for f in list((p/'android/src').rglob('*.java'))+web if distributable(f,p)}
  record={
-  'release':receipt,'apk_source_assets_matched':len(web),'signing_certificate_sha256':SIGNING_SHA256,
+  'release':receipt,'apk_source_assets_matched':len(web),'signing_certificate_sha256':certificate,
   'native_device_install_and_launch':'UNVERIFIED: prior emulator operating system failed to finish startup; no new device test performed',
   'vehicle_test':'NOT PERFORMED; Highland sub-lens, rear-stop and marker mapping still require physical comparison',
   'current_release_receipts':results,

@@ -8,6 +8,12 @@ retains detailed historical development notes and their original limitations.
 
 ## 2.4.4 — separation, timing and guided setup
 
+**One-time fresh install required.** The Android package name stays the same
+and the signing certificate changes. If you have 2.4.3 or earlier, obtain the
+official APK before uninstalling. Uninstalling deletes local projects and
+settings. [Export and restore ZIP backups](docs/USER_GUIDE.md) to keep shows.
+Future releases using the new certificate should support in-place updates.
+
 Studio overlaps eligible adjacent windows and recovers checksummed work from
 unchanged portions of an edited track. Balanced sends one spectrum for two
 native passes. New imports reset song-specific timing corrections. Saved

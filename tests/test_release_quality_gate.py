@@ -168,6 +168,10 @@ class ReleaseQualityGateTest(unittest.TestCase):
         self.assertEqual(gate.validate_release_declaration(declaration, version=version), declaration)
         self.assertEqual(declaration["requirement"], "automated_verification_only")
         self.assertEqual(declaration["classification"], "performance")
+        if version["code"] == 20404:
+            for constraint in ("fresh install", "new signing lineage", "pinned 2.4.4 signing certificate",
+                               "original signing identity for 2.4.3 cannot authorize this release"):
+                self.assertIn(constraint, declaration["reason"])
         for retained_constraint in (
             "this exact version only", "Fresh source-bound production", "actual-model",
             "packaged Android verification", "same-session evidence", "original signing identity",

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Publish an update-compatible APK only after current source-bound release gates."""
+"""Publish a release-signed APK only after current source-bound release gates."""
 from pathlib import Path
 import json, os, re, zipfile
 from apk_archive import distributable_assets, verify_native_libraries
-from package_release import sha_file, sha_stream, require, atomic, atomic_copy, SIGNING_SHA256
+from package_release import sha_file, sha_stream, require, atomic, atomic_copy, verify_packaged_signing
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -34,9 +34,8 @@ def main():
         evidence[filename]={'sha256':sha_file(p),'result':data}
     apk=ROOT/'dist'/('LightForge-'+name+'.apk');receipt=json.loads(apk.with_suffix('.apk.json').read_text())
     require(sha_file(apk)==receipt['sha256'],'APK checksum changed since its build.')
-    require(receipt.get('version_name')==name and receipt.get('version_code')==version['code'],'APK version does not match source.')
-    require(receipt.get('update_compatible') is True and receipt.get('signing_certificate_sha256')==SIGNING_SHA256,'This APK cannot update the original LightForge installation.')
-    signature=(ROOT/'build/signature-verification.txt').read_text();require('certificate SHA-256 digest: '+SIGNING_SHA256 in signature,'Original signing certificate was not verified.')
+    signature=(ROOT/'build/signature-verification.txt').read_text()
+    certificate=verify_packaged_signing(receipt,version,signature)
     web=list(distributable_assets(ROOT/'web').values())
     with zipfile.ZipFile(apk) as z:
         verify_native_libraries(z, ROOT/'android/native-runtime.json')
@@ -46,13 +45,13 @@ def main():
         require(packaged==expected,'APK asset inventory differs from current web source.')
         for p in web:
             with z.open('assets/'+p.relative_to(ROOT/'web').as_posix()) as stream:require(sha_stream(stream)==sha_file(p),'APK contains stale source: '+str(p))
-    record={'release':receipt,'signing_certificate_sha256':SIGNING_SHA256,'apk_source_assets_matched':len(web),'current_release_receipts':evidence,
+    record={'release':receipt,'signing_certificate_sha256':certificate,'apk_source_assets_matched':len(web),'current_release_receipts':evidence,
             'model_analysis_evidence':{'status':'Current model runtime and reference scoring are separate, source-bound gates. Quality scores are from six short reference excerpts, not a general accuracy guarantee.','path':'qa/release-'+name+'/analysis-verification.json'} if version['code']>=20100 else {'status':'Historical 1.6.0 model evidence; not a fresh accuracy measurement.','path':'qa/release-1.6.0/analysis-verification.json'},
-            'physical_android_device_install_and_launch':'NOT PERFORMED','android_emulator_install_and_lifecycle':'PASSED with CI signing identity; original release signature verified separately' if version['code']>=20200 else 'NOT PERFORMED','vehicle_test':'NOT PERFORMED','browser_scope':'Chromium with actual workers/WebGL and a simulated Android bridge.'}
+            'physical_android_device_install_and_launch':'NOT PERFORMED','android_emulator_install_and_lifecycle':'PASSED with CI signing identity; release signature verified separately' if version['code']>=20200 else 'NOT PERFORMED','vehicle_test':'NOT PERFORMED','browser_scope':'Chromium with actual workers/WebGL and a simulated Android bridge.'}
     record['physical_validation']={'requirement':'optional','status':'unverified','reason':'No signed physical phone or Tesla observations supplied.'}
     atomic(ROOT/'release-verification.json',(json.dumps(record,indent=2)+'\n').encode())
     out=ROOT/'output';out.mkdir(exist_ok=True);result=atomic_copy(apk,out/apk.name,receipt['sha256'])
     atomic(out/(apk.name+'.sha256'),(receipt['sha256']+'  '+apk.name+'\n').encode())
-    print(json.dumps({'apk':result,'update_compatible':True,'gates':list(evidence)},indent=2))
+    print(json.dumps({'apk':result,'update_compatible':receipt['update_compatible'],'gates':list(evidence)},indent=2))
 
 if __name__=='__main__':main()

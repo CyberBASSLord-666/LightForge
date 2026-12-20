@@ -145,8 +145,11 @@ class ReleaseQualityPublicationWiringTest(unittest.TestCase):
             (root / "request.json").write_text(json.dumps(request))
             (root / "version.json").write_text(json.dumps(version))
             (root / "RELEASE_NOTES.md").write_text("Qualification remains unverified.\n")
+            certificate = "7187d6aa935d5b7d2d656cb87913af95fe1ca3a4b1653036d1d8d890e2016c6b"
             (root / "release-verification.json").write_text(json.dumps({
-                "release": {"sha256": apk_digest},
+                "release": {"sha256": apk_digest, "version_name": version["name"], "version_code": version["code"],
+                            "signing_certificate_sha256": certificate, "update_compatible": True},
+                "signing_certificate_sha256": certificate,
                 "quality_gate": {"status": "PASS_TARGET", "production_ready": True},
             }))
             ci = {

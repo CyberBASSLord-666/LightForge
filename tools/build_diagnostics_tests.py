@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import zipfile
 
-from package_release import SIGNING_SHA256
+from package_release import contains_release_signer
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -44,7 +44,7 @@ def main():
     key = Path(os.environ['LIGHTFORGE_SIGNING_DIR'])
     certificate = run(java / 'keytool', '-list', '-v', '-keystore', key / 'lightforge-release.jks',
                       '-storepass:file', key / 'keystore-password.txt')
-    if SIGNING_SHA256 in certificate.lower().replace(':', ''):
+    if contains_release_signer(certificate):
         raise SystemExit('Instrumentation must use an ephemeral CI key, never the private release identity.')
     manifest = out / 'AndroidManifest.xml'
     manifest.write_text('''<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.cyberbasslord.lightforge.diagnostics.tests"><uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/><application android:label="LightForge diagnostic tests"/><instrumentation android:name="com.cyberbasslord.lightforge.DiagnosticsInstrumentation" android:targetPackage="com.cyberbasslord.lightforge" android:functionalTest="true"/></manifest>''')

@@ -14,6 +14,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import publish_github_release as publisher
+from package_release import LEGACY_SIGNING_SHA256
 
 
 COMMIT = "a" * 40
@@ -157,7 +158,13 @@ class PhysicalValidationPublisherTest(unittest.TestCase):
             candidate_apk.write_bytes(b"verified application bytes")
             receipt_path = root / "release-verification.json"
             receipt_path.write_text(json.dumps({
-                "release": {"sha256": publisher.digest(candidate_apk)},
+                "signing_certificate_sha256": LEGACY_SIGNING_SHA256,
+                "release": {
+                    "sha256": publisher.digest(candidate_apk),
+                    "version_name": VERSION["name"], "version_code": VERSION["code"],
+                    "signing_certificate_sha256": LEGACY_SIGNING_SHA256,
+                    "update_compatible": True,
+                },
                 "physical_validation": {"status": "verified", "review": {"verdict": "pass"}},
             }))
             delta_path = root / "releases/v2.2.5/signed-apk.delta.json"

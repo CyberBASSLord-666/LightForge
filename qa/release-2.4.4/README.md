@@ -11,7 +11,9 @@ producer identities and source inventory refer to this release. The sealed
 evidence manifest and Android background validator continue to require the
 native GAME outputs and emulator exercise; advancing the version does not
 remove either check. The publisher still requires the exact qualified source,
-source-bound automated evidence and original signing identity.
+source-bound automated evidence and the certificate pinned for this release.
+Version 2.4.4 starts a new signing lineage. The owner approved a fresh install
+under the existing package name. A 2.4.3 signature cannot authorize 2.4.4.
 
 No historical approval or successful receipt is promoted by this migration.
 The release-quality declaration and inference-improvement gate separately

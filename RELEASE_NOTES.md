@@ -1,5 +1,20 @@
 # LightForge 2.4.4
 
+## Fresh install required
+
+LightForge 2.4.4 uses a new signing certificate for the same Android package.
+New users can install the official APK directly.
+
+If you have 2.4.3 or earlier, **uninstalling deletes local projects and settings**.
+
+1. Download the official 2.4.4 APK from [GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases) when available. Keep the current app until you have the APK.
+2. To keep a show, tap **Export** and save its ZIP outside LightForge, for example in Downloads. Skip this step to start over.
+3. Uninstall the old app once, then install 2.4.4. To restore a ZIP, open **My shows → Restore backup**.
+
+Future releases signed with the new certificate should install over 2.4.4.
+The new certificate’s SHA-256 fingerprint is
+`d2c8a645083928fc4e54611af51a28bba10296192cf4109b970f6720986c87ca`.
+
 ## Create a show
 
 Choose a song, select a style and start the show from the guided setup.
@@ -25,13 +40,6 @@ you want to get to the preview sooner. Both work offline.
   regions and shows the cargo area when the decklid opens.
 - Opening a saved show has clearer recovery options. A failed restore
   keeps the saved project intact.
-
-## Update safely
-
-Install the official signed APK over your existing copy. Keep the app
-installed to preserve local projects. Back up important shows before
-clearing app data or switching devices. A test package from GitHub Actions
-uses a different certificate.
 
 ## Performance
 

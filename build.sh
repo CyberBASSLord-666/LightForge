@@ -75,11 +75,11 @@ PY
 python3 "$ROOT/tools/bootstrap_native_runtime.py" --check --stage "$BUILD/native"
 if [[ ! -f "$KEY_DIR/lightforge-release.jks" ]]; then
     if [[ "${LIGHTFORGE_ALLOW_NEW_SIGNING:-0}" != "1" ]]; then
-        printf 'The original update signing identity is required. Restore it and set LIGHTFORGE_SIGNING_DIR. For an isolated development install only, set LIGHTFORGE_ALLOW_NEW_SIGNING=1.\n' >&2
+        printf 'The pinned release signing identity is required. Restore it and set LIGHTFORGE_SIGNING_DIR. For an isolated development install only, set LIGHTFORGE_ALLOW_NEW_SIGNING=1.\n' >&2
         exit 1
     fi
     if [[ -e "$KEY_DIR/keystore-password.txt" ]]; then
-        printf 'Signing password exists but keystore is missing; restore the original keystore before rebuilding.\n' >&2
+        printf 'Signing password exists but keystore is missing. Restore its matching keystore before rebuilding.\n' >&2
         exit 1
     fi
     python3 - "$KEY_DIR/keystore-password.txt" <<'PY'
@@ -142,12 +142,16 @@ python3 "$ROOT/tools/apk_archive.py" validate "$BUILD/signed.apk" "$BUILD/assets
 python3 "$ROOT/tools/apk_archive.py" validate "$BUILD/signed.apk" "$ROOT/web" --require-dex --native-manifest "$NATIVE_MANIFEST"
 python3 - "$BUILD/signed.apk" "$DIST/$APK_NAME" "$BUILD/apk-badging.txt" "$ROOT/version.json" "$BUILD/signature-verification.txt" <<'PY'
 from pathlib import Path
-import hashlib,json,os,re,shutil,sys,zipfile
+import hashlib,json,os,sys,zipfile
 src,dst,badging_path,version_path,signature_path=map(Path,sys.argv[1:])
-certificate=re.search(r"certificate SHA-256 digest: ([0-9a-f]+)",signature_path.read_text()).group(1)
-compatible=certificate=="7187d6aa935d5b7d2d656cb87913af95fe1ca3a4b1653036d1d8d890e2016c6b"
-if not compatible and os.environ.get("LIGHTFORGE_ALLOW_NEW_SIGNING")!="1":raise SystemExit("Signing identity cannot update the original LightForge installation.")
+sys.path.insert(0,str(version_path.parent/'tools'))
+from package_release import build_signing
 version=json.loads(version_path.read_text())
+try:
+    certificate,compatible=build_signing(version,signature_path.read_text(),
+        allow_development=os.environ.get("LIGHTFORGE_ALLOW_NEW_SIGNING")=="1")
+except ValueError as exc:
+    raise SystemExit(str(exc)) from exc
 badging=badging_path.read_text()
 expected={"package: name='com.cyberbasslord.lightforge'", "versionCode='%s'"%version['code'], "versionName='%s'"%version['name'], "minSdkVersion:'26'", "targetSdkVersion:'35'", "launchable-activity: name='com.cyberbasslord.lightforge.MainActivity'"}
 for marker in expected:
