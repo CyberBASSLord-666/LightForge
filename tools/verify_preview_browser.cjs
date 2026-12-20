@@ -6,7 +6,14 @@ const receiptPath=path.join(outDir,'preview-verification.json');
 const out={release:version,scope:'Desktop Chromium WebGL2 with SwiftShader software rasterization; no Android phone GPU or vehicle testing.',startedAt:new Date().toISOString(),status:'running',passed:false,checks:[],errors:[],externalRequests:[],quality:[],screenshots:[]};
 // Invalidate any earlier success before loading browser dependencies or assets.
 fs.writeFileSync(receiptPath,JSON.stringify(out,null,2));
-const files=['qa/locked-benchmark/local-http-security.cjs','web/version.js','web/preview/src/vehicle-preview.js','web/preview/src/highland-rig.js','web/preview/src/camera-path.js','web/preview/src/studio-bloom.js','web/preview/src/studio-floor.js','web/preview/src/studio-environment.js','web/preview/src/trunk-interior.js','web/preview/vehicle-preview.js','web/engine/show-engine.js','web/engine/light-planner.js','web/engine/movement-planner.js','web/engine/vehicle-profile.js','web/app.js','web/preview/models/highland.glb','tools/verify_preview_browser.cjs'];
+const files=[
+ 'qa/locked-benchmark/local-http-security.cjs','web/version.js','web/app.js',
+ 'web/preview/vehicle-preview.js','web/preview/models/highland.glb',
+ 'web/preview/models/studio-environment.rgba16f.gz','web/preview/models/studio-environment.rgba16f.gz.json',
+ ...fs.readdirSync(root+'/web/preview/src').filter(f=>f.endsWith('.js')).sort().map(f=>'web/preview/src/'+f),
+ 'web/engine/show-engine.js','web/engine/light-planner.js','web/engine/movement-planner.js','web/engine/vehicle-profile.js',
+ 'tools/verify_preview_browser.cjs'
+];
 const hashes=()=>Object.fromEntries(files.map(p=>[p,crypto.createHash('sha256').update(fs.readFileSync(root+'/'+p)).digest('hex')]));
 const firstHashes=hashes();
 const html=`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0;background:#080d13;color:#e4efff;font:16px system-ui}main{width:390px;max-width:100%;padding-top:12px}h1,p{margin:12px;font-size:16px}canvas{display:block;width:100%;height:340px}button{padding:10px}#spacer{height:1800px}</style></head><body><main><h1>LightForge · Highland preview</h1><canvas id="carCanvas" tabindex="0"></canvas><p id="previewStatus"></p><button data-stage="studio">Studio</button><button data-stage="night">Night</button><p>2025 Model 3 · LR RWD · estimated motor travel</p></main><div id="spacer"></div><script src="version.js"></script><script src="engine/vehicle-profile.js"></script><script src="engine/light-planner.js"></script><script src="engine/movement-planner.js"></script><script src="engine/show-engine.js"></script><script src="preview/vehicle-preview.js"></script><script>window.preview=new VehiclePreview(document.querySelector('canvas'));window.qualityEvents=[];preview.canvas.addEventListener('previewperformance',e=>qualityEvents.push(e.detail));const frames=new Uint8Array(4000*200);function set(ch,start,end,v){for(let f=Math.floor(start*50);f<Math.floor(end*50);f++)frames[f*200+ch-1]=v;}set(3,1,3,204);set(5,0,3,255);set(25,0,3,255);set(28,0,3,255);set(30,0,3,255);set(37,0,.5,63);set(41,0,.5,63);set(35,0,.5,191);set(46,0,2,63);set(46,2,5,127);for(let f=0;f<4000;f++){frames[f*200+175]=64;frames[f*200+176]=128;frames[f*200+177]=255;}window.show={frames,frameCount:4000,stepMs:20,channels:200,channelCount:200,duration:80,sections:[{start:0,end:80,label:'Preview test'}]};window.renderAt=t=>preview.render(ShowEngine.stateAt(show,t),t);</script></body></html>`;
@@ -25,8 +32,28 @@ function assetServer(){
 (async()=>{const server=assetServer();let browser;try{
  const {chromium}=require('playwright');
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
- browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH}:{}),args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader']});const page=await browser.newPage({viewport:{width:393,height:852},deviceScaleFactor:2,reducedMotion:'reduce'});page.on('pageerror',e=>out.errors.push(e.message));await page.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!==origin){out.externalRequests.push(u.href);return r.abort();}if(u.pathname==='/preview-test')return r.fulfill({contentType:'text/html',body:html});return r.continue();});await page.goto(origin+'/preview-test');assert(await page.evaluate(()=>preview.ready));await settle(page);
+ browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH}:{}),args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader']});const page=await browser.newPage({viewport:{width:393,height:852},deviceScaleFactor:2,reducedMotion:'reduce'});page.on('pageerror',e=>out.errors.push(e.message));page.on('console',m=>{if(m.type()==='error')out.errors.push(m.text().slice(0,800));});await page.route('**/*',r=>{const u=new URL(r.request().url());if(u.origin!==origin){out.externalRequests.push(u.href);return r.abort();}if(u.pathname==='/preview-test')return r.fulfill({contentType:'text/html',body:html});return r.continue();});await page.goto(origin+'/preview-test');assert(await page.evaluate(()=>preview.ready));await settle(page);
  out.graphics=await page.evaluate(()=>{const p=preview,gl=p.renderer.getContext();let meshes=0,triangles=0;p.rig.root.traverse(o=>{if(o.isMesh){meshes++;triangles+=(o.geometry.index?.count||o.geometry.attributes.position.count)/3;}});return {webgl2:gl instanceof WebGL2RenderingContext,renderer:gl.getParameter(gl.RENDERER),meshes,triangles};});assert(out.graphics.webgl2);assert(out.graphics.triangles>170000);out.checks.push('Loads unchanged detailed Highland geometry in actual WebGL2.');
+ const bake=await page.evaluate(()=>{
+  const {rig,ground}=preview;
+  let count=0,open=0,cavity=0;
+  rig.root.traverse(mesh=>{
+   if(!mesh.isMesh||!rig.paintMaterials.includes(mesh.material))return;
+   const a=mesh.geometry.attributes.cavity;
+   if(!a||a.itemSize!==1||a.count!==mesh.geometry.attributes.position.count)throw Error('Missing painted panel bake');
+   for(let i=0;i<a.count;i++){
+    const v=a.getX(i);
+    if(!Number.isFinite(v)||v<0||v>1)throw Error('Invalid cavity value');
+    if(v<.05)open++;if(v>.3)cavity++;count++;
+   }
+  });
+  const {data,width,height}=ground.material.uniforms.contactMap.value.image;
+  const visibility=(x,z)=>data[Math.round((z/6.75+.5)*height-.5)*width+Math.round(x*width/4.5)];
+  return {count,open,cavity,front:visibility(.799,-1.482),rear:visibility(.806,1.391),outside:visibility(3,0)};
+ });
+ assert(bake.count>1000&&bake.open>0&&bake.cavity>0&&bake.front<30&&bake.rear<30&&bake.outside===255);
+ out.visibility=bake;
+ out.checks.push('Baked indirect visibility is bound to the painted body and matches both tire contact patches.');
  // Simulated media-clock delay verifies the actual bundled GPU submission path.
  const presentation=await page.evaluate(async()=>{window.mediaTime=0;preview.setStateSource(()=>({data:ShowEngine.stateAt(show,mediaTime),time:mediaTime,clock:'test-media-time'}));renderAt(0);mediaTime=1.5;await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);const result={snapshot:preview.getSnapshot(),presentation:preview.getPerformance().presentation};preview.setStateSource(null);return result;});
  assert.equal(presentation.presentation.frame,75);assert.equal(presentation.presentation.time,1.5);assert.equal(presentation.snapshot.frame,75);out.clockSubmission=presentation.presentation;out.checks.push('Bundled renderer reads the authoritative clock at GPU submission and replaces a deliberately stale queued frame.');
@@ -185,6 +212,34 @@ function assetServer(){
  out.indicatorSpill=spill;
  out.checks.push('Each quality smooths edges. The Battery framebuffer shows independent amber ground reflections and no afterimage on rewind.');
  await settle(page);
+ const reflection=await page.evaluate(()=>{
+  const p=preview,mirror=p.floor.reflection,before=mirror.updates;
+  const saved=p.last.slice(),color=p.rig.paintMaterials[0].color.getHex();
+  const showLeft={lights:[1,0]},showRight={lights:[0,1]};
+  const sample=data=>{
+   p.applyState(data);mirror.update(p);
+   const mask=p.air.mesh.children.map(mesh=>mesh.visible&&p.air.mesh.visible);
+   return {mask,n:mirror.updates};
+  };
+  p.setStage('night');
+  const left=sample(showLeft),right=sample(showRight);
+  p.setPaint(0xb05225);const copper=sample(showRight);
+  const lid=sample({...showLeft,closures:[{channel:41,openFraction:.9}]});
+  p.setStage('studio');const studio=sample(showLeft);
+  p.setPaint(color);p.applyState(...saved);p.requestDraw();
+  return {before,left,right,copper,lid,studio};
+ });
+ assert.deepEqual(reflection.left.mask,[true,false]);
+ assert.deepEqual(reflection.right.mask,[false,true]);
+ assert.deepEqual(reflection.studio.mask,[false,false]);
+ assert(reflection.left.n>reflection.before);
+ assert.equal(reflection.left.n,reflection.right.n);
+ assert.equal(reflection.copper.n,reflection.right.n+1);
+ assert.equal(reflection.lid.n,reflection.copper.n+1);
+ assert.equal(reflection.studio.n,reflection.lid.n+1);
+ out.reflection=reflection;
+ out.checks.push('Beam haze follows each lit headlight. Paint, stage and lid movement refresh the mirrored view. A flash alone reuses it.');
+ await settle(page);
  assert(await page.evaluate(()=>{try{preview.setQuality('invalid');return false;}catch(e){return e instanceof RangeError;}}));assert.equal(await page.evaluate(()=>localStorage.getItem('lightforge-preview-quality')),'battery');out.checks.push('Quality preference persists and invalid modes fail explicitly.');
  const frozen=await page.evaluate(()=>preview.renderCount);await page.waitForTimeout(250);assert.equal(await page.evaluate(()=>preview.renderCount),frozen);out.checks.push('Paused, settled preview does not continually redraw.');
  // Projection data is lazy. During playback update neither scans provenance nor allocates snapshots until asked.
@@ -255,6 +310,26 @@ function assetServer(){
  await page.evaluate(t=>renderAt(t),previousTime);await settle(page);
  const hue=await page.evaluate(()=>{preview.composer.render();const gl=preview.renderer.getContext(),pixels=new Uint8Array(gl.drawingBufferWidth*gl.drawingBufferHeight*4);gl.readPixels(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight,gl.RGBA,gl.UNSIGNED_BYTE,pixels);let red=0,amber=0;for(let i=0;i<pixels.length;i+=4){const r=pixels[i],g=pixels[i+1],b=pixels[i+2];if(r>100&&r>g*1.8&&r>b*1.8)red++;if(r>100&&g>r*.4&&g<r*.8&&b<r*.3)amber++;}return {redPixels:red,amberPixels:amber};});assert(hue.redPixels>50&&hue.redPixels>hue.amberPixels,'Stop/tail fixture must remain visibly red, not tone-mapped into amber');out.stopLampHue=hue;out.checks.push('Actual output framebuffer preserves red stop/tail optics instead of desaturating them into amber.');await page.evaluate(()=>preview.setView('cabin'));await settle(page);assert.equal(await page.evaluate(()=>preview.getSnapshot().view),'cabin');await page.locator('main').screenshot({path:outDir+'/preview-cabin.png'});out.screenshots.push(outDir+'/preview-cabin.png');out.checks.push('Rear and cabin cutaway cameras remain functional after adaptive quality changes.');
  await page.evaluate(()=>preview.setQuality('battery'));await settle(page);
+ const details=await page.evaluate(async()=>{
+  const p=preview,views=[];
+  p.setStage('gallery');
+  for(const name of ['headlamp','taillamp','fascia','rightHeadlamp','rightTaillamp','rightFascia','wheel','port','front']){
+   p.setView(name);
+   await new Promise(requestAnimationFrame);
+   const s=p.getSnapshot();
+   views.push({name:s.view,stage:s.stage,frame:s.frame,zoom:p.camera.zoom,visible:p.gallery.visible});
+  }
+  const error=p.renderer.getContext().getError();
+  p.setStage('studio');p.setView('cabin');
+  return {views,error};
+ });
+ assert.equal(details.error,0);
+ assert.deepEqual(details.views.map(v=>v.name),['headlamp','taillamp','fascia','rightHeadlamp','rightTaillamp','rightFascia','wheel','port','front']);
+ assert(details.views.every(v=>v.frame===details.views[0].frame&&v.stage==='gallery'&&v.visible));
+ assert(details.views.slice(0,-1).every(v=>v.zoom>1));assert.equal(details.views.at(-1).zoom,1);
+ out.detailViews=details;
+ out.checks.push('Gallery close-ups keep the same compiled frame. Returning to Front resets the lens.');
+ await settle(page);
  const hasExtension=await page.evaluate(()=>{window.loss=preview.renderer.getContext().getExtension('WEBGL_lose_context');if(!loss)return false;loss.loseContext();return true;});assert(hasExtension);await page.waitForFunction(()=>preview.lost);const stopped=await page.evaluate(()=>preview.renderCount);await page.waitForTimeout(100);assert.equal(await page.evaluate(()=>preview.renderCount),stopped);await page.evaluate(()=>loss.restoreContext());await page.waitForFunction(()=>!preview.lost&&preview.canvas.dataset.rendererState==='ready');await page.waitForFunction(n=>preview.renderCount>n,stopped);assert.equal(await page.evaluate(()=>preview.effectiveQuality),'battery');assert(await page.evaluate(()=>preview.bloom.enabled));out.checks.push('Actual graphics-context loss pauses and restores current quality, bloom and drawing.');
  await settle(page);const beforeDispose=await page.evaluate(()=>{const n=preview.renderCount;preview.dispose();preview.requestDraw();return n;});await page.waitForTimeout(100);assert.equal(await page.evaluate(()=>preview.renderCount),beforeDispose);out.checks.push('Disposal disconnects observers and stops scheduling further frames.');
  assert.deepStrictEqual(out.errors,[]);assert.deepStrictEqual(out.externalRequests,[]);out.sourceHashes=hashes();assert.deepStrictEqual(out.sourceHashes,firstHashes,'Preview dependencies changed during verification; rerun final source.');out.passed=true;out.status='passed';out.completedAt=new Date().toISOString();fs.writeFileSync(receiptPath,JSON.stringify(out,null,2));console.log(JSON.stringify(out,null,2));

@@ -9,12 +9,14 @@ import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {FXAAPass} from 'three/addons/postprocessing/FXAAPass.js';
 import {StudioBloomPass} from './studio-bloom.js';
+import {headlightAir} from './headlight-air.js';
+import {gallery} from './gallery.js';
 import {studioFloor} from './studio-floor.js';
-import {cameraDistance,startCameraMove,advanceCameraMove,orbitYaw} from './camera-path.js';
+import {detailPreset,positionCamera,cameraDistance,startCameraMove,advanceCameraMove,orbitYaw} from './camera-path.js';
 import {buildHighlandRig} from './highland-rig.js';
 import {loadStudioEnvironment,createStudioEnvironmentTexture} from './studio-environment.js';
 const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,Number(v)||0));
-const presets={front:[-.70,.24],rear:[Math.PI+.64,.27],driver:[-Math.PI/2,.19],cabin:[-Math.PI+.18,1.15]};
+const presets={front:[-.60,.15],rear:[Math.PI+.64,.27],driver:[-Math.PI/2,.19],cabin:[-Math.PI+.18,1.15]};
 // Bound allocations on expanded desktop stages and high-density WebViews.
 const qualityPresets={
  high:{pixelRatio:1.75,maxPixels:1600000,shadowSize:1024,samples:4},
@@ -22,18 +24,18 @@ const qualityPresets={
  battery:{pixelRatio:1,maxPixels:560000,shadowSize:256,samples:0}
 };
 const qualityOrder=['high','balanced','battery'];
-const labels={front:'Front · driver side',rear:'Rear · driver side',driver:'Driver side',cabin:'Cabin · roof cutaway',orbit:'Orbit · drag to explore',custom:'Custom view · drag to orbit'};
+const labels={headlamp:'Left headlight',taillamp:'Left taillight',fascia:'Left lower rear lamps',rightHeadlamp:'Right headlight',rightTaillamp:'Right taillight',rightFascia:'Right lower rear lamps',wheel:'Front wheel',port:'Charge port',front:'Front · driver side',rear:'Rear · driver side',driver:'Driver side',cabin:'Cabin · roof cutaway',orbit:'Orbit · drag to explore',custom:'Custom view · drag to orbit'};
 const startupPhases=new Set(['graphics-initialized','gltf-loaded','atlas-loaded','rig-built','first-composer-start','first-composer-end']);
 class VehiclePreview {
  constructor(canvas,onViewChange,{deferLoad=false}={}){
   this._startupBegan=performance.now();this._startupMarks=new Set();
-  this.canvas=canvas;this.onViewChange=onViewChange;this.view='front';this._cutaway=false;this.stage='studio';this.yaw=-.70;this.pitch=.24;this.zoom=1;this.last=[null,0];this.snapshot=null;this._stateSource=null;this._stateDirty=false;this._clockSource='explicit-show-time';this._presented=null;this.loaded=false;this.lost=false;this.animating=false;this._raf=0;this.tween=null;this.renderCount=0;this._snapshotDirty=true;this._intersecting=true;this._hasSize=false;this._disposed=false;this._paused=false;this._restorePending=false;this._loadDeferred=!!deferLoad;this._loadStarted=false;this._readyResolve=null;this._lastRenderAt=0;this._sampleCount=0;this._slowSamples=0;this._fastSamples=0;this._warmupFrames=5;this._renderCpuMs=0;this._frameIntervalMs=0;this._lastQualityChange=0;this.quality='auto';this.effectiveQuality='high';this.adaptationReason='Automatic quality starts at high detail.';
+  this.canvas=canvas;this.onViewChange=onViewChange;this.view='front';this._cutaway=false;this.stage='studio';this.yaw=presets.front[0];this.pitch=presets.front[1];this.zoom=1;this.last=[null,0];this.snapshot=null;this._stateSource=null;this._stateDirty=false;this._clockSource='explicit-show-time';this._presented=null;this.loaded=false;this.lost=false;this.animating=false;this._raf=0;this.tween=null;this.renderCount=0;this._snapshotDirty=true;this._intersecting=true;this._hasSize=false;this._disposed=false;this._paused=false;this._restorePending=false;this._loadDeferred=!!deferLoad;this._loadStarted=false;this._readyResolve=null;this._lastRenderAt=0;this._sampleCount=0;this._slowSamples=0;this._fastSamples=0;this._warmupFrames=5;this._renderCpuMs=0;this._frameIntervalMs=0;this._lastQualityChange=0;this.quality='auto';this.effectiveQuality='high';this.adaptationReason='Automatic quality starts at high detail.';
   try{const saved=localStorage.getItem('lightforge-preview-quality');if(saved==='auto'||qualityOrder.includes(saved))this.quality=saved;}catch{}
   this.effectiveQuality=this.quality==='auto'?((navigator.deviceMemory||8)<=4?'balanced':'high'):this.quality;this.adaptationReason=this.quality==='auto'?'Automatic quality starts at '+this.effectiveQuality+' detail.':'Quality selected by you.';
   this._snapshotPosition=new THREE.Vector3();this._snapshotNormal=new THREE.Vector3();this._snapshotDirection=new THREE.Vector3();
   this.reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
   this.status=document.getElementById('previewStatus');this.setStatus('Loading Highland 3D model…','loading');
-  try{this.stage=localStorage.getItem('lightforge-stage')==='night'?'night':'studio';}catch{}
+  try{const stage=localStorage.getItem('lightforge-stage');if(stage==='night'||stage==='gallery')this.stage=stage;}catch{}
   // A pending completed restore must not allocate a WebGL context, render
   // targets, or observers while its saved arrangement is being verified.
   // Keep one readiness promise across deferred startup, failure, and disposal.
@@ -84,8 +86,10 @@ class VehiclePreview {
   // the empty stage here competes with model loading and project restoration.
   this.ambient=new THREE.HemisphereLight(0xd4e6ff,0x464959,.65);this.scene.add(this.ambient);
   this.key=new THREE.DirectionalLight(0xe5f2ff,1.25);this.key.position.set(-4,7,-2.5);this.key.castShadow=true;this.key.shadow.mapSize.set(qualityPresets[this.effectiveQuality].shadowSize,qualityPresets[this.effectiveQuality].shadowSize);Object.assign(this.key.shadow.camera,{left:-4,right:4,top:4,bottom:-4,near:.1,far:15});this.key.shadow.normalBias=.035;this.key.shadow.bias=-.0004;this.key.shadow.radius=3;this.scene.add(this.key);
-  this.rim=new THREE.DirectionalLight(0xb1c8df,.85);this.rim.position.set(3,2.8,4.6);this.scene.add(this.rim);
+  this.rim=new THREE.DirectionalLight(0xb1c8df,.85);this.rim.position.set(5.4,4.95,1.5);this.scene.add(this.rim);
   this.floor=studioFloor();this.ground=this.floor.mesh;this.scene.add(this.ground);
+  this.gallery=gallery();this.scene.add(this.gallery);
+  this.air=headlightAir();this.scene.add(this.air.mesh);
   this.headlights=[];for(const side of [-1,1]){const spot=new THREE.SpotLight(0xd5eaff,0,12,.37,.78,1.8);spot.position.set(side*.65,.68,-2.1);spot.target.position.set(side*.7,.03,-6.7);this.scene.add(spot,spot.target);this.headlights.push(spot);}
   // Reverse lamps illuminate the ground behind the car independently of the
   // red stop/tail spill. These artistic light distributions are not photometry.
@@ -106,13 +110,13 @@ class VehiclePreview {
   this._onContextLost=e=>{e.preventDefault();this.lost=true;cancelAnimationFrame(this._raf);this._raf=0;this._lastRenderAt=0;this.setStatus('3D paused — waiting for graphics to recover…','loading');this.reportPerformance();};this.canvas.addEventListener('webglcontextlost',this._onContextLost);
   this._onContextRestored=()=>{this.lost=false;this._restorePending=true;this.requestDraw();this.reportPerformance();};this.canvas.addEventListener('webglcontextrestored',this._onContextRestored);
   this._onVisibility=()=>{this._lastRenderAt=0;if(document.hidden){cancelAnimationFrame(this._raf);this._raf=0;}else{this.resize();this.requestDraw();}this.reportPerformance();};document.addEventListener('visibilitychange',this._onVisibility);
-  this.resize();this.reportPerformance();this.positionCamera(this.yaw,this.pitch);this.controls.update();this.setStage(this.stage);
+  this.resize();this.reportPerformance();this.positionCamera(this.yaw,this.pitch);this.setStage(this.stage);
  }
  createEnvironment(){
   // Upload the complete, losslessly baked HDR atlas. Runtime PMREM convolution
   // monopolized Android's graphics queue before the first completed-show frame.
   // Context recovery re-uploads these same lighting values without new passes.
-  this.environment?.dispose();this.environment=createStudioEnvironmentTexture(this._environmentData);this.scene.environment=this.environment;this.scene.environmentIntensity=this.stage==='night'?.34:.88;
+  this.environment?.dispose();this.environment=createStudioEnvironmentTexture(this._environmentData);this.scene.environment=this.environment;this.floor.setEnvironment(this.environment);this.scene.environmentIntensity=this.environmentIntensity();
  }
  async load(){
   try {
@@ -148,7 +152,6 @@ class VehiclePreview {
    this.renderer.shadowMap.needsUpdate=true;
    if(this.view!=='custom'){
     this.positionCamera(this.yaw,this.pitch);
-    this.controls.update();
    }
    this.loaded=true;
    this.setStatus('3D · Highland','ready');
@@ -164,13 +167,23 @@ class VehiclePreview {
   for(const material of this.rig.paintMaterials)material.color.setHex(color);
   this.requestDraw();
  }
- setStage(stage){this.stage=stage==='night'?'night':'studio';this._snapshotDirty=true;const night=this.stage==='night';if(this.scene){
-  this.scene.background.set(night?'#040916':'#101b2a');
-  this.scene.fog.color.copy(this.scene.background);
-  this.scene.environmentIntensity=night?.34:.88;
-  this.ambient.intensity=night?.22:.77;this.key.intensity=night?.36:1.32;
-  this.rim.intensity=night?.76:1.28;
-  this.floor.stage(night,this.scene.background);this.bloom.strength=night?.32:.17;}
+ environmentIntensity(){return this.stage==='night'?.34:this.stage==='gallery'?.66:.88;}
+ setStage(stage){
+  this.stage=stage==='night'||stage==='gallery'?stage:'studio';
+  this._snapshotDirty=true;
+  const night=this.stage==='night',inGallery=this.stage==='gallery';
+  if(this.scene){
+   this.gallery.visible=inGallery;
+   this.scene.background.set(night?'#040916':'#101b2a');
+   this.scene.fog.color.copy(this.scene.background);
+   this.scene.environmentIntensity=this.environmentIntensity();
+   this.ambient.intensity=night?.22:inGallery?.51:.77;
+   this.key.intensity=night?.31:inGallery?.93:1.22;
+   this.rim.intensity=night?.54:1.04;
+   this.air.update(this.headlights,night||inGallery);
+   this.floor.stage(night,this.scene.background,inGallery);
+   this.bloom.strength=night?.37:inGallery?.27:.17;
+  }
   document.querySelectorAll('[data-stage]').forEach(b=>{b.classList.toggle('selected',b.dataset.stage===this.stage);b.setAttribute('aria-pressed',String(b.dataset.stage===this.stage));});try{localStorage.setItem('lightforge-stage',this.stage);}catch{}this.requestDraw();
  }
  pixelRatio(width=this.width,height=this.height){
@@ -209,16 +222,26 @@ class VehiclePreview {
   if(this.view!=='custom'){
    if(this.tween)advanceCameraMove(this,performance.now());
    else this.positionCamera(this.yaw,this.pitch);
-   this.controls.update();
   }
  }
  distance(){return cameraDistance(this);}
- positionCamera(yaw,pitch,distance=this.distance()){this.camera.position.set(distance*Math.sin(yaw)*Math.cos(pitch),.72+distance*Math.sin(pitch),-distance*Math.cos(yaw)*Math.cos(pitch));this.camera.lookAt(this.controls.target);}
+ positionCamera(yaw,pitch,distance=this.distance()){positionCamera(this,yaw,pitch,distance);}
  setView(view){
-  if(!Object.prototype.hasOwnProperty.call(presets,view)&&view!=='orbit')return;
+  const preset=Object.prototype.hasOwnProperty.call(presets,view)?presets[view]:view==='orbit'?[-.7,.28]:detailPreset(view);
+  if(!preset)return;
   const cutaway=view==='cabin',changed=cutaway!==this._cutaway;
+  if(this.view==='custom'&&this.controls?.enableDamping){
+   // Clear momentum before taking over from a drag without moving the
+   // starting position of the lens or carrying the spin into the next drag.
+   const position=this.camera.position.clone();
+   this.controls.enableDamping=false;
+   this.controls.update();
+   this.controls.enableDamping=true;
+   this.camera.position.copy(position);
+   this.camera.lookAt(this.controls.target);
+  }
   this._cutaway=cutaway;this.view=view;
-  const [yaw,pitch]=presets[view]||[-.7,.28];
+  const [yaw,pitch]=preset;
   this.yaw=yaw;this.pitch=pitch;this.zoom=cutaway?1.12:1;
   this.onViewChange?.(view,labels[view]);if(!this.camera)return;
   this.tween=startCameraMove(this,performance.now());
@@ -253,6 +276,7 @@ class VehiclePreview {
     this.tailSpill[i].intensity=.35*Math.max(l[24]||0,fasciaTail?Math.max(l[25]||0,l[26]||0):l[25+i]||0);
    }
    for(const spot of this.reverseSpill||[])spot.intensity=1.5*(l[27]||0);
+   this.air?.update(this.headlights,this.stage!=='studio');
    if(this.rig)this.floor?.update(l,this.rig,this.headlights);
   }
   if(this.view==='orbit'&&!this.tween){this.yaw=orbitYaw(time,this.reducedMotion.matches);this.positionCamera(this.yaw,.28);}
@@ -308,12 +332,17 @@ class VehiclePreview {
    // sample would introduce avoidable audio-to-light delay and stale seeks.
    const sample=this._stateSource?.();if(sample){if(!Number.isFinite(sample.time))throw new TypeError('Preview clock must be finite.');this._clockSource=sample.clock||'external-show-time';this.applyState(sample.data,sample.time);}else if(this._stateDirty)this.applyState(...this.last);
    if(this.tween){animate=advanceCameraMove(this,now);this._snapshotDirty=true;}
-   if(this.controls.update()){animate=true;this._snapshotDirty=true;}this.renderer.info.reset();const firstComposer=this.renderCount===0,composerStarted=firstComposer?performance.now():0;if(firstComposer)this.markStartup('first-composer-start');this.composer.render();this._presented={time:Number(this.last[0]?.time??this.last[1]),frame:this.last[0]?.frame??null,clock:this._clockSource||'explicit-show-time'};this.renderCount++;if(firstComposer)this.markStartup('first-composer-end',composerStarted);
+   // Presets own the camera until a real gesture. Reprojecting an idle
+   // preset through OrbitControls would perturb its pose on every frame.
+   if(this.view==='custom'&&this.controls.update()){animate=true;this._snapshotDirty=true;}
+   this.renderer.info.reset();
+   this.floor?.reflection.update(this);
+   const firstComposer=this.renderCount===0,composerStarted=firstComposer?performance.now():0;if(firstComposer)this.markStartup('first-composer-start');this.composer.render();this._presented={time:Number(this.last[0]?.time??this.last[1]),frame:this.last[0]?.frame??null,clock:this._clockSource||'explicit-show-time'};this.renderCount++;if(firstComposer)this.markStartup('first-composer-end',composerStarted);
   }finally{this._drawing=false;}
   this.recordPerformance(now,performance.now()-start);if(animate)this.requestDraw();
  }
  redraw(){this.render(...this.last);}
  getSnapshot(){if(this._snapshotDirty)this.updateSnapshot();return this.snapshot;}
- dispose(){if(this._disposed)return;this._disposed=true;this._stateSource=null;this._readyResolve?.(false);this._readyResolve=null;cancelAnimationFrame(this._raf);this._raf=0;this._resizeObserver?.disconnect();this._intersectionObserver?.disconnect();document.removeEventListener('visibilitychange',this._onVisibility);this.canvas.removeEventListener('webglcontextlost',this._onContextLost);this.canvas.removeEventListener('webglcontextrestored',this._onContextRestored);this.controls?.dispose();this.composer?.dispose();this.bloom?.dispose();this.fxaa?.dispose();this.environment?.dispose();const geometries=new Set(),materials=new Set();this.scene?.traverse(o=>{if(o.geometry)geometries.add(o.geometry);if(o.material)for(const m of Array.isArray(o.material)?o.material:[o.material])materials.add(m);});for(const g of geometries)g.dispose();for(const m of materials)m.dispose();this.renderer?.dispose();}
+ dispose(){if(this._disposed)return;this._disposed=true;this._stateSource=null;this._readyResolve?.(false);this._readyResolve=null;cancelAnimationFrame(this._raf);this._raf=0;this._resizeObserver?.disconnect();this._intersectionObserver?.disconnect();document.removeEventListener('visibilitychange',this._onVisibility);this.canvas.removeEventListener('webglcontextlost',this._onContextLost);this.canvas.removeEventListener('webglcontextrestored',this._onContextRestored);this.controls?.dispose();this.composer?.dispose();this.bloom?.dispose();this.fxaa?.dispose();this.floor?.dispose();this.environment?.dispose();const geometries=new Set(),materials=new Set();this.scene?.traverse(o=>{if(o.geometry)geometries.add(o.geometry);if(o.material)for(const m of Array.isArray(o.material)?o.material:[o.material])materials.add(m);});for(const g of geometries)g.dispose();for(const m of materials)m.dispose();this.renderer?.dispose();}
 }
 window.VehiclePreview=VehiclePreview;

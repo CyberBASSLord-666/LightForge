@@ -8,6 +8,10 @@ retains detailed historical development notes and their original limitations.
 
 ## Unreleased
 
+- **Gallery** adds a reflective floor, a window-lit room and soft headlight
+  beams. The car has richer paint, glass, wheel and upholstery detail, plus
+  shadows traced from its geometry ahead of time. **Close-up** opens eight
+  inspection views, including separate left and right lower rear lamps.
 - The 3D preview now smooths edges at every quality level, shows colored light
   on the floor and cabin surfaces, and offers six paint finishes. Camera views
   reframe for the screen and Orbit follows the show clock. The cabin cutaway

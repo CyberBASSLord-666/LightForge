@@ -182,6 +182,29 @@ const hashes=()=>Object.fromEntries(sourceNames().map(f=>[f,crypto.createHash('s
   });
   assert.deepEqual(finishes,{applied:[true,true,true,true,true,true],fits:true,unchanged:true});
   receipt.checks.push('All six body finishes update the paint materials and leave the compiled show untouched.');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const inspection=await page.evaluate(()=>{
+   const p=LightForgeApp.vehiclePreview,select=document.getElementById('detailCamera');
+   const before=LightForgeApp.state.compiled.sha256,picker=document.getElementById('displayOptions');
+   picker.open=true;
+   const gallery=document.querySelector('[data-stage="gallery"]');
+   gallery.click();
+   const active=p.stage==='gallery'&&gallery.getAttribute('aria-pressed')==='true'&&localStorage.getItem('lightforge-stage')==='gallery';
+   const fits=picker.scrollWidth<=picker.clientWidth+1;
+   picker.open=false;
+   const views=[...select.options].filter(o=>o.value).map(o=>{
+    select.value=o.value;
+    select.dispatchEvent(new Event('change',{bubbles:true}));
+    return p.view===o.value&&select.value===o.value?p.view:null;
+   });
+   return {active,fits,views,unchanged:before===LightForgeApp.state.compiled.sha256};
+  });
+  assert.deepEqual(inspection,{active:true,fits:true,views:['headlamp','taillamp','fascia','rightHeadlamp','rightTaillamp','rightFascia','wheel','port'],unchanged:true});
+  await page.locator('#detailCamera').selectOption('');
+  assert.equal(await page.evaluate(()=>LightForgeApp.vehiclePreview.view),'front');
+  await page.evaluate(()=>document.querySelector('[data-stage="studio"]').click());
+  await page.emulateMedia({reducedMotion:null});
+  receipt.checks.push('Gallery and all eight close-ups are wired to the live viewer, with the compiled show unchanged.');
   await checkPlaybackLayout(page);
   receipt.checks.push('Play reveals the complete stage, seek bar, pause and size controls in portrait and landscape, including expanded mode.');
   await page.locator('#workspace-review').click();await page.locator('#cueWorkspace').evaluate(e=>e.open=true);

@@ -146,10 +146,22 @@ cuts away the roof so you can see the six interior lighting zones. **Orbit**
 rotates with the show, so seeking back returns to the same angle. With reduced
 motion enabled the camera stays still. Drag the car to check a particular angle.
 
-Open **Lighting and display**. Use **Studio** to see body details and **Night**
-to check where light falls on the ground. Choose a **Preview paint** swatch
-to see the car in Graphite, Pearl white, Black, Deep blue, Crimson or Copper.
-LightForge remembers the finish on this device.
+Tap **Close-up** in the preview to inspect either headlight, taillight or
+lower rear lamp cluster, the front wheel or the charge port. Pause and drag
+the timeline to check individual flashes. With the trunk up, use the lower
+rear views to distinguish the red, amber and white lamps. Choose **Full car**
+or tap **Front** to pull back.
+
+Open **Lighting and display**. Use **Studio** to see body details, **Night**
+to check where light falls on the ground, or **Gallery** to see the car in a
+window-lit room with a polished floor. Look for the headlight beams in Night
+and Gallery. Choose a **Preview paint** swatch to see Graphite, Pearl white,
+Black, Deep blue, Crimson or Copper. LightForge remembers the lighting and
+finish on this device.
+
+Some shadows are traced from the model in advance. The viewer combines
+them with live reflections and simulated lamp brightness. The preview runs
+offline. These display settings leave your show and exported files unchanged.
 
 Leave **Render quality** on **Auto** to adapt to playback performance. For a
 closer look, select **High**. Try **Balanced** if playback stutters or **Battery**

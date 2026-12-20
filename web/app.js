@@ -811,7 +811,23 @@ function rounded(ctx,x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
 const startupPreviewBootstrap=(()=>{try{return native()?parse(window.Android?.getBootstrap?.(),null):null;}catch(error){diagnostics?.log('warn','bootstrap',error);return null;}})();
 const startupPreviewDeferred=completedRestoreNeedsPreviewDeferral(startupPreviewBootstrap?.backgroundJob);
 state.completedRestorePreviewDeferred=startupPreviewDeferred;
-const vehiclePreview=new VehiclePreview($('carCanvas'),(view,label)=>{text($('cameraLabel'),label);document.querySelectorAll('[data-camera]').forEach(el=>{const selected=el.dataset.camera===view;el.classList.toggle('selected',selected);el.setAttribute('aria-pressed',String(selected));});},{deferLoad:startupPreviewDeferred});
+const detailCamera=$('detailCamera');
+const vehiclePreview=new VehiclePreview($('carCanvas'),(view,label)=>{
+ text($('cameraLabel'),label);
+ detailCamera.value=view;
+ // A manual orbit can still be tightly zoomed. Leave Full car selectable.
+ if(view!=='custom'&&detailCamera.selectedIndex<0)detailCamera.value='';
+ detailCamera.parentElement.classList.toggle('selected',!!detailCamera.value);
+ document.querySelectorAll('[data-camera]').forEach(el=>{
+  const selected=el.dataset.camera===view;
+  el.classList.toggle('selected',selected);
+  el.setAttribute('aria-pressed',String(selected));
+ });
+},{deferLoad:startupPreviewDeferred});
+detailCamera.onchange=()=>{
+ vehiclePreview.setView(detailCamera.value||'front');
+ renderFrame(audio.currentTime||0);
+};
 // The renderer samples this source immediately before GPU submission. Media
 // time remains the only playback clock: pauses, seeks and rate changes never
 // accumulate a second timer or speculative device-latency compensation.

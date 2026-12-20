@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {applyBakedOcclusion,bindBakedOcclusion} from './baked-occlusion.js';
+import {finishSurfaces} from './surface-finish.js';
+import {finishWheels} from './wheel-detail.js';
+import {finishCabin} from './cabin-detail.js';
+import {finishLamps} from './lens-optics.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {cargoTextile,fitTrunkInterior} from './trunk-interior.js';
 // RBLXSupercars / Brandon Leong, CC BY 4.0. Geometry adaptation is documented
@@ -97,6 +102,7 @@ export function buildHighlandRig(source){
  const nodes=[],parts={},lamps=[],drivers=[],materials=new Map(),paintMaterials=[],cutaway=new Set(),brakeEmitters=[];
  source.traverse(o=>{if(o.isMesh){nodes.push(o);}});
  const node=(mesh,c)=>nodes.find(o=>o.userData.sourceMesh===mesh&&o.userData.sourceComponent===c&&!o.name.includes('_trunk_'));
+ applyBakedOcclusion(source);
  const shell=node(12,17);
  if(shell)nodes.push(splitHeadliner(shell));
  const rgbBindings=[node(1,0),node(3,1),node(6,1),node(6,2),node(6,0),node(3,0)];
@@ -186,6 +192,7 @@ export function buildHighlandRig(source){
   // The rear driver-side port cover is separate from the lid-mounted rear lamp.
   if((m===4&&[17,19,22].includes(c))||(m===14&&c===5))attach(o,charge);
  }
+ for(const material of materials.values())bindBakedOcclusion(material);
  const cloneLamp=(o)=>{if(!o)return null;if(!o.userData.lamp){o.material=o.material.clone();o.material.emissiveMap=null;o.userData.lamp=true;o.castShadow=false;}return o;};
  const addLamp=(ids,objects,value,tint=0xe7f5ff,normal=[0,0,-1],estimatedMapping=false,peakIntensity=7)=>{
   objects=objects.filter(Boolean).map(cloneLamp);if(!objects.length)return;
@@ -341,6 +348,10 @@ export function buildHighlandRig(source){
    cutaway.add(mesh);
   }
   list.forEach(o=>o.removeFromParent());}
+ finishSurfaces(root);
+ finishWheels(root);
+ finishCabin(root);
+ finishLamps(lamps);
  root.updateMatrixWorld(true);const fitPoints=[];
  root.traverse(o=>{if(!o.isMesh)return;const a=o.geometry.attributes.position,step=Math.max(1,Math.ceil(a.count/240));for(let i=0;i<a.count;i+=step){const p=new THREE.Vector3().fromBufferAttribute(a,i).applyMatrix4(o.matrixWorld);fitPoints.push(p);if(o.userData.rigPart==='trunk')for(const angle of [.75,1.55])fitPoints.push(p.clone().sub(trunk.position).applyAxisAngle(new THREE.Vector3(1,0,0),-angle).add(trunk.position));}});
  // Environmental spill originates at the same physical optic surfaces as the

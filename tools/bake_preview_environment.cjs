@@ -5,13 +5,14 @@ const root=path.resolve(__dirname,'..');
 const graphics=process.env.LF_GRAPHICS_NODE_MODULES||path.resolve(root,'../toolchain/graphics/node_modules');
 const esbuild=require(path.join(graphics,'esbuild'));
 const {chromium}=require('playwright');
+const sigma=.009;
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 (async()=>{
  const module=path.join(root,'web/preview/src/studio-environment-source.js');
  const bundle=await esbuild.build({stdin:{contents:`import * as THREE from 'three';import {createStudioEnvironmentScene} from ${JSON.stringify(module)};
  window.bakeStudio=()=>{
   const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance',stencil:false});
-  const scene=createStudioEnvironmentScene(THREE),generator=new THREE.PMREMGenerator(renderer),target=generator.fromScene(scene,.055);
+  const scene=createStudioEnvironmentScene(THREE),generator=new THREE.PMREMGenerator(renderer),target=generator.fromScene(scene,${sigma});
   const data=new Uint16Array(target.width*target.height*4);renderer.readRenderTargetPixels(target,0,0,target.width,target.height,data);
   const bytes=new Uint8Array(data.length*2),view=new DataView(bytes.buffer);for(let i=0;i<data.length;i++)view.setUint16(i*2,data[i],true);
   let text='';for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode(...bytes.subarray(i,i+8192));
@@ -24,7 +25,7 @@ const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
   const result=await page.evaluate(()=>bakeStudio()),bytes=Buffer.from(result.bytes,'base64');
   if(result.width!==768||result.height!==1024||bytes.length!==6291456||result.three!=='180')throw Error('Unexpected PMREM format or Three.js revision');
   const output=path.join(root,'web/preview/models/studio-environment.rgba16f.gz');
-  const metadata={schema:'lightforge.studio-environment.v1',three_revision:result.three,browser:browser.version(),mapping:'CubeUVReflectionMapping',color_space:'LinearSRGBColorSpace',format:'RGBA16F little-endian',width:result.width,height:result.height,bytes:bytes.length,sha256:sha(bytes),source_sha256:sha(fs.readFileSync(module)),graphics_lock_sha256:sha(fs.readFileSync(path.join(root,'web/preview/src/package-lock.json'))),sigma_radians:.055,cube_size:256};
+  const metadata={schema:'lightforge.studio-environment.v1',three_revision:result.three,browser:browser.version(),mapping:'CubeUVReflectionMapping',color_space:'LinearSRGBColorSpace',format:'RGBA16F little-endian',width:result.width,height:result.height,bytes:bytes.length,sha256:sha(bytes),source_sha256:sha(fs.readFileSync(module)),graphics_lock_sha256:sha(fs.readFileSync(path.join(root,'web/preview/src/package-lock.json'))),sigma_radians:sigma,cube_size:256};
   if(process.argv.includes('--check')){
    if(!bytes.equals(zlib.gunzipSync(fs.readFileSync(output))))throw Error('The baked studio atlas differs from this renderer output');
   }else{

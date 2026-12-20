@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const file=require.resolve('../web/preview/src/camera-path.js');
 const camera=vm.runInNewContext(fs.readFileSync(file,'utf8').replace(/^export /gm,'')+
- '\n({cameraDistance,startCameraMove,advanceCameraMove,orbitYaw})',{}, {filename:file});
+ '\n({cameraDistance,startCameraMove,advanceCameraMove,orbitYaw,detailPreset,positionCamera})',{}, {filename:file});
 
 // Chassis, roof, mirrors and a deck edge travelling about the production hinge.
 const points=[];
@@ -19,14 +19,15 @@ for(const side of [-1,1]){
  }
 }
 const shapes=[[320,568],[390,340],[519,260],[915,412],[1440,560]];
-const presets={front:[-.70,.24],rear:[Math.PI+.64,.27],driver:[-Math.PI/2,.19],orbit:[-.70,.28]};
+const presets={front:[-.60,.15],rear:[Math.PI+.64,.27],driver:[-Math.PI/2,.19],cabin:[-Math.PI+.18,1.15],orbit:[-.70,.28]};
 function fixture(width=390,height=340){
- const p={width,height,rig:{fitPoints:points},camera:{fov:32},last:[null,0],reducedMotion:{matches:false},
-  select(view){this.view=view;[this.yaw,this.pitch]=presets[view];this.zoom=1;},
+ function vector(){return {x:0,y:0,z:0,set(x,y,z){Object.assign(this,{x,y,z});}};}
+ const p={width,height,rig:{fitPoints:points},controls:{target:vector()},last:[null,0],reducedMotion:{matches:false},
+  camera:{fov:32,zoom:1,position:vector(),lookAt(){},updateProjectionMatrix(){}},
+  select(view){this.view=view;[this.yaw,this.pitch]=presets[view]||camera.detailPreset(view);this.zoom=view==='cabin'?1.12:1;},
   positionCamera(yaw,pitch,radius){
    this.presented={yaw,pitch,radius};
-   const d=radius*Math.cos(pitch);
-   this.camera.position={x:d*Math.sin(yaw),y:.72+radius*Math.sin(pitch),z:-d*Math.cos(yaw)};
+   camera.positionCamera(this,yaw,pitch,radius);
   }};
  p.select('front');p.positionCamera(p.yaw,p.pitch,camera.cameraDistance(p));
  return p;
@@ -123,4 +124,89 @@ test('orbit joins the latest show time, without a long turn or automatic motion 
  assert.equal(camera.advanceCameraMove(p,1100),false);
  assert.equal(p.presented.yaw,camera.orbitYaw(300,true));
  assert.equal(p.presented.yaw,camera.orbitYaw(0,true));
+});
+
+// Bounds measured on the driver-side Highland meshes. Include each housing
+// and the raised flap so a product shot remains useful on narrow screens.
+const inspections={
+ headlamp:[[-.839,.592,-2.219],[-.456,.71,-1.744]],
+ taillamp:[[-.769,.796,2.042],[-.40,.919,2.211]],
+ fascia:[[-.582,.334,2.219],[-.299,.382,2.317]],
+ wheel:[[-.921,0,-1.827],[-.675,.69,-1.137]],
+ port:[[-.91,.789,1.77],[-.70,1.10,2.043]]
+};
+for(const [left,right] of [['headlamp','rightHeadlamp'],['taillamp','rightTaillamp'],['fascia','rightFascia']]){
+ inspections[right]=inspections[left].map(([x,y,z])=>[-x,y,z]);
+}
+function visibleDetail(p){
+ const [low,high]=inspections[p.view],focus=p.controls.target;
+ const {yaw,pitch,radius}=p.presented,sy=Math.sin(yaw),cy=Math.cos(yaw),sp=Math.sin(pitch),cp=Math.cos(pitch);
+ const tan=Math.tan(p.camera.fov*Math.PI/360)/p.camera.zoom;
+ let coverage=0;
+ for(let i=0;i<8;i++){
+  const x=(i&1?low:high)[0]-focus.x,y=(i&2?low:high)[1]-focus.y,z=(i&4?low:high)[2]-focus.z;
+  const along=x*sy-z*cy,halfHeight=(radius-y*sp-along*cp)*tan;
+  const u=Math.abs(x*cy+z*sy)/halfHeight*p.height/p.width,v=Math.abs(y*cp-along*sp)/halfHeight;
+  assert.ok(u<=.95&&v<=.86,p.view+' at '+p.width+' x '+p.height+' exceeds clear image '+u+', '+v);
+  coverage=Math.max(coverage,u,v);
+ }
+ assert.ok(coverage>.50,p.view+' detail too small');
+}
+
+test('the optic, wheel and port close-ups fit their geometry and reframe for rotation',()=>{
+ assert.equal(camera.detailPreset('__proto__'),null);
+ const p=fixture();
+ p.reducedMotion.matches=true;
+ for(const name of Object.keys(inspections)){
+  p.select(name);p.tween=camera.startCameraMove(p,0);
+  assert.equal(camera.advanceCameraMove(p,0),false);
+  for(const [width,height] of shapes){
+   p.width=width;p.height=height;
+   p.positionCamera(p.yaw,p.pitch,camera.cameraDistance(p));
+   assert.ok(p.camera.zoom>1);
+   visibleDetail(p);
+  }
+ }
+});
+
+test('detail moves clear the vehicle, preserve an interrupted pinch and return to the wide orbit',()=>{
+ const p=fixture();
+ for(const view of ['headlamp','rightHeadlamp','rightTaillamp','taillamp','cabin','wheel','port','fascia','rightFascia','front','wheel','orbit']){
+  p.select(view);p.tween=camera.startCameraMove(p,0);
+  const duration=p.tween.duration;
+  for(let i=0;i<=24;i++){
+   camera.advanceCameraMove(p,duration*i/24+1e-6);
+   const {x,y,z}=p.camera.position;
+   assert.ok(Math.hypot(x,y-.72,z)>3.69);
+   assert.ok(p.camera.zoom>=1);
+   const f=p.controls.target;
+   assert.ok(p.controls.minDistance-Math.hypot(f.x,f.y-.72,f.z)>=3.699);
+  }
+  if(!camera.detailPreset(view)){
+   assert.equal(p.controls.minDistance,3.7);
+   assert.equal(p.camera.zoom,1);
+   if(view!=='cabin')assertVisible(p);
+   continue;
+  }
+  // Pinch and rotate around the selected focal point before switching.
+  p.positionCamera(p.yaw+.13,p.pitch,p.controls.minDistance);
+  p.select('driver');p.tween=camera.startCameraMove(p,100);
+  camera.advanceCameraMove(p,260);
+  const before={...p.camera.position},zoom=p.camera.zoom;
+  p.select(view);p.tween=camera.startCameraMove(p,260);
+  camera.advanceCameraMove(p,260);
+  for(const axis of ['x','y','z'])assert.ok(Math.abs(p.camera.position[axis]-before[axis])<1e-10);
+  assert.equal(p.camera.zoom,zoom);
+ }
+});
+
+test('resetting a detail after manual inspection keeps the same optical zoom',()=>{
+ const p=fixture();
+ p.select('rightTaillamp');p.tween=camera.startCameraMove(p,0);
+ camera.advanceCameraMove(p,1000);
+ const zoom=p.camera.zoom;
+ p.positionCamera(p.yaw+.36,p.pitch,p.controls.minDistance);
+ p.tween=camera.startCameraMove(p,1000);
+ camera.advanceCameraMove(p,1000+p.tween.duration/2);
+ assert.equal(p.camera.zoom,zoom);
 });
