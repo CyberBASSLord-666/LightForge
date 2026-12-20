@@ -6,6 +6,19 @@ A source version or an entry here does not itself establish publication. The
 [pre-cleanup changelog](https://github.com/CyberBASSLord-666/LightForge/blob/07511f5544b688c657773dce8a29d8d31ba68cb1/CHANGELOG.md)
 retains detailed historical development notes and their original limitations.
 
+## 2.4.4 — separation, timing and guided setup
+
+Studio overlaps eligible adjacent windows and recovers checksummed work from
+unchanged portions of an edited track. Balanced sends one spectrum for two
+native passes. New imports reset song-specific timing corrections. Saved
+projects retain their own grid, offsets and manual cues.
+
+Guided creation, rehearsal loops, accessible recovery messages and compact
+processing controls make shows easier to build and review. The Highland
+preview models separate rear lamp regions and exposes the cargo area as the
+lid opens. Test conditions and limitations are in the
+[separation measurements](research/android-separation/README.md).
+
 ## 2.4.3 — vocal inference, musical expression and leaner payload
 
 Run two adjacent, uncached, audible GAME passages with equal sample counts under

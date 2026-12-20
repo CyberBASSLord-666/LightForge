@@ -42,7 +42,7 @@ RELEASE_SCOPE_SCHEMA_VERSION = 1
 # authorized publishing the musical-intelligence/inference release when ready
 # without user-supplied measurements. Keep explicit version/code pairs: this
 # publication policy never generates PASS_TARGET or a measured quality claim.
-# The 2.4.3 pair follows the owner's explicit updated-APK request. Existing host
+# The 2.4.3 and 2.4.4 pairs follow separate requests for installable updates. Host
 # evidence may be reused only through the reviewed numerical-identity replay;
 # sealed automated, Android, original-signature and payload gates remain.
 AUTOMATED_VERIFICATION_ONLY_RELEASES = frozenset({
@@ -54,6 +54,7 @@ AUTOMATED_VERIFICATION_ONLY_RELEASES = frozenset({
     ("2.4.1", 20401),
     ("2.4.2", 20402),
     ("2.4.3", 20403),
+    ("2.4.4", 20404),
 })
 
 # A waiver is deliberately much narrower than "does not look like a model

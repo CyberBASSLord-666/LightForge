@@ -61,7 +61,7 @@ Building locally does not satisfy all publication gates.
 
 ## Bounded host proof and current-build admission
 
-The 2.4.3 consumer uses [the reviewed replay policy](tools/inference_replay_policy.json)
+The 2.4.4 consumer uses [the reviewed replay policy](tools/inference_replay_policy.json)
 and `tools/replay_inference_proof.py`. It preserves the original 2.4.2 producer,
 request, registration, proof, verifier and QA protocol. Only release metadata
 and the explicitly pinned current verification workflow may differ from the
@@ -72,7 +72,7 @@ overwriting the current checkout.
 
 This is reuse of the original measured result, with a fresh current
 commit/tree/session admission. It does not allocate another timing campaign or
-claim another speedup. Current 2.4.3 browser, actual-model, Android, source,
+claim another speedup. Current 2.4.4 browser, actual-model, Android, source,
 original-signature and payload checks still run. CI supplies its scoped
 `GITHUB_TOKEN` for independent Actions/proof retrieval; a standalone local
 replay also needs authenticated access and a fresh evidence session. A copied
@@ -175,7 +175,9 @@ already-authorized `vars.LIGHTFORGE_INFERENCE_RUNNER` label. The default
 fixture decoder. It recognizes the exact us-east-2 mirror list from
 [GitHub's Ubuntu image](https://github.com/actions/runner-images/blob/869a8c5bac4db14fb1aa56a3a3aa28db5b23e253/images/ubuntu/scripts/build/configure-apt-sources.sh)
 and its us-east-1 counterpart alongside the original Azure configuration.
-The first mirror is never used. All three yield the same signed Ubuntu
+The us-west-2 list observed in verification run 50586307780 is also accepted
+only with the same two exact fallback lines. The first mirror is never used.
+All four yield the same signed Ubuntu
 archives over HTTPS. The original installer and historical proof remain frozen.
 
 The existing `inference_runner` dispatch input
@@ -315,12 +317,17 @@ claims must remain explicitly unverified.
 The [2.4.2 / 20402 declaration](releases/v2.4.2/quality-gate-declaration.json)
 records the earlier next-build policy; its exact published source and original
 bounded-host result are historical records in [VALIDATION](VALIDATION.md).
-The current [2.4.3 / 20403 declaration](releases/v2.4.3/quality-gate-declaration.json)
+The [2.4.3 / 20403 declaration](releases/v2.4.3/quality-gate-declaration.json)
 continues the exact-version automated-only scope under the owner's updated-APK
 request. It preserves fresh source-bound production, actual-model, packaged
 Android, sealed-evidence, original-signature and qualified-payload requirements.
 The reviewed cross-version replay admits only the unchanged Deux execution
 identity; it does not report a new timing result or a whole-analysis gain.
+The [2.4.4 / 20404 declaration](releases/v2.4.4/quality-gate-declaration.json)
+applies the automated release checks to this requested update. Full verification
+uses a fresh Android 15 emulator with Mesa software graphics. Reconstruction
+uses the same Ubuntu 24.04 decoder setup as verification. The original signing
+certificate and a byte-for-byte match of the application payload are required.
 No future version is automatically admitted.
 
 `build.sh` additionally requires a passing exact-source inference admission

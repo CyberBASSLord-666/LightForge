@@ -255,7 +255,13 @@ async function selectProject(project,isNew=false,{navigate=true,restoreLease=nul
    }else if(project.projectUrl){const controller=new AbortController();state.projectReadAbort=controller;try{saved=await readSavedProject(project.projectUrl,controller);}finally{if(state.projectReadAbort===controller)state.projectReadAbort=null;}if(!current())return false;}}
   if(!current())return;
   if(saved!==undefined&&(saved===null||typeof saved!=='object'||Array.isArray(saved)||(saved.settings!=null&&(typeof saved.settings!=='object'||Array.isArray(saved.settings)))||(saved.music!=null&&(typeof saved.music!=='object'||Array.isArray(saved.music)))||(saved.compiled!=null&&(typeof saved.compiled!=='object'||Array.isArray(saved.compiled)))||(saved.projectId&&saved.projectId!==id)))throw Error('The saved project is damaged or belongs to another show. Restore a backup to recover it.');
-  if(saved){state.settings=mergeSettings(saved.settings);state.music=saved.music||null;state.compiled=saved.compiled||null;state.needAnalysis=!!saved.needAnalysis;}else state.settings=mergeSettings({...state.settings,...recommendedExpression,sectionOverrides:{},manualCues:[],outputEnabled:{},vocalRegions:[],musicCues:[],vocalOffsetMs:0,bassOffsetMs:0});
+  if(saved){state.settings=mergeSettings(saved.settings);state.music=saved.music||null;state.compiled=saved.compiled||null;state.needAnalysis=!!saved.needAnalysis;}else{
+   // Keep creative preferences but never carry the previous song's beat grid or timing corrections into a new analysis.
+   state.settings=mergeSettings({...state.settings,...recommendedExpression,
+    bpmOverride:defaults.bpmOverride,offsetMs:defaults.offsetMs,tempoScale:defaults.tempoScale,
+    meterOverride:defaults.meterOverride,downbeatAnchor:defaults.downbeatAnchor,
+    sectionOverrides:{},manualCues:[],outputEnabled:{},vocalRegions:[],musicCues:[],vocalOffsetMs:0,bassOffsetMs:0});
+  }
   if(restoreLease&&!completedRestorePulse(restoreLease,'project-loaded',typeof state.compiled?.frameData==='string'?state.compiled.frameData.length:0))throw Error('Native completed-restore lease rejected the project load phase.');
   // The worker still owns the open until it has verified and adopted the frames.
   // Switching projects during this await must not save this partial selection.
@@ -344,10 +350,20 @@ function renderProgressFacts(){
 function backgroundActive(job){return !!job&&['queued','running','cancelling'].includes(job.state);}
 function backgroundSupported(){return native()&&typeof window.Android.startAnalysis==='function';}
 function renderBackgroundNote(){
- const active=backgroundActive(state.backgroundJob),note=$('processingNote');
- if(note)text(note,active?(state.deviceCapabilities?.notifications===false?'You can switch apps or lock the screen. Notifications are off; reopen LightForge for progress.':'You can switch apps or lock the screen. Follow progress in your notification.'):'Keep LightForge open for this operation.');
- if($('backgroundContinue'))$('backgroundContinue').hidden=!active;
- if($('backgroundPower'))$('backgroundPower').hidden=!(active&&state.deviceCapabilities?.batteryOptimized);
+ const active=backgroundActive(state.backgroundJob),device=state.deviceCapabilities||{},restricted=!!device.batteryRestricted;
+ const note=$('processingNote'),power=$('backgroundPower');
+ let guidance='Keep LightForge open for this operation.';
+ if(active&&restricted)guidance='Keep LightForge open and the screen on. Android is restricting background work.';
+ else if(active){
+  const powerAdvice=device.batteryOptimized?'For long jobs with the screen off, allow background battery use.':'You can switch apps or lock the screen.';
+  guidance=powerAdvice+(device.notifications===false?' Notifications are off. Reopen LightForge for progress.':' Follow progress in your notification.');
+ }
+ if(note)text(note,guidance);
+ if($('backgroundContinue'))$('backgroundContinue').hidden=!active||restricted;
+ if(power){
+  power.hidden=!(active&&(restricted||device.batteryOptimized));
+  text(power,restricted?'Open battery settings':'Allow screen-off processing');
+ }
 }
 function renderDeviceCapabilities(data){
  if(!data)return;state.deviceCapabilities=data;

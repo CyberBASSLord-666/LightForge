@@ -46,7 +46,16 @@ test('cockpit navigation preserves real transactional cue editing and project ch
   val('musicCueLabel','First song only');val('musicCueStrength',57);val('musicCuePitch',41);
   d.dispatchEvent(new w.Event('lightforge:changed'));
   assert.equal(workspace.open,true);assert.equal(d.getElementById('musicCueLabel').value,'First song only');
+  const corrections={bpmOverride:101,offsetMs:330,meterOverride:3,tempoScale:2,downbeatAnchor:1.5};
+  Object.assign(app.state.settings,corrections,{style:'cinematic',analysisQuality:'balanced'});
   await app.selectProject({id:'b',name:'New song',duration:12,audioUrl:'new.wav'},true);assert.equal(app.state.settings.musicCues.length,0);assert.equal(app.state.settings.vocalOffsetMs,0);assert.equal(app.state.settings.bassOffsetMs,0);
+  await app.saveProject();
+  const fresh=writes.at(-1);assert.equal(fresh.projectId,'b');
+  for(const [key,value] of Object.entries({bpmOverride:null,offsetMs:0,meterOverride:null,tempoScale:1,downbeatAnchor:null,style:'cinematic',analysisQuality:'balanced',dance:'off'})){
+   assert.equal(fresh.settings[key],value,key);
+  }
+  assert.equal(d.getElementById('bpmOverride').value,'');
+  assert.equal(d.getElementById('offsetMs').value,'0');
   assert.equal(workspace.open,false);
   const defaults={cueRole:'vocals',musicCueLabel:'',musicCueStart:'0',musicCueEnd:'0.3',musicCueAction:'accent',musicCueStrength:'80',musicCuePitch:''};
   for(const [id,value] of Object.entries(defaults))assert.equal(d.getElementById(id).value,value,id);
@@ -57,8 +66,10 @@ test('cockpit navigation preserves real transactional cue editing and project ch
   assert.equal(app.state.settings.style,'pulse');
   assert.match(starter.textContent,/Sharp hits that follow/);
   assert.equal(starter.querySelector('[aria-checked="true"]').dataset.style,'pulse');
+  Object.assign(saved.settings,corrections);
   await app.selectProject({id:'a',name:'Reopen',duration:12,audioUrl:'song.wav',projectUrl:'project.json'});
   assert.equal(starter.hidden,true);assert.equal(playShow.hidden,false);
+  for(const [key,value] of Object.entries(corrections))assert.equal(app.state.settings[key],value,key);
   assert.equal(d.querySelector('#panel-compose .style-options'),styles);
   assert.equal(d.querySelectorAll('[data-style]').length,3);
  }finally{w.close();}

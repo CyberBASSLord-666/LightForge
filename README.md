@@ -57,7 +57,7 @@ diagnostics preserve both kinds of evidence. See
 
 ## Verification and limitations
 
-The 2.4.3 build uses Android version code **20403**. Its qualification replays
+The 2.4.4 source uses Android version code **20404**. Its qualification replays
 the original 2.4.2 registered
 [bounded host experiment](https://github.com/CyberBASSLord-666/LightForge/actions/runs/40085980189)
 that measured **18.8% lower median complete-passage time** (66.459 to 53.952 seconds),
@@ -89,7 +89,7 @@ not be relabelled as current results.
 
 The [Android separation benchmarks](research/android-separation/README.md)
 cover overlapping independent Studio windows, exact reuse across edits and
-paired Balanced inference in this development branch. They include instructions
+paired Balanced inference in the 2.4.4 source. They include instructions
 for reproducing the measurements and explain when the app stays on one worker.
 
 ## Development

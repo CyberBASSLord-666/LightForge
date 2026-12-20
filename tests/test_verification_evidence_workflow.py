@@ -146,8 +146,11 @@ class VerificationEvidenceWorkflowTest(unittest.TestCase):
         self.assertIn("    needs: reconstruct\n", publish)
         self.assertIn("    environment: lightforge-release-quality\n", publish)
         self.assertIn("    permissions:\n      contents: write\n      actions: read\n", publish)
+        self.assertIn("    runs-on: ubuntu-24.04\n", reconstruct)
+        self.assertIn("    runs-on: ubuntu-latest\n", publish)
+        self.assertIn("python3 tools/prepare_consumer_decoder.py", reconstruct)
+        self.assertNotIn("apt-get install", reconstruct)
         for job in (reconstruct, publish):
-            self.assertIn("    runs-on: ubuntu-latest\n", job)
             self.assertIn("uses: actions/checkout@", job)
             self.assertIn("persist-credentials: false", job)
             self.assertIn('test "$LIGHTFORGE_REF_PROTECTED" = "true"', job)

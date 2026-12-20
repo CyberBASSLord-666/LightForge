@@ -585,9 +585,10 @@ jobs:
           sed -i 's/^disk.dataPartition.size=.*/disk.dataPartition.size=6G/' "$ANDROID_AVD_HOME/LightForge.avd/config.ini"
           df -h "$ANDROID_AVD_HOME"
           "$ANDROID_HOME/emulator/emulator" -list-avds
-          # This runner exposes two KVM CPUs. Oversubscribing virtual CPUs
-          # competes with SwiftShader and can stall real WebView frame commits.
-          nohup "$ANDROID_HOME/emulator/emulator" -avd LightForge -port 5554 -no-window -no-audio -no-metrics -partition-size 6144 -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 2 -camera-back none -camera-front none > "$RUNNER_TEMP/lightforge-android-emulator.log" 2>&1 < /dev/null &
+          # Keep WebView graphics enabled on a supported software backend.
+          # Bound Mesa's CPU pool on the shared two-vCPU runner.
+          export LP_NUM_THREADS=2
+          nohup "$ANDROID_HOME/emulator/emulator" -avd LightForge -port 5554 -no-window -no-audio -no-metrics -partition-size 6144 -no-boot-anim -no-snapshot -gpu lavapipe -memory 4096 -cores 2 -camera-back none -camera-front none > "$RUNNER_TEMP/lightforge-android-emulator.log" 2>&1 < /dev/null &
       - name: Verify offline connectivity on the disposable emulator
         run: |
           # LightForge is offline. Keep system model downloads from competing
