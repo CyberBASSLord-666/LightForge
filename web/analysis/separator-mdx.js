@@ -92,9 +92,9 @@ async function create(options={}){
   finally{tensor?.dispose?.();if(result)for(const value of Object.values(result))value.dispose?.();}
  }
  const validPrediction=value=>{if(!(value instanceof Float32Array)||value.length!==4*BINS*FRAMES)return false;for(let i=0;i<value.length;i++)if(!Number.isFinite(value[i]))return false;return true;};
- async function runNative(encoded,onProgress){
+ async function runNative(encoded,onProgress,ensemble=false){
   try{
-   const prediction=await options.nativePredict(encoded,onProgress);
+   const prediction=await (ensemble?options.nativePredict.ensemble:options.nativePredict)(encoded,onProgress);
    if(!validPrediction(prediction))throw nativeMdxFallback('Native balanced audio was incomplete.');
    return prediction;
   }catch(error){
@@ -110,9 +110,13 @@ async function create(options={}){
    if(restored){decoded=cached[0];restoredPassages++;report('Restoring a completed vocal passage',.9);}
    else if(peak<1e-7)decoded=new Float32Array(INPUT_LENGTH);else{const encoded=timed('preprocessing',()=>frontend.encode(stereo)),nativeAvailable=typeof options.nativePredict==='function';let prediction;
     const nativeProgress=p=>report(p?.message||'Running balanced MDX',Math.max(0,Math.min(1,Number(p?.progress)||0)));
-    if(nativeAvailable){prediction=await runNative(encoded,nativeProgress);passes++;nativePasses++;}
+    // Both original polarities still run. A negotiated Android bridge can
+    // combine them before returning one validated Float32 spectrum.
+    const paired=denoise&&nativeAvailable&&typeof options.nativePredict.ensemble==='function';
+    if(paired){prediction=await runNative(encoded,nativeProgress,true);passes+=2;nativePasses+=2;}
+    else if(nativeAvailable){prediction=await runNative(encoded,nativeProgress);passes++;nativePasses++;}
     else{prediction=await runWasm(encoded);passes++;wasmPasses++;}
-    if(denoise){report('Refining vocal isolation with a second listening pass',.5);const reversed=timed('preprocessing',()=>{const reversed=encoded.slice();for(let i=0;i<reversed.length;i++)reversed[i]=-reversed[i];return reversed;});const reverse=nativeAvailable?await runNative(reversed,nativeProgress):await runWasm(reversed);
+    if(denoise&&!paired){report('Refining vocal isolation with a second listening pass',.5);const reversed=timed('preprocessing',()=>{const reversed=encoded.slice();for(let i=0;i<reversed.length;i++)reversed[i]=-reversed[i];return reversed;});const reverse=nativeAvailable?await runNative(reversed,nativeProgress):await runWasm(reversed);
      if(nativeAvailable){passes++;nativePasses++;}else{passes++;wasmPasses++;}
      timed('postprocessing',()=>{for(let i=0;i<prediction.length;i++)prediction[i]=(prediction[i]-reverse[i])*.5;});
     }

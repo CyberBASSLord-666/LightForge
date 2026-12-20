@@ -17,6 +17,17 @@ final class NativePassageTask implements AutoCloseable {
     private final File audio,directory;
     private final NativeRuntimeGuard runtimeGuard;
     private final ExecutorService executor=Executors.newSingleThreadExecutor();
+    // Only this task can publish a passage. An optional helper works one
+    // confirmed window ahead, with its own process, gate and crash marker.
+    interface Lookahead {
+        NativeInferenceProfile.Snapshot take(long start,int remaining,File destination) throws InterruptedException;
+        void begin(long start,int remaining,boolean adjacent);
+        void primaryFinished();
+        void close();
+        boolean retired();
+    }
+    private volatile Lookahead helper;
+    void lookahead(Lookahead helper){this.helper=helper;}
     private volatile NativeDeux engine;
     private volatile boolean closed,cancelled;
     private volatile String token;
@@ -28,6 +39,18 @@ final class NativePassageTask implements AutoCloseable {
     // A completed profile is retained until releaseIdle so one passage yields one compact receipt.
     private NativeInferenceProfile inferenceProfile;
     private boolean profileEmitted;
+    private boolean longJob;
+    private int ordinaryControls;
+    // Only consume the controller's already validated snapshot. Missing or
+    // unfamiliar evidence and any measured calibration leave the helper off.
+    private boolean ordinary(NativeInferenceProfile.Snapshot profile){
+        if(!profile.record(0).contains(" schedulerCalibrationCount=unavailable "))return false;
+        for(String record:profile.records()){
+            if(record.startsWith("schema=native-passage-policy-v1 state=baseline "))return true;
+            if(!longJob&&record.startsWith("schema=native-passage-policy-v1 state=provisional workers=0 reason=unmeasured "))return true;
+        }
+        return false;
+    }
 
     NativePassageTask(Context context,File audio,String jobId)throws IOException {
         this.context=context.getApplicationContext();this.audio=audio;this.ownerJobId=jobId;
@@ -57,7 +80,10 @@ final class NativePassageTask implements AutoCloseable {
         return result.toString();
     }
     synchronized String start(long startSample)throws Exception {return start(startSample,-1);}
-    synchronized String start(long startSample,int remainingUseful)throws Exception {
+    synchronized String start(long startSample,int remainingUseful)throws Exception {return start(startSample,remainingUseful,false);}
+    synchronized String start(long startSample,int remainingUseful,boolean adjacent)throws Exception {
+        if(adjacent&&(remainingUseful<2||startSample>44100L*14400-220500L||
+                (startSample+66150L)%220500L!=0))throw new IOException("Invalid adjacent Studio passage.");
         if(closed)throw new IOException("Native analysis has stopped.");
         if("running".equals(state))throw new IOException("A native passage is already running.");
         if(remainingUseful!=-1&&(remainingUseful<1||remainingUseful>2880))throw new IOException("Invalid native passage budget.");
@@ -68,6 +94,7 @@ final class NativePassageTask implements AutoCloseable {
         if(startSample < -66150L||startSample>44100L*14400)throw new IOException("Invalid native passage position.");
         if(output!=null&&output.exists()&&!output.delete())throw new IOException("Previous native passage could not be released.");
         emitProfile(inferenceProfile,"released");
+        if(remainingUseful>=24)longJob=true;
         final NativeInferenceProfile profile=new NativeInferenceProfile();profile.captureStartMemory();
         inferenceProfile=profile;profileEmitted=false;
         token=UUID.randomUUID().toString();state="running";progress=0;message="Preparing native Studio analysis";cancelled=false;
@@ -79,34 +106,46 @@ final class NativePassageTask implements AutoCloseable {
             NativeDeux model=null;
             try {
                 if(closed||cancelled)throw new IOException("Native analysis cancelled.");
-                model=engine;
-                if(model==null){
-                    NativeInferenceProfile.Timing engineStarted=NativeInferenceProfile.started();
-                    try{model=new NativeDeux(context);engine=model;}finally{profile.addEngineInit(NativeInferenceProfile.elapsed(engineStarted));}
-                }
-                final String[] lease={null};
-                model.predict(audio,startSample,result,(value,detail)->update(current,value,detail),()->closed||cancelled||Thread.currentThread().isInterrupted(),new NativeDeux.ExecutionScope(){
-                    @Override public void begin()throws Exception {
-                        if(closed||cancelled)throw new IOException("Native analysis cancelled.");
-                        lease[0]=runtimeGuard.begin(android.os.Process.myPid(),System.currentTimeMillis());
+                Lookahead lane=helper;
+                NativeInferenceProfile.Snapshot ahead=lane==null?null:lane.take(startSample,remainingUseful,result);
+                if(closed||cancelled)throw new IOException("Native analysis cancelled.");
+                if(ahead==null){
+                    model=engine;
+                    if(model==null){
+                        NativeInferenceProfile.Timing engineStarted=NativeInferenceProfile.started();
+                        try{model=new NativeDeux(context);engine=model;}finally{profile.addEngineInit(NativeInferenceProfile.elapsed(engineStarted));}
                     }
-                    @Override public void end(){try{runtimeGuard.end(lease[0]);}catch(IOException error){AppDiagnostics.record(context,"native-marker",error);}}
-                },profile,remainingUseful);
+                    final String[] lease={null};
+                    model.predict(audio,startSample,result,(value,detail)->update(current,value,detail),()->closed||cancelled||Thread.currentThread().isInterrupted(),new NativeDeux.ExecutionScope(){
+                        @Override public void begin()throws Exception {
+                            if(closed||cancelled)throw new IOException("Native analysis cancelled.");
+                            lease[0]=runtimeGuard.begin(android.os.Process.myPid(),System.currentTimeMillis());
+                            // A long job is reserved for the original device scheduler
+                            // until it reports an irrevocable return to baseline.
+                            if(lane!=null)lane.begin(startSample,remainingUseful,adjacent&&ordinaryControls>=2);
+                        }
+                        @Override public void end(){try{runtimeGuard.end(lease[0]);}catch(IOException error){AppDiagnostics.record(context,"native-marker",error);}}
+                    },profile,remainingUseful);
+                    if(lane!=null)lane.primaryFinished();
+                }
                 synchronized(this){
                     if(closed||cancelled)throw new IOException("Native analysis cancelled.");
                     if(result.length()!=OUTPUT_BYTES)throw new IOException("Native separation returned incomplete audio.");
                     state="completed";progress=1;message="Native passage complete";
-                    profile.finish("completed");
+                    if(ahead!=null)profileEmitted=true;
+                    else ordinaryControls=ordinary(profile.finish("completed"))?ordinaryControls+1:0;
                     AppDiagnostics.log(context,"INFO","native-passage","completed; passage="+current.substring(0,8)+"; elapsedMs="+(android.os.SystemClock.elapsedRealtime()-startedAt));
                     AppDiagnostics.sample(context,"native-complete-memory");
                 }
                 // A completed passage must leave a receipt even if its consumer never calls
                 // releaseIdle (for example after a process interruption between result and release).
-                emitProfile(profile,"completed");
+                if(ahead==null)emitProfile(profile,"completed");
+                else AppDiagnostics.profile(context,ownerJobId,ahead);
             }catch(Throwable error){
                 // This covers native cancellation, failed direct-buffer setup and
                 // failed inference.  Keeping the instance would reuse its permanent
                 // cancelled flag or a partially initialized direct-buffer set.
+                if(helper!=null)helper.close();
                 retireEngine(model);
                 AppDiagnostics.record(context,"native-passage",error);
                 String outcome;
@@ -140,10 +179,12 @@ final class NativePassageTask implements AutoCloseable {
     }
     synchronized void cancel(String current){
         if(current==null||!current.equals(token))return;cancelled=true;
+        if(helper!=null)helper.close();
         NativeDeux model=engine;if(model!=null)model.cancel();
     }
     synchronized void releaseIdle()throws Exception {
         if("running".equals(state))throw new IOException("The native passage is still running.");
+        if(helper!=null)helper.close();
         emitProfile(inferenceProfile,"released");inferenceProfile=null;
         NativeDeux model=engine;engine=null;if(model!=null)model.close();
         if(output!=null)output.delete();output=null;token=null;state="idle";
@@ -165,6 +206,7 @@ final class NativePassageTask implements AutoCloseable {
     }
     @Override public synchronized void close(){
         if(closed)return;closed=true;cancelled=true;completion=null;
+        if(helper!=null)helper.close();
         emitProfile(inferenceProfile,"cancelled");
         NativeDeux model=engine;if(model!=null)model.close();
         // A queued start owns terminal/finally cleanup, too. Preserve it so it
@@ -177,5 +219,5 @@ final class NativePassageTask implements AutoCloseable {
         }
     }
     /** True only after queued/running work and its finally cleanup have ended. */
-    boolean isRetired(){return closed&&executor.isTerminated();}
+    boolean isRetired(){return closed&&executor.isTerminated()&&(helper==null||helper.retired());}
 }

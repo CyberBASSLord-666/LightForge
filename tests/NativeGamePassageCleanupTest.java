@@ -46,7 +46,12 @@ public final class NativeGamePassageCleanupTest {
                 require(NativeGamePassageCleanup.recover(freshCache.toFile()).failures==0,"missing root was treated as failure");
                 require(NativeGamePassageCleanup.recover(outsideFile.toFile()).failures==1,"invalid cache root was accepted");
                 Path onceCache=Files.createDirectory(base.resolve("once-cache")),before=input(onceCache,JOB,TASK);
-                android.app.Application.cacheDirectory=onceCache.toFile();new LightForgeApplication().onCreate();require(!Files.exists(before),"startup did not scavenge");
+                android.app.Application.cacheDirectory=onceCache.toFile();
+                String main=android.app.Application.processName;
+                android.app.Application.processName=main+":studio";
+                new LightForgeApplication().onCreate();require(Files.exists(before),"studio worker removed live main-process data");
+                android.app.Application.processName=main;
+                new LightForgeApplication().onCreate();require(!Files.exists(before),"startup did not scavenge");
                 Path live=input(onceCache,JOB,TASK);new LightForgeApplication().onCreate();require(Files.exists(live),"second initialization scavenged a live process task");
             }
             System.out.println("PASS: process-start-only native GAME private passage cleanup");

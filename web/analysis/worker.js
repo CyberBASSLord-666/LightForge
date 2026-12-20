@@ -257,7 +257,7 @@ async function normalizeNativeFailure(error,onFallback,fallback){
  await onFallback();throw fallback(error);
 }
 const nativeLittleEndian=new Uint8Array(new Uint16Array([1]).buffer)[0]===1;
-function nativePredict(startSample,onProgress=()=>{},onFallback=()=>{},remainingUseful=-1){return new Promise((resolve,reject)=>{const requestId=++nativeSequence;nativeRequests.set(requestId,{resolve,reject,onProgress,onFallback});try{postMessage({type:'native-deux',requestId,startSample,remainingUseful});}catch(error){nativeRequests.delete(requestId);reject(error);}}).then(async url=>{
+function nativePredict(startSample,onProgress=()=>{},onFallback=()=>{},remainingUseful=-1,adjacent=false){return new Promise((resolve,reject)=>{const requestId=++nativeSequence;nativeRequests.set(requestId,{resolve,reject,onProgress,onFallback});try{postMessage({type:'native-deux',requestId,startSample,remainingUseful,...(adjacent?{adjacent:true}:{})});}catch(error){nativeRequests.delete(requestId);reject(error);}}).then(async url=>{
  if(typeof url!=='string')throw Error('Native studio audio is unavailable.');
  const response=await fetch(url);if(!response.ok)throw Error('Native studio audio could not be read.');const bytes=await response.arrayBuffer(),samples=573300;
  if(bytes.byteLength!==samples*8)throw Error('Native studio audio is incomplete.');
@@ -270,9 +270,9 @@ function nativePredict(startSample,onProgress=()=>{},onFallback=()=>{},remaining
  }
  return result;
 }).catch(error=>normalizeNativeFailure(error,onFallback,nativeDeuxFallbackError));}
-function nativeMdxPredict(encoded,onProgress=()=>{},onFallback=()=>{}){
+function nativeMdxPredict(encoded,onProgress=()=>{},onFallback=()=>{},ensemble=false){
  const payload=encoded.slice();
- return new Promise((resolve,reject)=>{const requestId=++nativeMdxSequence,expectedBytes=payload.byteLength;nativeMdxRequests.set(requestId,{resolve,reject,onProgress,onFallback,expectedBytes});try{postMessage({type:'native-mdx',requestId,buffer:payload.buffer},[payload.buffer]);}catch(error){nativeMdxRequests.delete(requestId);reject(error);}}).catch(error=>normalizeNativeFailure(error,onFallback,nativeMdxFallbackError));
+ return new Promise((resolve,reject)=>{const requestId=++nativeMdxSequence,expectedBytes=payload.byteLength;nativeMdxRequests.set(requestId,{resolve,reject,onProgress,onFallback,expectedBytes,ensemble});try{postMessage({type:'native-mdx',requestId,buffer:payload.buffer,...(ensemble?{ensemble:true}:{})},[payload.buffer]);}catch(error){nativeMdxRequests.delete(requestId);reject(error);}}).catch(error=>normalizeNativeFailure(error,onFallback,nativeMdxFallbackError));
 }
 // Only fullVoice's single-use file slices can be transferred directly.
 // Unknown readers, shared buffers and subviews retain their original data.
@@ -449,7 +449,7 @@ self.onmessage=async e=>{
   if(e.data.type==='native-mdx-progress'){pending.onProgress(e.data.value);return;}
   nativeMdxRequests.delete(e.data.requestId);
   if(e.data.aborted){pending.reject(nativeAbortError(e.data.message));return;}
-  if(e.data.fallback||e.data.error||!(e.data.buffer instanceof ArrayBuffer)||e.data.buffer.byteLength!==pending.expectedBytes||e.data.buffer.byteLength%Float32Array.BYTES_PER_ELEMENT!==0)Promise.resolve().then(()=>pending.onFallback()).then(()=>pending.reject(nativeMdxFallbackError(nativeTransportError(e.data.message||e.data.error))),error=>pending.reject(error));
+  if(e.data.fallback||e.data.error||(e.data.ensemble??false)!==pending.ensemble||!(e.data.buffer instanceof ArrayBuffer)||e.data.buffer.byteLength!==pending.expectedBytes||e.data.buffer.byteLength%Float32Array.BYTES_PER_ELEMENT!==0)Promise.resolve().then(()=>pending.onFallback()).then(()=>pending.reject(nativeMdxFallbackError(nativeTransportError(e.data.message||e.data.error))),error=>pending.reject(error));
   else pending.resolve(new Float32Array(e.data.buffer));
   return;
  }
@@ -662,14 +662,17 @@ self.onmessage=async e=>{
   nativeMdxFence=Promise.resolve().then(()=>store.invalidate(['separation','mdx','voice','vocal-semantics','game','bass','recurrence'])).then(()=>{nativeMdxFallback=true;});
   return nativeMdxFence;
  };
- const nativeStudioPredict=quality==='precision'&&options.supportsNativeDeux?(start,onProgress,remainingUseful)=>nativePredict(start,onProgress,markNativeDeuxFallback,remainingUseful):undefined;
+ const nativeStudioPredict=quality==='precision'&&options.supportsNativeDeux?(start,onProgress,remainingUseful,adjacent)=>nativePredict(start,onProgress,markNativeDeuxFallback,remainingUseful,adjacent):undefined;
  const nativeBalancedPredict=quality==='balanced'&&options.supportsNativeMdx?(encoded,onProgress)=>nativeMdxPredict(encoded,onProgress,markNativeMdxFallback):undefined;
+ if(nativeBalancedPredict&&options.supportsNativeMdxEnsemble===true)
+  nativeBalancedPredict.ensemble=(encoded,onProgress)=>nativeMdxPredict(encoded,onProgress,markNativeMdxFallback,true);
  separator=await (quality==='precision'?LightForgeDeux:LightForgeMdxSeparator).create({ort,telemetry,desktopWorkers:options.androidThreads===undefined,baseUrl:new URL(quality==='precision'?'models/deux/':'models/',self.location.href).href,onProgress:p=>report(.41,'Loading studio vocal separation',p.message),checkpoint:store,nativePredict:nativeStudioPredict||nativeBalancedPredict});
  const readStudio=(start,count)=>sourceReader.stereo44100(start,count);
  // Android hashes this private project audio into the analysis identity and
  // blocks project imports/changes while its background job is active.
  if(/^[a-f0-9]{64}$/i.test(options.analysisIdentity||'')&&/^https:\/\/appassets\.androidplatform\.net\/project\/[A-Za-z0-9_-]{1,80}\/audio\.wav$/.test(audioUrl)){
   readStudio.immutableSource=true;
+  if(shared&&nativeStudioPredict)readStudio.studioWindowId=options.studioWindowId;
   readStudio.hasPcm16Signal44100=(start,count,minPeak)=>sourceReader.hasPcm16Signal44100(start,count,minPeak);
   readStudio.pcm16WindowProbe=sourceReader.pcm16WindowProbe?.bind(sourceReader);
  }

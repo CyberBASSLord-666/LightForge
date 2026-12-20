@@ -260,21 +260,42 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,te
   if(Number.isNaN(peak))return null;
   return peak>=MIN_SIGNAL_PEAK;
  }
- async function usefulPassages(read,passageCount,onProgress,canReuse){
+ async function usefulPassages(read,passageCount,onProgress,canReuse,total){
   // Retain only one classification and at most one donor key per passage.
   // The native preflight can check exact repeats only on pinned project audio.
   let probe=canReuse&&read.immutableSource===true&&typeof read.pcm16WindowProbe==='function';
-  const prefixes=new Map(),digests=new Map(),donors=[],restored=[];
+  const prefixes=new Map(),digests=new Map(),donors=[],restored=[],inputs=[];
+  let shared=null,rolling=null,previousStart=null;
+  if(probe&&read.studioWindowId&&checkpoint.deuxWindowIndex)try{
+   shared=await checkpoint.deuxWindowIndex(read.studioWindowId);
+  }catch(error){if(closed||error?.name==='AbortError'||error?.code==='analysis-cache-stale')throw error;}
+  async function readWindow(start){
+   // Adjacent inputs overlap by eight seconds. Keep just one window and
+   // fetch five new seconds, including the exact padding at the song end.
+   const advance=shared&&rolling&&start===previousStart+STRIDE;
+   const first=start-HALO+(advance?SAMPLES-STRIDE:0),count=advance?STRIDE:SAMPLES;
+   const pcm16=first>=total?new Uint8Array(count*4):
+    (await read.pcm16WindowProbe(first,count,MIN_SIGNAL_PEAK,'window'))?.pcm16;
+   if(!(pcm16 instanceof Uint8Array)||pcm16.length!==count*4)return null;
+   if(!shared)return pcm16;
+   if(advance){
+    rolling.copyWithin(0,STRIDE*4);
+    rolling.set(pcm16,(SAMPLES-STRIDE)*4);
+   }else rolling=new Uint8Array(pcm16); // Never mutate a reader-owned view.
+   previousStart=start;
+   return rolling;
+  }
   async function identify(start){
    if(closed)throw Error('Studio separation is closed.');
    if(!probe)return;
-   const {pcm16}=(await read.pcm16WindowProbe(start-HALO,SAMPLES,MIN_SIGNAL_PEAK,'window'))||{};
-   if(!(pcm16 instanceof Uint8Array)||pcm16.length!==SAMPLES*4){probe=false;return;}
+   const pcm16=await readWindow(start);
+   if(!pcm16){probe=false;return;}
    const digest=await fingerprint(pcm16);
    if(!digest){probe=false;return;}
    const previous=digests.get(digest);
    if(!previous)digests.set(digest,'deux-'+start);
-   return previous;
+   if(shared)inputs[start/STRIDE]=digest;
+   return previous||shared?.lookup(digest);
   }
   const useful=new Uint8Array(passageCount),presence=new Uint8Array(passageCount);let remaining=0;
   for(let index=0;index<passageCount;index++){
@@ -291,7 +312,11 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,te
      if(active===null)return null; // An indeterminate peak cannot calibrate native work.
      if(active){
       presence[index]=2;
-      if(Number.isInteger(info?.prefix)){
+      if(shared&&Number.isInteger(info?.prefix)){
+       for(const prior of restored)await identify(prior);
+       restored.length=0;
+       donors[index]=await identify(start);
+      }else if(Number.isInteger(info?.prefix)){
        // Only a missing, active target needs earlier restored donors. A full
        // cache hit still reads no source PCM. Queue keys, never model output.
        for(const prior of restored){
@@ -318,14 +343,15 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,te
      else presence[index]=1;
     }
    }catch(error){
-    if(closed||error?.name==='AbortError')throw error;
+    if(closed||error?.name==='AbortError'||error?.code==='analysis-cache-stale')throw error;
     // A budget is optional. A failed look-ahead must not spend calibration on
     // unknown work or prevent normal processing from saving earlier passages.
     return null;
    }
    onProgress({progress:0,processedSeconds:0,passageCount,passagesCompleted:0,restoredPassages:0,checkpointSaved:false,message:'Checking upcoming passages '+(index+1)+' of '+passageCount});
   }
-  return {useful,presence,remaining,donors};
+  shared?.endLookup();
+  return {useful,presence,remaining,donors,inputs,shared};
  }
  return {manifest,predict,async process(read,total,onChunk,onProgress=()=>{}){
   if(!Number.isSafeInteger(total)||total<1||total>RATE*14401)throw Error('Invalid studio separation length.');
@@ -333,8 +359,8 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,te
   // Generic readers can change between reads and keep the original recheck.
   const immutableSource=read?.immutableSource===true;
   let pending=null,weights=null,emitted=0,chunks=0,restoredPassages=0;const timing=stageClock(),passageCount=1+Math.max(0,Math.ceil((total-CORE)/STRIDE));
-  const canReuse=passageCount>1&&typeof checkpoint?.readFloats==='function'&&typeof checkpoint?.writeFloats==='function'&&hasDigest();
-  const usefulPlan=nativePredict?await usefulPassages(read,passageCount,onProgress,canReuse):null;
+  const canReuse=(passageCount>1||read?.studioWindowId)&&typeof checkpoint?.readFloats==='function'&&typeof checkpoint?.writeFloats==='function'&&hasDigest();
+  const usefulPlan=nativePredict?await usefulPassages(read,passageCount,onProgress,canReuse,total):null;
   let decoded=!nativePredict&&canReuse?new Map():null;
   for(let start=0;start<total;start+=STRIDE){
    if(closed)throw Error('Studio separation is closed.');
@@ -359,14 +385,17 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,te
    }
    // Never keep model output in the index. Reopen the donor through the
    // checksummed, generation-fenced store and recompute if it disappeared.
-   const previous=!restored&&donor?await checkpoint.readFloats(donor):null;
+   const previous=!restored&&donor?await (typeof donor==='function'?donor():checkpoint.readFloats(donor)):null;
    const reused=validCheckpoint(previous);
    if(closed)throw Error('Studio separation is closed.');
    const usefulAfterCurrent=usefulPlan?usefulPlan.remaining-usefulPlan.useful[chunks]:-1;
    const report=(p,extra={})=>onProgress({progress:Math.min(1,(start+(last?keep:STRIDE)*p)/total),processedSeconds:start/RATE,passageIndex:chunks+1,passageCount,passagesCompleted:chunks,restoredPassages,checkpointSaved:false,message:'Studio · passage '+(chunks+1)+' of '+passageCount+' · '+Math.round(p*100)+'%',...extra});
    report(0);
    const saved=restored?cached:reused?previous:null;
-   const estimated=saved?{vocals:saved[0],accompaniment:saved[1]}:peak<MIN_SIGNAL_PEAK?{vocals:new Float32Array(SAMPLES),accompaniment:new Float32Array(SAMPLES)}:nativePredict?await nativePredict(start-HALO,p=>report(p),usefulPlan?usefulAfterCurrent+1:-1):await predict(stereo,p=>report(p),true);
+   // Authorize exactly the adjacent useful window, never a restoration,
+   // repeat, quiet span or a guess about an unpinned source.
+   const adjacent=immutableSource&&usefulPlan?.useful[chunks]===1&&usefulPlan.useful[chunks+1]===1;
+   const estimated=saved?{vocals:saved[0],accompaniment:saved[1]}:peak<MIN_SIGNAL_PEAK?{vocals:new Float32Array(SAMPLES),accompaniment:new Float32Array(SAMPLES)}:nativePredict?await nativePredict(start-HALO,p=>report(p),usefulPlan?usefulAfterCurrent+1:-1,adjacent):await predict(stereo,p=>report(p),true);
    if(usefulPlan)usefulPlan.remaining=usefulAfterCurrent;
    if(!validChannel(estimated?.vocals)||!validChannel(estimated?.accompaniment))throw Error('Studio separation returned invalid passage audio.');
    let checkpointSaved=restored;
@@ -406,6 +435,8 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,te
    onProgress({progress:emitted/total,processedSeconds:emitted/RATE,passageIndex:chunks,passageCount,passagesCompleted:chunks,restoredPassages,checkpointSaved,message:saved?(reused?'Reused matching passage ':'Restored completed passage ')+chunks+' of '+passageCount:'Studio · passage '+chunks+' of '+passageCount+' complete'});if(last)break;
   }
   if(emitted!==total)throw Error('Studio separation ended before the audio.');
+  await usefulPlan?.shared?.commit(usefulPlan.inputs);
+  if(closed)throw Error('Studio separation is closed.');
   return {name:'Mel-Band RoFormer Deux',modelId:manifest.id,modelSha256:manifest.checkpointSHA256,runtime:nativePredict?'onnxruntime-android-cpu':'onnxruntime-web-wasm',sourceSeparated:true,sampleRate:RATE,sourceChannels:2,stems:['vocals','accompaniment'],method:'Dual trained stereo source separation; Float32 bounded transformer with complete attention',contextSeconds:13,coreSeconds:10,overlapSeconds:5,chunks,restoredPassages,estimated:true,analysisSeconds:timing.seconds(),alignment:'Original PCM clock; centered STFT and normalized overlap-add with complementary chunk crossfades',limitations:['Vocal and instrumental estimates can contain bleed; neither is an isolated bass instrument.','Lead and backing singers share one vocal source; no lyrics or word alignment.']};
  },async release(){if(closed)return;closed=true;stopTeam?.();await releaseStage();}};
 }

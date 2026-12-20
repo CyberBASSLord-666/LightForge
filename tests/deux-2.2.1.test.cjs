@@ -522,3 +522,22 @@ test('a donor checkpoint fence aborts processing before the repeat can be saved 
  await assert.rejects(run(()=>chunks++),/invalidated/);
  assert.equal(records.size,2);assert.equal(chunks,2);
 });
+
+test('native lookahead is limited to consecutive useful work on immutable audio',async()=>{
+ const total=CORE+4*STRIDE,empty=new Float32Array(SAMPLES);
+ for(const immutable of [true,false]){
+  const requests=[],read=source(total);
+  read.immutableSource=immutable;
+  const checkpoint={readFloats:async key=>key==='deux-'+2*STRIDE?[empty,empty]:null,writeFloats:async()=>{}};
+  const nativePredict=async(start,progress,budget,adjacent)=>{
+   requests.push([start,budget,adjacent]);
+   return {vocals:empty,accompaniment:empty};
+  };
+  const engine=await Deux.create({ort,baseUrl:'https://models.invalid/',checkpoint,nativePredict});
+  const positions=[];
+  await engine.process(read,total,chunk=>positions.push(chunk.startSample));
+  await engine.release();
+  assert.deepEqual(positions,[0,STRIDE,2*STRIDE,3*STRIDE,4*STRIDE]);
+  assert.deepEqual(requests,[[-HALO,4,immutable],[STRIDE-HALO,3,false],[3*STRIDE-HALO,2,immutable],[4*STRIDE-HALO,1,false]]);
+ }
+});

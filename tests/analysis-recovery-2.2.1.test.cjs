@@ -348,6 +348,16 @@ test('Studio scopes inference to the audio and implementation while projects and
  const native=await run({nativePredict:async()=>{},nativeRuntimeProfile:'native-deux-1'});
  assert.notEqual(a.studioWorkId,native.studioWorkId);
  assert.notEqual(native.studioWorkId,(await run({nativePredict:async()=>{},nativeRuntimeProfile:'native-deux-2'})).studioWorkId);
+ assert.equal(a.studioWindowId,null);
+ assert.match(native.studioWindowId,/^[a-f0-9]{64}$/);
+ const opts={nativePredict:async()=>{},nativeRuntimeProfile:'native-deux-1',studioWindowId:native.studioWindowId};
+ assert.equal((await run({...opts,studioPcmSha256:'3'.repeat(64)})).studioWindowId,native.studioWindowId);
+ assert.notEqual((await run({...opts,nativeRuntimeProfile:'native-deux-2'})).studioWindowId,native.studioWindowId);
+ assert.notEqual((await run(opts,{implementationTag:'changed'})).studioWindowId,native.studioWindowId);
+ for(const override of [{analysisRefreshEpoch:'47e111a1-b82b-4229-b337-c9abb2ad69bc'},{analysisQuality:'balanced'},{studioPcmSha256:null},{analysisIdentity:null},{nativePredict:undefined}]){
+  assert.equal((await run({...opts,...override})).studioWindowId,null);
+ }
+ assert.equal((await run(opts,{failImplementationManifest:true})).studioWindowId,null);
 });
 
 test('shared Studio restores only checksummed stems with the correct opaque source and cache key',async()=>{
@@ -485,4 +495,123 @@ test('one voice pool covers the entire song only with checked GAME window length
  for(const seconds of [10,20,24,32,36,120,180])assert.equal(c.wideVoiceWindows(seconds*44100),true);
  for(const samples of [undefined,0,NaN,10*44100+1,180*44100-1,...[2,6,8,12,14,16,26,64].map(n=>n*44100)])
   assert.equal(c.wideVoiceWindows(samples),false);
+});
+
+function nativeWindows(seconds=64){
+ const {createHash}=require('node:crypto'),disk=opfs(),self={};
+ // Keep the million-sample Float32 scans in the same realm as their arrays.
+ vm.compileFunction(source('work-store.js'),['self','navigator'])(self,{storage:disk.storage});
+ const store=self.LightForgeAnalysisStore;
+ const Reader=require('../web/analysis/wav-reader.js'),Deux=require('../web/analysis/separator-deux.js');
+ const manifest=JSON.parse(source('models/deux/manifest.json'));
+ const stride=220500,halo=66150,samples=573300,total=44100*seconds,scope='e'.repeat(64);
+ const raw=new Uint8Array(total*4).fill(1);
+ // Distinct, non-musical test bytes for every stride.
+ for(let i=0;i*stride<total;i++)raw[i*stride*4]=i+3;
+ async function run(id,{windowScope=scope,immutable=true,beforeDonor,failIndexWrite=false,stopAfter}={}){
+  const checkpoint=await store.open(id,{sourceId:id});
+  if(beforeDonor){
+   const readLocal=checkpoint.readFloats;
+   let lookAhead=true;
+   checkpoint.readFloats=async name=>{
+    if(!lookAhead)await beforeDonor();
+    lookAhead=false;
+    return readLocal(name);
+   };
+  }
+  const reader=Object.assign(new Reader('/private.wav'),{samples:total,rate:44100,offset:0,channels:2,format:1,bits:16,align:4});
+  reader.bytes=async(first,last)=>raw.buffer.slice(first,last+1);
+  const requests=[],calls=[],budgets=[],emitted=createHash('sha256');
+  const read=reader.stereo44100.bind(reader);
+  read.immutableSource=immutable;read.studioWindowId=windowScope;
+  read.pcm16WindowProbe=(...args)=>{
+   if(args[3]==='window')requests.push(args[1]);
+   return reader.pcm16WindowProbe(...args);
+  };
+  const nativePredict=async(start,report,remaining)=>{
+   calls.push(start);budgets.push(remaining);
+   // Every output sample depends on the entire input including both halos.
+   const {pcm16}=await reader.pcm16WindowProbe(start,samples,1e-7,'window');
+   const digest=createHash('sha256').update(pcm16).digest();
+   return {vocals:new Float32Array(samples).fill(digest.readInt32LE(0)/2**31),
+    accompaniment:new Float32Array(samples).fill(digest.readInt32LE(4)/2**31)};
+  };
+  const original=global.fetch;let separator;
+  try{
+   global.fetch=async()=>({json:async()=>manifest});
+   separator=await Deux.create({ort:{},baseUrl:'https://models.invalid/',nativePredict,checkpoint});
+   let position=0;
+   const result=await separator.process(read,total,chunk=>{
+    assert.equal(chunk.startSample,position);position+=chunk.vocals.length;
+    emitted.update(chunk.vocals);emitted.update(chunk.accompaniment);
+   },p=>{
+    if(p.checkpointSaved&&p.passagesCompleted===stopAfter)throw new DOMException('Cancelled','AbortError');
+    if(failIndexWrite&&p.progress===1&&p.checkpointSaved)disk.control.failWrite=true;
+   });
+   assert.equal(position,total);
+   return {calls,budgets,requests,checkpoint,result,output:emitted.digest('hex')};
+  }finally{global.fetch=original;await separator?.release();}
+ }
+ return {run,raw,disk,store,scope,stride,halo,samples};
+}
+
+test('a one-bit Studio edit reruns only the affected complete native windows and matches a cold mix',async()=>{
+ const {run,raw,stride,halo,samples}=nativeWindows();
+ const original=await run(key);
+ assert.equal(original.calls.length,12);
+ assert.deepEqual(original.requests,[samples,...Array(11).fill(stride)]);
+ // Flip the low bit in the right channel of window zero's final halo sample.
+ raw[(samples-halo)*4-2]^=1;
+ const edited=await run(other);
+ assert.deepEqual(edited.calls,[-halo,stride-halo,2*stride-halo]);
+ assert.deepEqual(edited.budgets,[3,2,1]);
+ assert.equal(edited.result.restoredPassages,9);
+ assert.notEqual(edited.output,original.output);
+ const cold=await run('c'.repeat(64),{windowScope:null});
+ assert.equal(cold.calls.length,12);
+ assert.equal(cold.output,edited.output);
+ const resume=await run(other);
+ assert.deepEqual(resume.requests,[]);assert.deepEqual(resume.calls,[]);assert.equal(resume.output,cold.output);
+});
+
+test('cross-revision Studio hints require pinned audio and reject different scopes or missing donors',async()=>{
+ const {run,store,raw}=nativeWindows(3);
+ await run(key);
+ assert.equal((await run(other,{immutable:false})).calls.length,1);
+ assert.equal((await run('c'.repeat(64),{windowScope:'f'.repeat(64)})).calls.length,1);
+ await store.discard(key);
+ const missing=await run('d'.repeat(64));
+ assert.equal(missing.calls.length,1);
+ raw[0]^=1;
+ assert.equal((await run(key)).calls.length,1);
+});
+
+test('a cancelled Studio run publishes no partial index and can index earlier verified work on resume',async()=>{
+ const {run,disk,raw,scope,stride,halo}=nativeWindows(21);
+ await assert.rejects(run(key,{stopAfter:2}),{name:'AbortError'});
+ await assert.rejects(disk.file('lightforge-analysis-v1',key,'deux-'+scope+'.json'),{name:'NotFoundError'});
+ assert.deepEqual((await run(key)).calls,[2*stride-halo,3*stride-halo]);
+ raw[raw.length-1]^=1;
+ assert.deepEqual((await run(other)).calls,[2*stride-halo,3*stride-halo]);
+});
+
+test('cross-revision donors are reopened after look-ahead and checked against the indexed output and current fences',async()=>{
+ for(const fault of ['replace','fence','corrupt','control','quota']){
+  const {run,disk}=nativeWindows(2),first=await run(key,{failIndexWrite:fault==='quota'});
+  const file=name=>disk.file('lightforge-analysis-v1',key,name);
+  const original=await file('deux-0.bin'),size=original.data.length;
+  if(fault==='control')(await file('cache-control.json')).data=Buffer.from('bad');
+  const second=await run(other,{beforeDonor:async()=>{
+   if(fault==='corrupt')original.data[size-1]^=1;
+   if(fault==='replace')await first.checkpoint.writeFloats('deux-0',[new Float32Array(573300),new Float32Array(573300)]);
+   if(fault==='fence')await first.checkpoint.invalidate(['deux']);
+  }});
+  if(fault==='control'){
+   assert.equal((await file('cache-control.json')).data.toString(),'bad');
+   assert.equal(original.data.length,size,'read-only donor lookup deleted another namespace');
+  }
+  assert.equal(second.calls.length,1,fault);
+  assert.deepEqual(second.budgets,[1]);
+  assert.equal(second.output,first.output);
+ }
 });

@@ -1,0 +1,89 @@
+{
+  "scope": "Production NativeMdxTask on host JNI, Android adapters, cold jobs, one complete stereo spectrum per job. Excludes input FFT and WebView.",
+  "runtime": "1.25.1",
+  "sourceSha256": {
+    "android/src/com/cyberbasslord/lightforge/NativeMdxTask.java": "c39e430cd85b8226d7236a2092a18f08a95cbe1ecce7961decb2b21e18d1b2da",
+    "web/analysis/separator-mdx.js": "62bb7b1223b6db925fb9747f6fe900b775d5cfb25a93e96cd273c86537f1968b",
+    "tools/mdx_benchmark/EnsembleBench.java": "ee5298c5808708fd154fa463f6dc8fc5a4c34cdcc56df2d1810285daaf1aa1c8",
+    "tools/mdx_benchmark/run.cjs": "9eee41cb1cd8398ce7455cc8c7ecc2605e16903284caf9f03c96fd0d77d8d13c"
+  },
+  "digests": [
+    "combined Float32 spectrum",
+    "core vocals",
+    "core accompaniment"
+  ],
+  "observations": [
+    {
+      "second": 0,
+      "model": "534b2070fcc7df514b13ef660dc8cbb328679c2374d04354a5c42bb14ecce111",
+      "trials": [
+        {
+          "mode": "raw4",
+          "seconds": 8.02611982,
+          "sha256": [
+            "c740996e94dc863c2f529a74c45b4319a85a111feb63feec4822c0a30a00d9fc",
+            "ea5f6ac2a26dcd030d47be64c5094dbb5c45cfff1248c671abe543aee0009c10",
+            "80100672f9c6d875c0ffb5a28fef71fff74689d7b8343361c188cd6a9fb3ea75"
+          ]
+        },
+        {
+          "mode": "paired8",
+          "seconds": 5.289766141,
+          "sha256": [
+            "c740996e94dc863c2f529a74c45b4319a85a111feb63feec4822c0a30a00d9fc",
+            "ea5f6ac2a26dcd030d47be64c5094dbb5c45cfff1248c671abe543aee0009c10",
+            "80100672f9c6d875c0ffb5a28fef71fff74689d7b8343361c188cd6a9fb3ea75"
+          ]
+        }
+      ]
+    },
+    {
+      "second": 16,
+      "model": "534b2070fcc7df514b13ef660dc8cbb328679c2374d04354a5c42bb14ecce111",
+      "trials": [
+        {
+          "mode": "paired8",
+          "seconds": 5.0271549250000005,
+          "sha256": [
+            "38d6d824fa9b6f21050117f232bff44d7546cb5f9e6125ab012aac923cbe922b",
+            "ba772a0e4aed027446bd0c8c865d24eb85c7b4a18ac25d052c2694ac644a2118",
+            "512cb7689b4e99572c0733f4de3e52b10596d316da63a2a3fdee162d17ebea14"
+          ]
+        },
+        {
+          "mode": "raw4",
+          "seconds": 7.123089941999999,
+          "sha256": [
+            "38d6d824fa9b6f21050117f232bff44d7546cb5f9e6125ab012aac923cbe922b",
+            "ba772a0e4aed027446bd0c8c865d24eb85c7b4a18ac25d052c2694ac644a2118",
+            "512cb7689b4e99572c0733f4de3e52b10596d316da63a2a3fdee162d17ebea14"
+          ]
+        }
+      ]
+    },
+    {
+      "second": 35,
+      "model": "534b2070fcc7df514b13ef660dc8cbb328679c2374d04354a5c42bb14ecce111",
+      "trials": [
+        {
+          "mode": "raw4",
+          "seconds": 7.681505262999999,
+          "sha256": [
+            "58f840630944ca237fac07fa4dbd2d49d16debed81589066a019edf1fc6dc96b",
+            "1019955d92f044e8f754f0ea00e43d27a65ea8b6662cc58a8b677626dd58dfdc",
+            "d6a5763b7fd00889d3bdfea4f6150278f7d8a793ca79ae6ce0740f38626c43bf"
+          ]
+        },
+        {
+          "mode": "paired8",
+          "seconds": 5.233251415999999,
+          "sha256": [
+            "58f840630944ca237fac07fa4dbd2d49d16debed81589066a019edf1fc6dc96b",
+            "1019955d92f044e8f754f0ea00e43d27a65ea8b6662cc58a8b677626dd58dfdc",
+            "d6a5763b7fd00889d3bdfea4f6150278f7d8a793ca79ae6ce0740f38626c43bf"
+          ]
+        }
+      ]
+    }
+  ]
+}

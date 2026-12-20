@@ -78,3 +78,16 @@ test('A cancelled Deux wake never polls its retired token',async()=>{
  await assert.rejects(waiting,{name:'AbortError'});
  assert.equal(b.calls.some(([name])=>name==='status'),false);
 });
+test('Studio looks ahead only when the next passage requires inference and the bridge supports it',async()=>{
+ const url='https://appassets.androidplatform.net/background/native/'+token+'.bin',b=bridge([]);
+ const done=()=>JSON.stringify({token,state:'completed',url});
+ b.nativeDeuxStartWithBudget=(id,start,count)=>{b.calls.push(['single',start,count]);return done();};
+ b.nativeDeuxStartAdjacent=(id,start,count)=>{b.calls.push(['pair',start,count]);return done();};
+ const predict=load().create(b,'job');
+ for(const [n,adjacent] of [[-1,true],[1,true],[2,false],[2,1],[2,true],[40,true]])
+  await predict(-66150,undefined,()=>{},n,adjacent);
+ delete b.nativeDeuxStartAdjacent;
+ await predict(-66150,undefined,()=>{},2,true);
+ assert.deepEqual(b.calls.map(x=>x[0]),['single','single','single','single','pair','pair','single']);
+ assert.deepEqual(b.calls.map(x=>x[2]),[-1,1,2,2,2,40,2]);
+});

@@ -1,9 +1,18 @@
 /* Optional Android bridge for the unchanged balanced UVR MDX graph. */
 (function(root){'use strict';
  const ANALYSIS_CACHE_PROFILE='native-mdx-onnxruntime-android-1.25.1-v1';
+ const ENSEMBLE_PROTOCOL='mdx-polarity-v1',littleEndian=new Uint8Array(Uint32Array.of(1).buffer)[0]===1;
  const BINS=3072,FRAMES=256,INPUT_FLOATS=4*BINS*FRAMES,INPUT_BYTES=INPUT_FLOATS*4,RAW_CHUNK=48*1024;
  const abortError=()=>new DOMException('Analysis cancelled','AbortError');
  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ // The wake only prompts an owner-checked status read. A lost signal or
+ // older service still completes through the normal polling interval.
+ const waiting=new Map(),wake=token=>waiting.get(token)?.();
+ async function waitForStatus(token){
+  let timer;
+  try{await new Promise(resolve=>{waiting.set(token,resolve);timer=setTimeout(resolve,250);});}
+  finally{waiting.delete(token);if(typeof clearTimeout==='function')clearTimeout(timer);}
+ }
  function parse(raw){const value=JSON.parse(raw);if(value?.error)throw Error(value.error);return value;}
  function encode(bytes){
   if(typeof bytes.toBase64==='function')return bytes.toBase64();
@@ -14,17 +23,24 @@
   return btoa(text);
  }
  function decodeAudio(buffer){
-  if(buffer.byteLength!==INPUT_BYTES)throw Error('Native balanced audio is incomplete.');
-  const view=new DataView(buffer),output=new Float32Array(INPUT_FLOATS);
-  for(let i=0,at=0;i<output.length;i++,at+=4){const value=view.getFloat32(at,true);if(!Number.isFinite(value))throw Error('Native balanced audio contains invalid samples.');output[i]=value;}
+  const view=new DataView(buffer);
+  if(view.byteLength!==INPUT_BYTES)throw Error('Native balanced audio is incomplete.');
+  const output=new Float32Array(buffer);
+  if(!littleEndian){
+   for(let i=0;i<output.length;i++)output[i]=view.getFloat32(i*4,true);
+  }
+  for(let i=0;i<output.length;i++)if(!Number.isFinite(output[i]))throw Error('Native balanced audio contains invalid samples.');
   return output;
  }
  function create(bridge,jobId,onCompatibility=()=>{}){
   if(!bridge||typeof bridge.nativeMdxBegin!=='function'||typeof bridge.nativeMdxAppend!=='function'||typeof bridge.nativeMdxRun!=='function')return undefined;
+  let ensembleAvailable=false;
   try{
    const availability=parse(bridge.nativeMdxAvailability?.(jobId)||'{"available":false}');
    if(typeof availability.available!=='boolean')throw Error('Invalid native balanced compatibility response.');
    if(!availability.available){onCompatibility('Balanced native acceleration is unavailable; using the verified WebAssembly separator.');return undefined;}
+   ensembleAvailable=availability.ensembleProtocol===ENSEMBLE_PROTOCOL&&availability.inputBytes===INPUT_BYTES&&
+    availability.graph==='mdx'&&availability.runtime==='1.25.1'&&typeof bridge.nativeMdxRunEnsemble==='function';
   }catch(error){
    // The bridge is deliberately optional. A model/runtime mismatch must not
    // prevent the quality-checked WebAssembly path from completing the show.
@@ -33,14 +49,15 @@
    return undefined;
   }
   let released=false,disabled=false,token=null,activeCall=null;
-  const predict=async function(encoded,signal,onProgress=()=>{}){
+  const invoke=async function(paired,encoded,signal,onProgress=()=>{}){
    if(released)throw Error('The native balanced separator is closed.');
    if(disabled)return undefined;
+   if(activeCall)throw Error('A native balanced passage is already running.');
    if(signal?.aborted)throw abortError();
    if(!(encoded instanceof Float32Array)||encoded.length!==INPUT_FLOATS)throw Error('The native balanced separator received an invalid spectrum.');
    const call=(async()=>{
     let current=null;
-    const cancel=()=>{if(current)try{bridge.nativeMdxCancel(jobId,current);}catch{}};
+    const cancel=()=>{if(current){wake(current);try{bridge.nativeMdxCancel(jobId,current);}catch{}}};
     try{
      const started=parse(bridge.nativeMdxBegin(jobId,encoded.byteLength));current=started.token;token=current;
      if(typeof current!=='string'||!/^[a-f0-9-]{36}$/.test(current))throw Error('Invalid native balanced passage response.');
@@ -53,11 +70,13 @@
       onProgress({progress:Math.max(0,Math.min(.25,Number(state.progress)||0)),message:state.message||'Sending balanced spectrum'});
      }
      if(signal?.aborted||released)throw abortError();
-     let state=parse(bridge.nativeMdxRun(jobId,current));
-     if(state.token!==current)throw Error('Native balanced passage identity changed.');
+     let state=parse(paired?bridge.nativeMdxRunEnsemble(jobId,current):bridge.nativeMdxRun(jobId,current));
      while(true){
       if(signal?.aborted||released)throw abortError();
+      if(state.token!==current)throw Error('Native balanced passage identity changed.');
+      if(paired?state.ensembleProtocol!==ENSEMBLE_PROTOCOL:state.ensembleProtocol!==undefined)throw Error('Native balanced polarity mode changed.');
       if(state.state==='completed'){
+       if(paired&&state.modelPasses!==2)throw Error('Native balanced polarity ensemble is incomplete.');
        const expected='https://appassets.androidplatform.net/background/native-mdx/'+current+'.bin';
        if(state.url!==expected)throw Error('Invalid native balanced audio response.');
        onProgress({progress:1,message:state.message||'Balanced MDX complete'});
@@ -69,7 +88,8 @@
       }
       if(state.state!=='running')throw Error(state.message||'Native balanced analysis stopped.');
       onProgress({progress:Math.max(.25,Math.min(.99,Number(state.progress)||0)),message:state.message||'Running balanced MDX'});
-      await delay(250);if(signal?.aborted)throw abortError();state=parse(bridge.nativeMdxStatus(jobId,current));
+      if(signal?.aborted||released)throw abortError();
+      await waitForStatus(current);if(signal?.aborted||released)throw abortError();state=parse(bridge.nativeMdxStatus(jobId,current));
      }
     }catch(error){
      cancel();
@@ -84,8 +104,10 @@
    activeCall=call;
    try{return await call;}finally{if(activeCall===call)activeCall=null;}
   };
+  const predict=(encoded,signal,onProgress)=>invoke(false,encoded,signal,onProgress);
+  if(ensembleAvailable)predict.ensemble=(encoded,signal,onProgress)=>invoke(true,encoded,signal,onProgress);
   predict.release=async()=>{
-   if(released)return;released=true;
+   if(released)return;released=true;wake(token);
    if(activeCall)await activeCall.catch(()=>{});
    if(token&&typeof bridge.nativeMdxStatus==='function'){
     for(let i=0;i<80;i++){
@@ -100,5 +122,5 @@
   predict.analysisCacheProfile=ANALYSIS_CACHE_PROFILE;
   return predict;
  }
- root.LightForgeNativeMdx={create,analysisCacheProfile:ANALYSIS_CACHE_PROFILE,constants:{BINS,FRAMES,INPUT_FLOATS,INPUT_BYTES}};
+ root.LightForgeNativeMdx={create,wake,analysisCacheProfile:ANALYSIS_CACHE_PROFILE,constants:{BINS,FRAMES,INPUT_FLOATS,INPUT_BYTES}};
 })(window);

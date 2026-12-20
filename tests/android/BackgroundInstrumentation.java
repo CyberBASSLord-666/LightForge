@@ -913,7 +913,7 @@ public final class BackgroundInstrumentation extends Instrumentation {
                         double progress=job==null?0:job.optDouble("progress");
                         if(job!=null&&AnalysisJobStore.active(job)&&progress>=.96*.83&&progress<.96){
                             check(field(task,"session")==null&&field(task,"inputBuffer")==null&&field(task,"outputBuffer")==null
-                                &&field(task,"activeRun")==null&&!(Boolean)field(task,"workerActive"),
+                                &&field(task,"negativeBuffer")==null&&field(task,"activeRun")==null&&!(Boolean)field(task,"workerActive"),
                                 "Balanced MDX retained its model or tensor buffers during voice/GAME analysis");
                             balancedPassesAtRelease=(Integer)field(task,"completedPasses");
                             check(balancedPassesAtRelease==2,"Balanced polarity ensemble did not complete exactly two native inferences before voice/GAME: "+balancedPassesAtRelease);
@@ -951,6 +951,8 @@ public final class BackgroundInstrumentation extends Instrumentation {
         check(field(owner,"nativeMdx")==null&&(Boolean)field(task,"closed"),"Completed service retained its native Balanced task");
         check(checkedBalancedStageRelease,"No live voice/GAME-stage Balanced model and tensor release observation was recorded");
         check((Integer)field(task,"completedPasses")==2,"Balanced fixture did not complete both model passes on Android");
+        check((Boolean)field(task,"ensemble")&&(Boolean)field(task,"secondPass"),
+            "Balanced fixture did not run both polarities from a single upload");
         JSONObject saved=AnalysisJobStore.read(new File(AnalysisJobStore.project(files,id),"project.json"),ProjectStore.MAX_PROJECT_BYTES);
         JSONObject music=saved.getJSONObject("music"),engine=music.getJSONObject("engine"),separation=engine.getJSONObject("separationModel");
         check(engine.optBoolean("neural"),"Balanced fixture did not complete the actual neural pipeline");checkCanonicalSemanticAnalysis(music,frozen.getDouble("duration"),"Balanced fixture");

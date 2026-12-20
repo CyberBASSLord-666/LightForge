@@ -11,6 +11,82 @@ function load(overrides={}){
 function responseBytes(){
  const bytes=new ArrayBuffer(constants.INPUT_BYTES),view=new DataView(bytes);view.setFloat32(0,Math.fround(1e-8),true);view.setFloat32(constants.INPUT_BYTES-4,-.25,true);return bytes;
 }
+const pairedIdentity={available:true,graph:'mdx',runtime:'1.25.1',inputBytes:constants.INPUT_BYTES,ensembleProtocol:'mdx-polarity-v1'};
+function pairedBridge(changes={}){
+ const counts={uploads:0,pairs:0,singles:0,reads:0,cancels:0,polls:0,compatibility:0,releases:0};
+ const finished={token,state:'completed',ensembleProtocol:pairedIdentity.ensembleProtocol,modelPasses:2,
+  url:'https://appassets.androidplatform.net/background/native-mdx/'+token+'.bin'};
+ const bridge={
+  nativeMdxAvailability:()=>JSON.stringify(pairedIdentity),
+  nativeMdxBegin:()=>JSON.stringify({token,state:'uploading'}),
+  nativeMdxAppend(){counts.uploads++;return JSON.stringify({token,state:'uploading'});},
+  nativeMdxRun(){counts.singles++;return JSON.stringify({...finished,ensembleProtocol:undefined,modelPasses:undefined});},
+  nativeMdxRunEnsemble(){counts.pairs++;return JSON.stringify({token,state:'running',ensembleProtocol:pairedIdentity.ensembleProtocol});},
+  nativeMdxStatus(){counts.polls++;return JSON.stringify(finished);},
+  nativeMdxCancel(){counts.cancels++;},
+  nativeMdxRelease(){counts.releases++;return '{}';},
+  ...changes
+ };
+ class Bytes extends Uint8Array{toBase64(){return 'tested separately';}}
+ let timer;
+ const api=load({Uint8Array:Bytes,setTimeout:callback=>{timer=callback;return 31;},clearTimeout:id=>{assert.equal(id,31);timer=null;},
+   fetch:async()=>{counts.reads++;return {ok:true,arrayBuffer:async()=>responseBytes()};}});
+ const predict=api.create(bridge,'job',()=>counts.compatibility++);
+ return {api,predict,counts,timer:()=>timer,finished};
+}
+test('MDX only negotiates paired execution with the matching graph, shape, protocol and method',()=>{
+ for(const wrong of [{graph:'deux'},{inputBytes:1},{runtime:'other'},{ensembleProtocol:'other'},{ensembleProtocol:undefined}]){
+  const {predict}=pairedBridge({nativeMdxAvailability:()=>JSON.stringify({...pairedIdentity,...wrong})});
+  assert.equal(typeof predict,'function');
+  assert.equal(predict.ensemble,undefined);
+ }
+ assert.equal(pairedBridge({nativeMdxRunEnsemble:undefined}).predict.ensemble,undefined);
+});
+test('paired MDX uses one transfer, still checks status on a matching wake, and preserves raw requests',async()=>{
+ const {api,predict,counts,timer}=pairedBridge(),input=new Float32Array(constants.INPUT_FLOATS);
+ const output=predict.ensemble(input);
+ assert.equal(typeof timer(),'function');
+ api.wake('stale');
+ await Promise.resolve();
+ assert.equal(counts.polls,0);
+ api.wake(token);
+ const spectrum=await output;
+ assert.equal(timer(),null);
+ assert.equal(spectrum.length,input.length);
+ assert.equal(spectrum.at(-1),-.25);
+ assert.deepEqual(counts,{uploads:256,pairs:1,singles:0,reads:1,cancels:0,polls:1,compatibility:0,releases:0});
+ await predict(input);
+ assert.equal(counts.singles,1);
+ assert.equal(counts.pairs,1);
+ await predict.release();
+ assert.equal(counts.releases,1);
+});
+test('lost MDX wake still polls, rejects stale or incomplete pairs, and never fetches them',async()=>{
+ const input=new Float32Array(constants.INPUT_FLOATS);
+ for(const mismatch of [{token:token.slice(0,-1)+'0'},{ensembleProtocol:undefined},{modelPasses:1}]){
+  const {predict,timer,counts,finished}=pairedBridge({nativeMdxStatus:()=>JSON.stringify({...finished,...mismatch})});
+  const output=predict.ensemble(input);
+  timer()();
+  assert.equal(await output,undefined);
+  assert.equal(await predict(input),undefined);
+  assert.equal(counts.compatibility,1);
+  assert.equal(counts.reads,0);
+  assert.equal(counts.pairs,1);
+  assert.equal(counts.singles,0);
+  await predict.release();
+ }
+});
+test('abort interrupts paired MDX polling without a compatibility retry',async()=>{
+ const {predict,timer,counts}=pairedBridge(),controller=new AbortController();
+ const output=predict.ensemble(new Float32Array(constants.INPUT_FLOATS),controller.signal);
+ controller.abort();
+ await assert.rejects(output,{name:'AbortError'});
+ assert.equal(timer(),null);
+ assert.equal(counts.compatibility,0);
+ assert.equal(counts.reads,0);
+ assert.ok(counts.cancels>0);
+ await predict.release();
+});
 for(const fast of [false,true])test('balanced native bridge uploads bounded chunks and returns exact little-endian output ('+(fast?'native':'legacy')+' Base64)',async()=>{
  let calls=0;
  class Bytes extends Uint8Array{}

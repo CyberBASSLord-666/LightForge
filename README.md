@@ -87,6 +87,11 @@ require their own observations. The retained [phone regression record](research/
 explains why host gains are not device-performance evidence. Old receipts must
 not be relabelled as current results.
 
+The [Android separation benchmarks](research/android-separation/README.md)
+cover overlapping independent Studio windows, exact reuse across edits and
+paired Balanced inference in this development branch. They include instructions
+for reproducing the measurements and explain when the app stays on one worker.
+
 ## Development
 
 [BUILD.md](BUILD.md) is the build and release entry point. For a smaller fresh

@@ -57,7 +57,7 @@ test('native GAME malformed results are fenced, but failed fences and pending re
  const retiring=workerHarness({respond:()=>({code:'native-game-retirement-pending',message:'JNI still active'})});await retiring.run();assert.equal(retiring.messages.at(-1).code,'native-game-retirement-pending');assert.deepEqual(retiring.invalidations,[]);assert.equal(retiring.wasm,0);
 });
 
-function analyzerHarness({batch=false,mutateRequest}={}){
+function analyzerHarness({batch=false,mutateRequest,mdxRequest}={}){
  const starts=[],responses=[],events=[],manifest=JSON.stringify({'analyzer.js':{bytes:1,sha256:'a'.repeat(64)},'worker.js':{bytes:1,sha256:'b'.repeat(64)},'models/features.json':{bytes:1,sha256:'c'.repeat(64)},'models/model-manifest.json':{bytes:1,sha256:'d'.repeat(64)}});
  const context=vm.createContext({URL,ArrayBuffer,Float32Array,crypto:webcrypto,TextEncoder,DOMException,AbortController,performance,setInterval,clearInterval,fetch:async()=>({ok:true,text:async()=>manifest}),LightForgeVersion:{name:'test'},document:{currentScript:{src:'https://app.test/analysis/analyzer.js'}},LightForgeAnalysisStore:{hash:async bytes=>Buffer.from(await webcrypto.subtle.digest('SHA-256',bytes)).toString('hex'),discard:async()=>{}},LightForgeStemCache:{discard:async()=>{}}});context.window=context;
  context.Worker=class{
@@ -66,7 +66,7 @@ function analyzerHarness({batch=false,mutateRequest}={}){
    if(message.stage){
     this.request=message;starts.push(message);
     if(message.stage==='separation'&&message.options.supportsNativeMdx){
-     this.onmessage({data:{type:'native-mdx',requestId:9,buffer:new Float32Array(4).buffer}});
+     this.onmessage({data:{type:'native-mdx',requestId:9,buffer:new Float32Array(4).buffer,...mdxRequest}});
     }else if(message.stage==='voice'&&message.options.supportsNativeGame){
      const request=batch?{type:'native-game-batch',requestId:7,passages:[{buffer:new Float32Array(RATE).fill(.1).buffer,language:4,seed:4294967295},{buffer:new Float32Array(RATE/2).fill(.2).buffer,language:0,seed:2025}]}:{type:'native-game',requestId:7,buffer:new Float32Array(RATE).fill(.1).buffer,language:4,seed:4294967295};
      this.onmessage({data:mutateRequest?mutateRequest(request):request});
@@ -221,4 +221,22 @@ test('analyzer dispatches a full group only through an advertised callback and c
   await assert.rejects(bad.analyze('/song.wav',opts),/Invalid native singing/);
  }
  assert.equal(calls,1);
+});
+
+test('paired MDX requires a negotiated full-size spectrum and labels its reply',async()=>{
+ const inputs=4*3072*256,bytes=inputs*4;
+ const request={ensemble:true,buffer:new ArrayBuffer(bytes)};
+ const h=analyzerHarness({mdxRequest:request});
+ const nativeMdx=async()=>assert.fail('Single-pass bridge used for a paired prediction');
+ nativeMdx.ensemble=async encoded=>{assert.equal(encoded.length,inputs);encoded[inputs-1]=.625;return encoded;};
+ const options={...identityOptions,analysisQuality:'balanced',nativeMdx,nativeRuntimeProfile:mdxProfile};
+ await h.analyze('/song.wav',options);
+ assert.equal(h.starts.find(x=>x.stage==='separation').options.supportsNativeMdxEnsemble,true);
+ assert.equal(h.responses.length,1);
+ assert.equal(h.responses[0].ensemble,true);
+ assert.equal(new Float32Array(h.responses[0].buffer).at(-1),.625);
+ for(const malformed of [{...request,ensemble:1},{...request,buffer:new ArrayBuffer(bytes-4)}]){
+  await assert.rejects(analyzerHarness({mdxRequest:malformed}).analyze('/song.wav',options),/Invalid native balanced/);
+ }
+ await assert.rejects(analyzerHarness({mdxRequest:request}).analyze('/song.wav',{...options,nativeMdx:async()=>{}}),/Invalid native balanced/);
 });

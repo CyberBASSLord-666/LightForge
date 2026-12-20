@@ -9,17 +9,25 @@ const path=require('node:path');
 const service=fs.readFileSync(process.env.LIGHTFORGE_SERVICE_SOURCE||path.join(__dirname,'..','android/src/com/cyberbasslord/lightforge/AnalysisService.java'),'utf8');
 
 test('terminal wakes are limited to the owning task, generation, private runner and token',()=>{
- for(const [task,owned,singing] of [['nativePassage','ownedPassage',false],['nativeGame','ownedGame',true]]){
+ for(const [task,owned,adapter] of [['nativePassage','ownedPassage','Deux'],['nativeGame','ownedGame','Game'],['nativeMdx','ownedMdx','Mdx']]){
   const offset=service.indexOf(owned+'.onCompletion(token->main.post(');
   assert.ok(offset>=0);
   const delivery=service.slice(offset,service.indexOf('}));',offset));
   assert.ok(delivery.includes('ownsEngine(ownedJobId,ownedGeneration)&&'+task+'=='+owned+'&&'+owned+'.ownsToken(token)'));
-  assert.ok(delivery.includes('wakeStatus(ownerView,runnerUrl,token,'+singing+')'));
+  assert.ok(delivery.includes('wakeStatus(ownerView,runnerUrl,token,"window.LightForgeNative'+adapter+'")'));
  }
  const wake=service.slice(service.indexOf('private void wakeStatus('),service.indexOf('private boolean ownsEngine('));
  assert.ok(wake.includes('engine!=view')&&wake.includes('!runnerUrl.equals(view.getUrl())'));
  assert.ok(wake.includes('JSONObject.quote(token)')&&wake.includes('token.matches('));
  assert.ok(wake.includes('?.wake?.('));
+});
+
+test('paired MDX requests require current renderer generation and task ownership',()=>{
+ const start=service.indexOf('public String nativeMdxRunEnsemble(');
+ assert.ok(start>=0);
+ const request=service.slice(start,service.indexOf('@JavascriptInterface',start+1));
+ assert.match(request,/ownerMdx==null\|\|!owns\(id\)/);
+ assert.ok(request.includes('ownerMdx.runEnsemble(id,token)'));
 });
 
 test('unknown native retirement blocks all new engines including frozen WASM jobs',()=>{

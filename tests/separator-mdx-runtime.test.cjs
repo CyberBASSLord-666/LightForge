@@ -35,3 +35,25 @@ test('MDX restricted transforms preserve the full complex FFT at every consumed 
  fft.inverseReal(actualReal,actualImag);
  assert.ok(bytes(actualReal).equals(bytes(expectedReal)));
 });
+
+test('one paired Android upload preserves both polarity passes and their exact decoded mix',async()=>{
+ const total=44100,raw=[],combined=[];
+ for(const paired of [false,true]){
+  const calls=[];
+  const native=async encoded=>{calls.push('raw');return encoded.map(x=>x*.5);};
+  if(paired)native.ensemble=async encoded=>{calls.push('paired');return encoded.map(x=>x*.5);};
+  const separator=await M.create({manifest,ort:{},nativePredict:native});
+  const output=await separator.process(source(total),total,c=>(paired?combined:raw).push(c));
+  await separator.release();
+  assert.equal(output.nativeModelPasses,2);
+  assert.equal(output.modelPasses,2);
+  assert.deepEqual(calls,paired?['paired']:['raw','raw']);
+ }
+ assert.deepEqual(combined,raw);
+ const native=async encoded=>encoded;
+ native.ensemble=()=>assert.fail('Single-pass configuration requested a paired prediction');
+ const single=await M.create({manifest,ort:{},denoise:false,nativePredict:native});
+ const singleResult=await single.process(source(total),total,()=>{});
+ assert.equal(singleResult.nativeModelPasses,1);
+ await single.release();
+});
