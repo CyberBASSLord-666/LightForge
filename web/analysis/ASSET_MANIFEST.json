@@ -4,8 +4,8 @@
     "sha256": "eadf8ab99ca8f0e37d2f575f0dbef4bafe09f0b5b4fd8d242687b66b5276b9ba"
   },
   "analyzer.js": {
-    "bytes": 30434,
-    "sha256": "9b9e672aaf4a2a5fe3e403f444703f13cf9ee9d2c2de7bb0b57a7d059bc04d82"
+    "bytes": 30695,
+    "sha256": "cf5549cec51f4d64a3b3e6d6ec50cd3575b43762dee4a4516cd79ffbe7d1b51b"
   },
   "bass-notes.js": {
     "bytes": 20479,
@@ -28,8 +28,8 @@
     "sha256": "283a37ba3ec9caa6566479c4ccb0f92b071481df46f171eac50b95cc55c84ec0"
   },
   "game.js": {
-    "bytes": 15500,
-    "sha256": "76c8d5bc2740b1035fd940f4a51d46463c2620f58e2872cde212d8597b88ba21"
+    "bytes": 17297,
+    "sha256": "0316958e1508a899e765861ac1fdb27ee25ec60253e49793e27758d69f018045"
   },
   "models/BeatNet-LICENSE.txt": {
     "bytes": 18650,
@@ -284,16 +284,16 @@
     "sha256": "1928c13321c87e0cc1d4deb4b7e140027f9a4f502d14c36db45abd124dfc1c06"
   },
   "separator-deux.js": {
-    "bytes": 25089,
-    "sha256": "1a2c89070a2077c504893412019809f43b9b1dba27ef991459e4f9c6f5b65a7c"
+    "bytes": 25805,
+    "sha256": "7cff00d7cf61f5f7f5bc264ff25db327496ebb663167401d4c993b3fffc6303c"
   },
   "separator-mdx.js": {
     "bytes": 14538,
     "sha256": "3dc2ea45d5feff8d775b03221f180d476de3f1ac790d0b42b0eee323b2fee035"
   },
   "stem-cache.js": {
-    "bytes": 18367,
-    "sha256": "510a075be65b1d314ad9458d333a6420070b469c93e9f1795d8ba136be114934"
+    "bytes": 20713,
+    "sha256": "268655516b89d3a775da8a7e201da2ed903c8052648ade22a157be1723d9c07d"
   },
   "stem-routing.js": {
     "bytes": 8980,
@@ -340,7 +340,7 @@
     "sha256": "747788ef2c0d4d60894707bcd241d3b37b3036d03f7bd0aac92904f8c9d26c5a"
   },
   "worker.js": {
-    "bytes": 62156,
-    "sha256": "5f081dd7da35e6106d8bfece500d87c37c10f818920c0b63b7033a648fadb331"
+    "bytes": 65632,
+    "sha256": "1f8c03916e3fa7a0e0309d7f06911d9717ac3cbdeff44c8b03caa251d0e58242"
   }
 }

@@ -1,24 +1,24 @@
 # Native GAME passage profiling
 
 Native GAME emits one `native-game-profile-v1` diagnostic record after each
-native call has reached its terminal state. A call processes one passage or an
-eligible pair of equal-length passages. The same record contributes to the
+native call has reached its terminal state. A call processes one passage, a pair of equal-length
+passages or four complete 16-second contexts. The same record contributes to the
 job's durable native summary under route `native-game-v1`, independently of
 verbose trace rotation. It contains no audio, inferred notes, seed, source
 filename or job identifier.
 
 The observer does not alter the five pinned Float32 graphs, eight diffusion
-steps, inputs, thresholds, tensor operations or thread configuration. A paired
-call loads five sessions once and runs the two original passages sequentially,
+steps, inputs, thresholds, tensor operations or thread configuration. A grouped
+call loads five sessions once and runs its original passages sequentially,
 with independent tensors, boundaries and seeds. All engine-owned sessions and
-RunOptions retire before either result becomes available. Cancellation and
+RunOptions retire before any result becomes available. Cancellation and
 unconfirmed native retirement retain
 the existing gate and crash-lease rules.
 
 | Field | Measurement scope |
 | --- | --- |
 | `wallMs` | Worker call, from before PCM reading through terminal state publication; excludes bridge upload before worker submission |
-| `batchPassages` | One for unary execution, two for an eligible pair; five session initializations serve 12 or 24 original graph calls respectively |
+| `batchPassages` | One, two or four. Five session initializations serve 12, 24 or 48 original graph calls respectively |
 | `readWallMs`, `waitWallMs` | PCM read/validation and process inference-gate wait |
 | `engineInitWallMs` | Manifest validation and engine construction |
 | `modelPrepareWallMs` | Complete cache integrity scan, plus extraction/verification when models are absent |

@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /** One native passage at a time. Only its owning service may expose its result. */
 final class NativePassageTask implements AutoCloseable {
@@ -18,7 +19,9 @@ final class NativePassageTask implements AutoCloseable {
     private final ExecutorService executor=Executors.newSingleThreadExecutor();
     private volatile NativeDeux engine;
     private volatile boolean closed,cancelled;
-    private String token,state="idle",message="";
+    private volatile String token;
+    private volatile Consumer<String> completion;
+    private String state="idle",message="";
     private double progress;
     private long startedAt,lastDiagnosticAt;
     private File output;
@@ -34,6 +37,9 @@ final class NativePassageTask implements AutoCloseable {
         directory=new File(context.getCacheDir(),"native-passages/"+jobId);
         if(!directory.mkdirs()&&!directory.isDirectory())throw new IOException("Native analysis storage is unavailable.");
     }
+    void onCompletion(Consumer<String> listener){completion=listener;}
+    // A queued WebView wake must be rechecked without taking a bridge monitor on the UI thread.
+    boolean ownsToken(String current){return !closed&&!cancelled&&current!=null&&current.equals(token);}
     /** Called by the JavaScript bridge thread, before any native runtime is loaded. */
     synchronized String availability()throws Exception {
         if(closed)throw new IOException("Native analysis has stopped.");
@@ -109,6 +115,8 @@ final class NativePassageTask implements AutoCloseable {
                 result.delete();
             }finally{
                 if(closed){emitProfile(profile,"cancelled");retireEngine(model);result.delete();directory.delete();}
+                Consumer<String> listener=completion;
+                if(listener!=null&&ownsToken(current))try{listener.accept(current);}catch(RuntimeException ignored){/* Polling remains active. */}
             }
         });
         return status(current);
@@ -156,7 +164,7 @@ final class NativePassageTask implements AutoCloseable {
         AppDiagnostics.profile(context,ownerJobId,snapshot);
     }
     @Override public synchronized void close(){
-        if(closed)return;closed=true;cancelled=true;
+        if(closed)return;closed=true;cancelled=true;completion=null;
         emitProfile(inferenceProfile,"cancelled");
         NativeDeux model=engine;if(model!=null)model.close();
         // A queued start owns terminal/finally cleanup, too. Preserve it so it

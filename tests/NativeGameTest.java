@@ -144,10 +144,26 @@ public final class NativeGameTest {
                 expect(IOException.class,()->engine.predictBatch(new float[][]{{0},invalid},new int[]{0,0},new long[]{2025,2026},null,()->false));
             expect(IOException.class,()->engine.predictBatch(new float[][]{{0},{0}},new int[]{0,5},new long[]{2025,2026},null,()->false));
             expect(IOException.class,()->engine.predictBatch(new float[][]{{0},{0}},new int[]{0,0},new long[]{2025,0x100000000L},null,()->false));
+            float[] full=new float[NativeGame.MAX_SAMPLES];
+            float[][] quad={full,full,full,full};
+            int[] languages={0,1,3,4};long[] seeds={0,2025,2026,0xffffffffL};
+            expect(IOException.class,()->engine.predictBatch(quad,new int[3],seeds,null,()->false));
+            expect(IOException.class,()->engine.predictBatch(quad,languages,new long[5],null,()->false));
+            expect(IOException.class,()->engine.predictBatch(new float[][]{full,full,full,new float[full.length-1]},languages,seeds,null,()->false));
+            float[] invalidTail=full.clone();invalidTail[full.length-1]=Float.NaN;
+            expect(IOException.class,()->engine.predictBatch(new float[][]{full,full,full,invalidTail},languages,seeds,null,()->false));
+            try(NativeGame accepted=new NativeGame(directory.toFile())){
+                NativeGameProfile profile=new NativeGameProfile(4);
+                expect(IOException.class,()->accepted.predictBatch(quad,languages,seeds,null,()->false,profile));
+                String summary=profile.finish("failed").summary();
+                require(summary.contains("batchPassages=4 ")&&summary.contains("cacheModelMisses=1 "),
+                        "four full-size passages pass validation and reach missing model check");
+            }
             // No graph files exist: invalid second inputs must be rejected before
             // preparation; pre-run cancellation still precedes native resources.
             engine.cancel();
             expect(InterruptedIOException.class,()->engine.predictBatch(new float[][]{{0},{0}},new int[]{0,0},new long[]{2025,2026},null,()->false));
+            expect(InterruptedIOException.class,()->engine.predictBatch(quad,languages,seeds,null,()->false));
             engine.close();require(engine.isRetired(),"pre-run pair cancellation confirms empty native retirement");
         }finally{Files.deleteIfExists(copy);Files.deleteIfExists(directory);}
     }

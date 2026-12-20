@@ -16,10 +16,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /**
  * Job-owned, bounded mono-PCM transport for the unchanged GAME graphs.
- * A fresh engine owns each call of one or two passages. Cleanup completes under the shared
+ * A fresh engine owns each call of one, two or four passages. Cleanup completes under the shared
  * process gate and crash lease before any terminal result becomes observable.
  * Neither audio nor inferred notes are written to diagnostic logs.
  */
@@ -29,12 +30,16 @@ final class NativeGameTask implements AutoCloseable {
     static final String BATCH_PROTOCOL="native-game-pair-v1";
     static final int MAX_BATCH_PASSAGES=2;
     static final long MAX_BATCH_INPUT_BYTES=MAX_BATCH_PASSAGES*MAX_INPUT_BYTES;
+    static final String QUAD_PROTOCOL="native-game-quad-v1";
+    static final int MAX_QUAD_PASSAGES=4;
+    static final long MAX_QUAD_INPUT_BYTES=MAX_QUAD_PASSAGES*MAX_INPUT_BYTES;
     private static final String JSON_SPACE="[ \\t\\r\\n]*";
     private static final String JSON_FIELD="\"(?:samples|language|seed)\""+JSON_SPACE+":"+JSON_SPACE+"(?:0|[1-9][0-9]{0,9})";
     private static final String JSON_PASSAGE="\\{"+JSON_SPACE+JSON_FIELD+JSON_SPACE+","+JSON_SPACE+JSON_FIELD+JSON_SPACE+","+JSON_SPACE+JSON_FIELD+JSON_SPACE+"\\}";
     // JSON libraries accept some non-JSON lexical forms. This bounded grammar
-    // admits only the two three-field integer objects produced by JSON.stringify.
-    private static final Pattern BATCH_JSON=Pattern.compile(JSON_SPACE+"\\["+JSON_SPACE+JSON_PASSAGE+JSON_SPACE+","+JSON_SPACE+JSON_PASSAGE+JSON_SPACE+"\\]"+JSON_SPACE);
+    // admits only two or four three-field integer objects produced by JSON.stringify.
+    private static final String JSON_PAIR=JSON_PASSAGE+JSON_SPACE+","+JSON_SPACE+JSON_PASSAGE;
+    private static final Pattern BATCH_JSON=Pattern.compile(JSON_SPACE+"\\["+JSON_SPACE+JSON_PAIR+"(?:"+JSON_SPACE+","+JSON_SPACE+JSON_PAIR+")?"+JSON_SPACE+"\\]"+JSON_SPACE);
     private static final int MAX_CHUNK=64*1024;
     private static final String UUID_PATTERN="[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
     // Shared with service admission. Only process death can prove that unknown
@@ -50,8 +55,10 @@ final class NativeGameTask implements AutoCloseable {
     private volatile NativeGame engine;
     // Bridge state is guarded by this. The worker never holds this monitor
     // across model loading, inference, or native destruction.
-    private boolean workerActive;
-    private String token,state="idle",message="";
+    private boolean workerActive,quadAdvertised;
+    private volatile String token;
+    private volatile Consumer<String> completion;
+    private String state="idle",message="";
     private File input;
     private FileOutputStream inputStream;
     private long expectedBytes,received,seed;
@@ -77,8 +84,12 @@ final class NativeGameTask implements AutoCloseable {
         jobDirectory=directory(directory(root,jobId),UUID.randomUUID().toString());
     }
 
+    void onCompletion(Consumer<String> listener){completion=listener;}
+    boolean ownsToken(String current){return !closed&&!cancelled&&same(current);}
+
     synchronized String availability(String owner)throws Exception {
         owns(owner);
+        quadAdvertised=false;
         requireRuntimeRetirement();
         List<NativeRuntimeGuard.Exit> exits=new ArrayList<>();
         NativeRuntimeGuard.State prior=runtimeGuard.state();
@@ -92,6 +103,9 @@ final class NativeGameTask implements AutoCloseable {
         JSONObject result=new JSONObject().put("available",available).put("runtime",NativeDeux.RUNTIME_VERSION).put("graph","game")
             .put("sampleRate",RATE).put("maxSamples",MAX_SAMPLES).put("maxInputBytes",MAX_INPUT_BYTES).put("steps",8)
             .put("batchProtocol",BATCH_PROTOCOL).put("maxBatchPassages",MAX_BATCH_PASSAGES).put("maxBatchInputBytes",MAX_BATCH_INPUT_BYTES);
+        quadAdvertised=available&&NativeGame.deviceThreads(context)==8;
+        if(quadAdvertised)result.put("quadProtocol",QUAD_PROTOCOL).put("maxQuadPassages",MAX_QUAD_PASSAGES)
+                .put("maxQuadInputBytes",MAX_QUAD_INPUT_BYTES);
         if(!available)result.put("reason","previous-native-crash").put("message","Compatibility processing enabled after a native crash. The same singing model is used; analysis may take longer.");
         return result.toString();
     }
@@ -112,8 +126,9 @@ final class NativeGameTask implements AutoCloseable {
             throw new IOException("The native singing batch metadata is invalid.");
         try {
             JSONArray values=new JSONArray(descriptors);
-            if(values.length()!=MAX_BATCH_PASSAGES)throw new IOException("Expected two singing passages.");
-            Passage[] result=new Passage[MAX_BATCH_PASSAGES];
+            if(values.length()!=MAX_BATCH_PASSAGES&&values.length()!=MAX_QUAD_PASSAGES)
+                throw new IOException("Expected two or four singing passages.");
+            Passage[] result=new Passage[values.length()];
             for(int i=0;i<result.length;i++) {
                 JSONObject value=values.getJSONObject(i);
                 if(value.length()!=3)throw new IOException("The native singing batch fields are invalid.");
@@ -121,7 +136,8 @@ final class NativeGameTask implements AutoCloseable {
                 if(!(samples instanceof Number)||!(language instanceof Number)||!(seed instanceof Number))
                     throw new IOException("The native singing batch settings are invalid.");
                 long count=((Number)samples).longValue(),lang=((Number)language).longValue(),random=((Number)seed).longValue();
-                if(count<1||count>MAX_SAMPLES||lang<0||lang>4||random<0||random>0xffffffffL)
+                if(count<1||count>MAX_SAMPLES||(result.length==MAX_QUAD_PASSAGES&&count!=MAX_SAMPLES)
+                        ||lang<0||lang>4||random<0||random>0xffffffffL)
                     throw new IOException("The native singing batch settings are invalid.");
                 result[i]=new Passage((int)count,(int)lang,random);
             }
@@ -135,8 +151,14 @@ final class NativeGameTask implements AutoCloseable {
         requireRuntimeRetirement();
         if(workerActive)throw new IOException("A native singing passage is still retiring.");
         if("uploading".equals(state)||"running".equals(state))throw new IOException("A native singing passage is already running.");
-        if(bytes<4||bytes>(passages==null?MAX_INPUT_BYTES:MAX_BATCH_INPUT_BYTES)||bytes%4!=0)throw new IOException("The native singing input size is invalid.");
+        boolean quad=passages!=null&&passages.length==MAX_QUAD_PASSAGES;
+        long limit=passages==null?MAX_INPUT_BYTES:quad?MAX_QUAD_INPUT_BYTES:MAX_BATCH_INPUT_BYTES;
+        if(bytes<4||bytes>limit||bytes%4!=0)throw new IOException("The native singing input size is invalid.");
         if(language<0||language>4||seed<0||seed>0xffffffffL)throw new IOException("The native singing settings are invalid.");
+        // Decline before creating a token or accepting any PCM. The caller can
+        // retry as two original pairs if device conditions have changed.
+        if(quad&&(!quadAdvertised||NativeGame.deviceThreads(context)!=8))
+            return new JSONObject().put("retryPairs",true).toString();
         releaseInput();notes=null;token=UUID.randomUUID().toString();expectedBytes=bytes;received=0;
         this.language=language;this.seed=seed;cancelled=false;runningProgress=0;
         batch=passages;
@@ -164,7 +186,9 @@ final class NativeGameTask implements AutoCloseable {
         if(!same(current)||!"uploading".equals(state))throw new IOException("The native singing passage is not ready.");
         if(received!=expectedBytes)throw new IOException("The native singing input is incomplete.");
         if(inputStream==null)throw new IOException("The native singing input stream is unavailable.");
-        inputStream.flush();inputStream.getFD().sync();inputStream.close();inputStream=null;
+        // This private upload is read by the same process and deleted before
+        // completion. Recovery re-sends PCM from the durable stem checkpoint.
+        inputStream.flush();inputStream.close();inputStream=null;
         state="running";message="Running singing analysis on Android";cancelled=false;workerActive=true;
         final String active=current;
         // Reserve before queueing: a stopped service may be reused while this
@@ -184,7 +208,7 @@ final class NativeGameTask implements AutoCloseable {
         if(batch==null)result.put("samples",expectedBytes/4).put("language",language).put("seed",seed);
         else {
             JSONArray passages=new JSONArray();for(Passage passage:batch)passages.put(passage.json());
-            result.put("batchProtocol",BATCH_PROTOCOL).put("passages",passages);
+            result.put("batchProtocol",batch.length==MAX_QUAD_PASSAGES?QUAD_PROTOCOL:BATCH_PROTOCOL).put("passages",passages);
         }
         if("completed".equals(state)&&notes!=null)result.put("notes",notes);
         return result.toString();
@@ -272,6 +296,8 @@ final class NativeGameTask implements AutoCloseable {
             String summary=profile.finish(outcome).summary();
             AppDiagnostics.log(context,"INFO","native-game-profile",summary);
             AppDiagnostics.profileSummary(context,ownerJobId,"native-game-v1",summary);
+            Consumer<String> listener=completion;
+            if(listener!=null&&ownsToken(active))try{listener.accept(active);}catch(RuntimeException ignored){/* Polling remains active. */}
         }
     }
 
@@ -327,7 +353,7 @@ final class NativeGameTask implements AutoCloseable {
     private void releaseInput(){if(inputStream!=null)try{inputStream.close();}catch(IOException ignored){}inputStream=null;if(input!=null)input.delete();input=null;}
     private void removeDirectory(){jobDirectory.delete();jobDirectory.getParentFile().delete();}
     @Override public synchronized void close(){
-        if(closed)return;closed=true;cancelled=true;notes=null;
+        if(closed)return;closed=true;cancelled=true;notes=null;completion=null;
         NativeGame active=engine;if(active!=null)active.cancel();
         // A queued worker remains the sole cleanup owner; shutdownNow would
         // discard it and could falsely report that native retirement finished.

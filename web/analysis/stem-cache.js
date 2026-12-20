@@ -41,7 +41,22 @@ class Sha256{
   return Array.from(this.state,value=>value.toString(16).padStart(8,'0')).join('');
  }
 }
-async function digestFile(file,signal){
+async function digestFile(file,signal,accelerate=false){
+ // Only a high-headroom service job may trade a bounded temporary buffer
+ // for the browser's native SHA-256. Keep streaming for larger files.
+ if(accelerate&&file.size>0&&file.size<=32*1024*1024&&typeof file.arrayBuffer==='function'){
+  if(signal?.aborted)throw new DOMException('Analysis cancelled','AbortError');
+  try{
+   if(root.crypto?.subtle?.digest){
+    const bytes=await file.arrayBuffer();
+    if(bytes?.byteLength===file.size){
+     const hash=new Uint8Array(await root.crypto.subtle.digest('SHA-256',bytes));
+     if(signal?.aborted)throw new DOMException('Analysis cancelled','AbortError');
+     if(hash.length===32)return Array.from(hash,x=>x.toString(16).padStart(2,'0')).join('');
+    }
+   }
+  }catch(error){if(signal?.aborted||error?.name==='AbortError')throw error;}
+ }
  const digest=new Sha256();
  for(let at=0;at<file.size;at+=HASH_CHUNK){
   if(signal?.aborted)throw new DOMException('Analysis cancelled','AbortError');
@@ -51,7 +66,7 @@ async function digestFile(file,signal){
 }
 function descriptor(meta,name){const value=meta?.files?.[name];if(!value||!Number.isSafeInteger(value.bytes)||value.bytes<44||!validDigest(value.sha256))throw Error('The separated audio integrity record is invalid. Analyze this song again.');return value;}
 function verificationKey(meta,name,file,entry){return [meta.key,meta.createdAt,name,entry.sha256,file.size,Number(file.lastModified)||0].join('|');}
-async function verify(file,meta,name){if(meta.version!==2)return;const entry=descriptor(meta,name),tag=verificationKey(meta,name,file,entry);if(verified.has(tag))return;if(file.size!==entry.bytes)throw Error('The separated audio is incomplete. Analyze this song again.');if(await digestFile(file)!==entry.sha256)throw Error('The separated audio integrity check failed. Analyze this song again.');verified.add(tag);}
+async function verify(file,meta,name,accelerate){if(meta.version!==2)return;const entry=descriptor(meta,name),tag=verificationKey(meta,name,file,entry);if(verified.has(tag))return;if(file.size!==entry.bytes)throw Error('The separated audio is incomplete. Analyze this song again.');if(await digestFile(file,undefined,accelerate)!==entry.sha256)throw Error('The separated audio integrity check failed. Analyze this song again.');verified.add(tag);}
 async function discard(key){
  if(!validKey(key))return false;
  for(const tag of [...verified])if(tag.startsWith(key+'|'))verified.delete(tag);
@@ -83,7 +98,29 @@ class DownsampleWriter{
   if(!(pcm instanceof Float32Array)||start!==this.received||start+pcm.length>this.total)throw Error('Separated audio arrived out of sequence.');
   const joined=new Float32Array(this.buffer.length+pcm.length);joined.set(this.buffer);joined.set(pcm,this.buffer.length);this.buffer=joined;this.received+=pcm.length;
   const end=final?Math.ceil(this.total/2):Math.max(0,Math.floor((this.received-32)/2)+1),values=new Float32Array(Math.max(0,end-this.next));
-  if(values.length)timed(this.telemetry,'performance.resample_normalize',()=>{for(let i=0;i<values.length;i++){const center=(this.next+i)*2;let value=0;for(let j=0;j<this.filter.length;j++)value+=(this.buffer[center+j-31-this.base]||0)*this.filter[j];values[i]=Number.isFinite(value)?value:0;}},'stem-output-half-rate-fir');
+  if(values.length)timed(this.telemetry,'performance.resample_normalize',()=>{
+   // Four independent output clocks share the same 63 coefficients. Each
+   // sum visits taps in original order, with the same final Float32 cast.
+   const input=this.buffer,filter=this.filter,begin=this.next*2-31-this.base;
+   const edge=i=>{
+    const first=begin+i*2;let value=0;
+    for(let j=0;j<filter.length;j++)value+=(input[first+j]||0)*filter[j];
+    values[i]=Number.isFinite(value)?value:0;
+   };
+   let i=0;
+   while(i<values.length&&begin+i*2<0)edge(i++);
+   for(;i+3<values.length&&begin+i*2+6+filter.length<=input.length;i+=4){
+    let a=0,b=0,c=0,d=0;
+    for(let j=0,k=begin+i*2;j<filter.length;j++,k++){
+     const w=filter[j];
+     a+=input[k]*w;b+=input[k+2]*w;c+=input[k+4]*w;d+=input[k+6]*w;
+    }
+    if(Number.isFinite(a)&&Number.isFinite(b)&&Number.isFinite(c)&&Number.isFinite(d)){
+     values[i]=a;values[i+1]=b;values[i+2]=c;values[i+3]=d;
+    }else for(let j=0;j<4;j++)edge(i+j);
+   }
+   while(i<values.length)edge(i++);
+  },'stem-output-half-rate-fir');
   if(values.length){const encoded=timed(this.telemetry,'performance.postprocessing',()=>{if(littleEndian)return new Uint8Array(values.buffer);const bytes=new ArrayBuffer(values.length*4),view=new DataView(bytes);for(let i=0;i<values.length;i++)view.setFloat32(i*4,values[i],true);return new Uint8Array(bytes);},'stem-output-float32-encoding');await this.stream.write(encoded);this.digest.update(encoded);}
   this.next=end;const keep=Math.max(this.base,this.next*2-31),offset=Math.min(this.buffer.length,Math.max(0,keep-this.base));this.buffer=this.buffer.slice(offset);this.base+=offset;
  }
@@ -91,11 +128,19 @@ class DownsampleWriter{
 }
 // Bounded reusable encoding storage; writes complete before the next refill.
 class FloatWriter{
- constructor(stream,digest=new Sha256(),telemetry=null){this.stream=stream;this.digest=digest;this.telemetry=telemetry;this.bytes=new Uint8Array(65536);this.view=new DataView(this.bytes.buffer);}
+ constructor(stream,digest=new Sha256(),telemetry=null){this.stream=stream;this.digest=digest;this.telemetry=telemetry;this.bytes=new Uint8Array(65536);this.view=new DataView(this.bytes.buffer);this.floats=new Float32Array(this.bytes.buffer);}
  async push(pcm){
   for(let start=0;start<pcm.length;start+=this.bytes.length/4){
    const count=Math.min(this.bytes.length/4,pcm.length-start);
-   timed(this.telemetry,'performance.postprocessing',()=>{for(let i=0;i<count;i++){const value=pcm[start+i];if(!Number.isFinite(value))throw Error('Invalid full-resolution vocal sample.');this.view.setFloat32(i*4,value,true);}},'stem-output-full-rate-float32-encoding');
+   timed(this.telemetry,'performance.postprocessing',()=>{
+    if(littleEndian&&pcm instanceof Float32Array){
+     this.floats.set(pcm.subarray(start,start+count));
+     for(let i=0;i<count;i++)if(!Number.isFinite(this.floats[i]))throw Error('Invalid full-resolution vocal sample.');
+    }else for(let i=0;i<count;i++){
+     const value=pcm[start+i];if(!Number.isFinite(value))throw Error('Invalid full-resolution vocal sample.');
+     this.view.setFloat32(i*4,value,true);
+    }
+   },'stem-output-full-rate-float32-encoding');
    const encoded=this.bytes.subarray(0,count*4);await this.stream.write(encoded);this.digest.update(encoded);
   }
  }
@@ -114,7 +159,14 @@ async function create(key,sampleCount,config,sourceId='',telemetry=null){
   full=await(await dir.getFileHandle('voice-full.wav',{create:true})).createWritable();fullDigest=new Sha256();const fullHeader=header(sampleCount,44100);await full.write(fullHeader);fullDigest.update(fullHeader);
  }catch(e){for(const writer of Object.values(writers))await writer.stream.abort().catch(()=>{});if(full)await full.abort().catch(()=>{});await discard(key);throw e;}
  const fullWriter=new FloatWriter(full,fullDigest,telemetry);let finished=false;
- return {key,async append(chunk){if(finished)throw Error('Analysis audio is already complete.');if(chunk.sampleRate!==44100)throw Error('Separated audio has an unsupported sample rate.');if(!(chunk.vocals instanceof Float32Array)||!(chunk.accompaniment instanceof Float32Array)||chunk.vocals.length!==chunk.accompaniment.length)throw Error('Separated audio layers must have matching sample counts.');await writers.vocals.push(chunk.vocals,chunk.startSample);await writers.accompaniment.push(chunk.accompaniment,chunk.startSample);await fullWriter.push(chunk.vocals);},async finish(){const files={};for(const name of ['vocals','accompaniment'])files[name+'.wav']={bytes:44+expected*4,sha256:await writers[name].finish()};await full.close();files['voice-full.wav']={bytes:44+sampleCount*4,sha256:fullDigest.hex()};const meta={version:2,key,createdAt:metadataNow(),sampleRate:RATE,samples:expected,duration:sampleCount/44100,sourceId,fullSamples:sampleCount,files};const stream=await(await dir.getFileHandle('complete.json',{create:true})).createWritable();await stream.write(JSON.stringify(meta));await stream.close();finished=true;return meta;},async abort(){if(full)await full.abort().catch(()=>{});for(const writer of Object.values(writers))await writer.stream.abort().catch(()=>{});await discard(key);}};
+ return {key,async append(chunk){if(finished)throw Error('Analysis audio is already complete.');if(chunk.sampleRate!==44100)throw Error('Separated audio has an unsupported sample rate.');if(!(chunk.vocals instanceof Float32Array)||!(chunk.accompaniment instanceof Float32Array)||chunk.vocals.length!==chunk.accompaniment.length)throw Error('Separated audio layers must have matching sample counts.');
+  // Independent OPFS handles. Drain all writes before reusing buffers,
+  // aborting the transaction, or publishing a completion marker.
+  const results=await Promise.allSettled([writers.vocals.push(chunk.vocals,chunk.startSample),
+   writers.accompaniment.push(chunk.accompaniment,chunk.startSample),fullWriter.push(chunk.vocals)]);
+  const failure=results.find(r=>r.status==='rejected');
+  if(failure)throw failure.reason;
+ },async finish(){const files={};for(const name of ['vocals','accompaniment'])files[name+'.wav']={bytes:44+expected*4,sha256:await writers[name].finish()};await full.close();files['voice-full.wav']={bytes:44+sampleCount*4,sha256:fullDigest.hex()};const meta={version:2,key,createdAt:metadataNow(),sampleRate:RATE,samples:expected,duration:sampleCount/44100,sourceId,fullSamples:sampleCount,files};const stream=await(await dir.getFileHandle('complete.json',{create:true})).createWritable();await stream.write(JSON.stringify(meta));await stream.close();finished=true;return meta;},async abort(){if(full)await full.abort().catch(()=>{});for(const writer of Object.values(writers))await writer.stream.abort().catch(()=>{});await discard(key);}};
 }
 function validMeta(meta){return !!meta&&(meta.version===1||meta.version===2)&&validKey(meta.key)&&meta.sampleRate===RATE&&Number.isSafeInteger(meta.samples)&&Number.isFinite(meta.duration)&&Math.abs(meta.samples/RATE-meta.duration)<=1/RATE;}
 async function storedMeta(meta){
@@ -125,18 +177,21 @@ async function storedMeta(meta){
  if(stored.version===2)for(const name of ['vocals.wav','accompaniment.wav','voice-full.wav']){const left=descriptor(stored,name),right=descriptor(meta,name);if(left.bytes!==right.bytes||left.sha256!==right.sha256)throw Error('The separated audio integrity record does not match this project. Analyze this song again.');}
  return {dir,stored};
 }
-async function files(meta){
+async function files(meta,accelerate=false){
  const {dir,stored}=await storedMeta(meta),result={};
- for(const name of ['vocals','accompaniment']){const file=await(await dir.getFileHandle(name+'.wav')).getFile();if(file.size!==44+stored.samples*4)throw Error('The separated audio is incomplete. Analyze this song again.');const actual=new Uint8Array(await file.slice(0,44).arrayBuffer()),expected=header(stored.samples);if(actual.length!==44||actual.some((v,i)=>v!==expected[i]))throw Error('The separated audio header is damaged. Analyze this song again.');await verify(file,stored,name+'.wav');result[name]=file;}
+ for(const name of ['vocals','accompaniment']){const file=await(await dir.getFileHandle(name+'.wav')).getFile();if(file.size!==44+stored.samples*4)throw Error('The separated audio is incomplete. Analyze this song again.');const actual=new Uint8Array(await file.slice(0,44).arrayBuffer()),expected=header(stored.samples);if(actual.length!==44||actual.some((v,i)=>v!==expected[i]))throw Error('The separated audio header is damaged. Analyze this song again.');await verify(file,stored,name+'.wav',accelerate);result[name]=file;}
  return result;
 }
-async function readers(meta,telemetry=null){const source=await files(meta),out={};for(const [name,file]of Object.entries(source)){const reader=new root.LightForgeWavReader('',telemetry);reader.bytes=async(start,end)=>{if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<start)throw Error('Invalid cached-audio bounds.');reader.totalBytes=file.size;return file.slice(start,Math.min(file.size,end+1)).arrayBuffer();};await reader.open();out[name]=reader;}return out;}
-async function fullVoice(meta,telemetry=null){
- await files(meta);if(!Number.isSafeInteger(meta.fullSamples)||Math.abs(meta.fullSamples/44100-meta.duration)>1/44100)throw Error('Re-analyze to recover full-resolution voice audio.');
+async function readers(meta,telemetry=null,accelerate=false){const source=await files(meta,accelerate),out={};for(const [name,file]of Object.entries(source)){const reader=new root.LightForgeWavReader('',telemetry);reader.bytes=async(start,end)=>{if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<start)throw Error('Invalid cached-audio bounds.');reader.totalBytes=file.size;return file.slice(start,Math.min(file.size,end+1)).arrayBuffer();};await reader.open();out[name]=reader;}return out;}
+async function fullVoice(meta,telemetry=null,accelerate=false){
+ await files(meta,accelerate);if(!Number.isSafeInteger(meta.fullSamples)||Math.abs(meta.fullSamples/44100-meta.duration)>1/44100)throw Error('Re-analyze to recover full-resolution voice audio.');
  const {dir,stored}=await storedMeta(meta),file=await(await dir.getFileHandle('voice-full.wav')).getFile();
  if(file.size!==44+meta.fullSamples*4)throw Error('Full-resolution voice audio is incomplete.');
- const actual=new Uint8Array(await file.slice(0,44).arrayBuffer()),expected=header(meta.fullSamples,44100);if(actual.length!==44||actual.some((v,i)=>v!==expected[i]))throw Error('Full-resolution voice header is invalid.');await verify(file,stored,'voice-full.wav');
- return async(start,count)=>{if(!Number.isSafeInteger(start)||!Number.isSafeInteger(count)||start<0||count<0||start+count>meta.fullSamples)throw Error('Invalid full-resolution voice bounds.');const buffer=await file.slice(44+start*4,44+(start+count)*4).arrayBuffer();return timed(telemetry,'performance.audio_decode',()=>{if(littleEndian)return new Float32Array(buffer,0,count);const view=new DataView(buffer),out=new Float32Array(count);for(let i=0;i<count;i++)out[i]=view.getFloat32(i*4,true);return out;},'cached-full-voice-float32-pcm-decode');};
+ const actual=new Uint8Array(await file.slice(0,44).arrayBuffer()),expected=header(meta.fullSamples,44100);if(actual.length!==44||actual.some((v,i)=>v!==expected[i]))throw Error('Full-resolution voice header is invalid.');await verify(file,stored,'voice-full.wav',accelerate);
+ const read=async(start,count)=>{if(!Number.isSafeInteger(start)||!Number.isSafeInteger(count)||start<0||count<0||start+count>meta.fullSamples)throw Error('Invalid full-resolution voice bounds.');const buffer=await file.slice(44+start*4,44+(start+count)*4).arrayBuffer();return timed(telemetry,'performance.audio_decode',()=>{if(littleEndian)return new Float32Array(buffer,0,count);const view=new DataView(buffer),out=new Float32Array(count);for(let i=0;i<count;i++)out[i]=view.getFloat32(i*4,true);return out;},'cached-full-voice-float32-pcm-decode');};
+ // Each successful read owns a fresh, exact-size ArrayBuffer.
+ read.singleUse=true;
+ return read;
 }
 root.LightForgeStemCache={create,files,readers,fullVoice,discard,prune,validKey,header,DownsampleWriter,FloatWriter,Sha256,digestFile};
 })(typeof self!=='undefined'?self:globalThis);

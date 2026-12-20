@@ -135,6 +135,16 @@ public final class AnalysisService extends Service {
         final NativeGameTask ownedGame=game;
         final String ownedJobId=jobId;
         engine=new WebView(getApplicationContext());
+        final WebView ownerView=engine;
+        final String runnerUrl="https://appassets.androidplatform.net/background/runner.html?job="+Uri.encode(ownedJobId);
+        if(ownedPassage!=null)ownedPassage.onCompletion(token->main.post(()->{
+            if(ownsEngine(ownedJobId,ownedGeneration)&&nativePassage==ownedPassage&&ownedPassage.ownsToken(token))
+                wakeStatus(ownerView,runnerUrl,token,false);
+        }));
+        if(ownedGame!=null)ownedGame.onCompletion(token->main.post(()->{
+            if(ownsEngine(ownedJobId,ownedGeneration)&&nativeGame==ownedGame&&ownedGame.ownsToken(token))
+                wakeStatus(ownerView,runnerUrl,token,true);
+        }));
         WebSettings settings=engine.getSettings();settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setSupportMultipleWindows(false);settings.setMediaPlaybackRequiresUserGesture(true);
@@ -193,8 +203,18 @@ public final class AnalysisService extends Service {
                 if(view==engine&&request.isForMainFrame())finish("failed","The background analysis engine could not load.");
             }
         });
-        engine.loadUrl("https://appassets.androidplatform.net/background/runner.html?job="+Uri.encode(jobId));
+        engine.loadUrl(runnerUrl);
         signal();
+    }
+    // This only wakes the owning document's timer. Results and errors still
+    // travel through the owner-checked status bridge, even on early wake.
+    private void wakeStatus(WebView view,String runnerUrl,String token,boolean singing){
+        if(engine!=view||!token.matches("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"))return;
+        try{
+            if(!runnerUrl.equals(view.getUrl()))return;
+            String adapter=singing?"window.LightForgeNativeGame":"window.LightForgeNativeDeux";
+            view.evaluateJavascript(adapter+"?.wake?.("+JSONObject.quote(token)+")",null);
+        }catch(RuntimeException ignored){/* Missing or retired renderer. The normal poll remains armed. */}
     }
     private boolean ownsEngine(String id,long generation){return !stopped&&id!=null&&id.equals(jobId)&&generation==engineGeneration;}
     private void handleRendererGone(WebView view,boolean crashed){

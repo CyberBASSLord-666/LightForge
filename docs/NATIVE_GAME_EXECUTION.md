@@ -29,9 +29,9 @@ remain unchanged. Its native cache profile advances to
 `native-deux-onnxruntime-android-1.25.1-v2` so older execution evidence is not
 silently reused under the changed allocation configuration.
 
-## Unreleased bounded pair execution
+## Bounded pair execution
 
-The next source update can process two adjacent, uncached, audible GAME passages
+The native adapter can process two adjacent, uncached, audible GAME passages
 with equal sample counts under one native call. Each original context retains
 its language, seed and all eight steps. Five sessions load once, the unchanged
 single-passage inference runs twice, and all engine-owned resources retire before
@@ -40,7 +40,7 @@ not a changed graph batch dimension or concatenated audio context.
 
 The planner keeps unequal first/tail contexts, silence, restored work and old
 bridges on their original path. One prepared lookahead is bounded by the existing
-16-second passage limit. The transport accepts at most two such inputs and checks
+16-second passage limit. The pair protocol accepts exactly two inputs and checks
 both ordered results before writing either per-passage checkpoint. Cancellation
 during the second passage can discard the first passage's unpublished work;
 unknown native retirement still blocks fallback and replacement execution.
@@ -50,6 +50,41 @@ lower median for the tested equal-length pair with identical unrounded notes,
 but one timing pair regressed and median peak RSS rose about 2%. Mixed-length
 pairing was slower and is excluded from automatic scheduling. Physical-device,
 whole-analysis and comparative musical-quality claims remain separate.
+
+## Four full passages on Android
+
+For a Studio job with eight available threads under the
+[device checks](ANALYSIS_CACHE_RECOVERY.md#automatic-android-performance),
+the service can also advertise `native-game-quad-v1`. A group must contain
+four consecutive, audible, uncached 16-second contexts. Each includes two
+seconds of the original recording on each side of its own 12-second core.
+A partially cached run can still use pairs or individual passages on either
+side of a gap. The planner never pads a window, splices inputs or discards
+a valid checkpoint to make a group.
+
+The bridge checks current headroom before issuing a token. An explicit
+pre-upload decline retries the original requests as two ordered pairs.
+No other response permits this retry. A group owns at most 11,289,600 input
+bytes and shares five verified model sessions across 48 graph calls. Each
+passage keeps its original seed and eight diffusion steps. The engine disposes
+of all sessions and validates all four note arrays before any result can
+reach the existing per-passage checkpoint writer. Cancellation during a group
+can leave up to four unpublished passages to repeat on resume.
+
+If six or more full contexts remain, the adapter starts with a useful pair
+to measure setup, upload, execution and retirement together. It does not
+replay audio for timing. If four contexts take at least twice as long as a
+pair, it uses smaller groups for the rest of that job. A missing or invalid
+clock also stops further four-passage groups. These measurements are local
+scheduling hints. Different passages and changing device conditions limit
+comparisons. No timing or phone identifier is stored for future decisions.
+
+The service can wake the waiting WebView immediately after completion.
+The notification carries only the active token. The original job, renderer
+generation and task must still own it, and the bridge always queries the
+native task again for a validated result. Ordinary polling covers lost
+notifications and older bridges. Only ephemeral PCM uploads skip a disk
+sync. They close before the worker reads them and cannot be resumed.
 
 ## Fallback and recovery boundaries
 

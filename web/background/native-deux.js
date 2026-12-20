@@ -2,6 +2,14 @@
 (function(root){'use strict';
  const ANALYSIS_CACHE_PROFILE='native-deux-onnxruntime-android-1.25.1-v3';
  const abortError=()=>new DOMException('Analysis cancelled','AbortError');
+ // Native completion is a hint to read status now. Older WebViews and
+ // dropped hints keep the same bounded polling fallback.
+ const waiting=new Map(),wake=token=>waiting.get(token)?.();
+ async function waitForStatus(token,ms){
+  let timer;
+  try{await new Promise(resolve=>{waiting.set(token,resolve);timer=setTimeout(resolve,ms);});}
+  finally{waiting.delete(token);if(typeof clearTimeout==='function')clearTimeout(timer);}
+ }
  function create(bridge,jobId,onCompatibility=()=>{}){
   if(!bridge||typeof bridge.nativeDeuxStart!=='function')return undefined;
   if(typeof bridge.nativeDeuxAvailability==='function'){
@@ -21,7 +29,7 @@
    const decode=raw=>{const value=JSON.parse(raw);if(value.error)throw Error(value.error);return value;};
    let value=decode(typeof bridge.nativeDeuxStartWithBudget==='function'?bridge.nativeDeuxStartWithBudget(jobId,startSample,remainingUseful):bridge.nativeDeuxStart(jobId,startSample));const token=value.token;
    if(typeof token!=='string'||!/^[a-f0-9-]{36}$/.test(token))throw Error('Invalid native passage response.');
-   const cancel=()=>{try{bridge.nativeDeuxCancel(jobId,token);}catch{}};
+   const cancel=()=>{wake(token);try{bridge.nativeDeuxCancel(jobId,token);}catch{}};
    signal?.addEventListener('abort',cancel,{once:true});
    let quickChecks=5;
    try{
@@ -40,7 +48,8 @@
      // sync finish. Subdivide just one poll interval and still require completed.
      const finishing=progress>=.995&&quickChecks>0;
      if(finishing)quickChecks--;
-     await new Promise(resolve=>setTimeout(resolve,finishing?100:500));
+     if(signal?.aborted)throw abortError();
+     await waitForStatus(token,finishing?100:500);
      if(signal?.aborted)throw abortError();
      value=decode(bridge.nativeDeuxStatus(jobId,token));
     }
@@ -52,5 +61,5 @@
   predict.analysisCacheProfile=ANALYSIS_CACHE_PROFILE;
   return predict;
  }
- root.LightForgeNativeDeux={create,analysisCacheProfile:ANALYSIS_CACHE_PROFILE};
+ root.LightForgeNativeDeux={create,wake,analysisCacheProfile:ANALYSIS_CACHE_PROFILE};
 })(window);

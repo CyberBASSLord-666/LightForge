@@ -21,3 +21,22 @@ test('stereo44100 preserves float channels and silences non-finite samples',asyn
 test('stereo44100 duplicates mono and uses the first two channels of multichannel PCM',async()=>{const mono=await reader(wav({channels:1,values:[[8192],[-16384]]})),m=await mono.stereo44100(0,2);assert.deepEqual(m[0],m[1]);const surround=await reader(wav({channels:6,values:[[8192,-16384,1000,2000,3000,4000]]})),s=await surround.stereo44100(0,1);assert.equal(s[0][0],.25);assert.equal(s[1][0],-.5);});
 test('negative and out-of-track stereo reads zero-pad exactly without moving audible samples',async()=>{const b=wav({values:[[8192,-16384],[16384,-8192]]});b.writeInt16LE(4096,b.length-4);b.writeInt16LE(-4096,b.length-2);const r=await reader(b),start=await r.stereo44100(-2,5),end=await r.stereo44100(44099,4);assert.deepEqual(Array.from(start[0]),[0,0,.25,.5,0]);assert.deepEqual(Array.from(start[1]),[0,0,-.5,-.25,0]);assert.deepEqual(Array.from(end[0]),[.125,0,0,0]);assert.deepEqual(Array.from(end[1]),[-.125,0,0,0]);assert.ok((await r.stereo44100(-100,3)).every(a=>a.every(x=>x===0)));assert.ok((await r.stereo44100(999999,3)).every(a=>a.every(x=>x===0)));});
 test('stereo input validates limits, rejects wrong sample rates and detects truncated transfers',async()=>{const r=await reader(wav());for(const [start,count]of [[.5,2],[0,-1],[0,Infinity],[0,44100*40+1]])await assert.rejects(r.stereo44100(start,count),/Invalid stereo/);assert.equal((await r.stereo44100(0,0))[0].length,0);const proxy=await reader(wav({rate:22050}));await assert.rejects(proxy.stereo44100(0,10),/original 44.1/);r.bytes=async()=>new ArrayBuffer(3);await assert.rejects(r.stereo44100(0,3),/incomplete/);const truncated=wav().subarray(0,100);await assert.rejects(reader(truncated),/incomplete/);});
+test('native and streaming stem verification agree on odd sizes, fallback and cancellation',async()=>{
+ const api=globalThis.LightForgeStemCache,bytes=Uint8Array.from({length:1024*1024+27},(_,i)=>i*73);
+ const expected=require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+ let native=0,streamed=0;
+ const file={size:bytes.length,async arrayBuffer(){native++;return bytes.buffer;},slice(a,b){streamed++;return new Blob([bytes.subarray(a,b)]);}};
+ assert.equal(await api.digestFile(file,undefined,true),expected);assert.equal(native,1);assert.equal(streamed,0);
+ assert.equal(await api.digestFile(file),expected);assert.equal(streamed,2);
+ assert.equal(await api.digestFile({...file,arrayBuffer:async()=>{throw Error('memory pressure');}},null,true),expected);
+ assert.equal(streamed,4);
+ const controller=new AbortController();controller.abort();
+ await assert.rejects(api.digestFile(file,controller.signal,true),{name:'AbortError'});
+ await assert.rejects(api.digestFile({...file,size:32*1024*1024+1,slice(){throw Error('streaming');}},null,true),/streaming/);
+ assert.equal(native,1);
+});
+test('four adjacent FIR sums retain the per-sample reference order across invalid and signed zero inputs',async()=>{
+ const pcm=pcmFixture(5871);pcm[320]=NaN;pcm[807]=Infinity;pcm.fill(-0,1600,2100);
+ const {bytes}=await write(pcm,[41,1,1248,302,97]);
+ assert.deepEqual(bytes,expected(pcm));
+});

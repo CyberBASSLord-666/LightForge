@@ -405,6 +405,50 @@ test('exact repeats skip one native model pass, save every checkpoint and preser
  assert.equal((await run()).restoredPassages,4);assert.deepEqual(probes,[]);assert.deepEqual(calls,[]);
 });
 
+test('an interrupted Studio run reuses a verified earlier passage for a missing exact repeat',async()=>{
+ const {run,calls,budgets,records,probes}=loopFixture();
+ await assert.rejects(run(()=>{},p=>{if(p.checkpointSaved&&p.passagesCompleted===2)throw Error('Interrupted');}),/Interrupted/);
+ assert.equal(records.size,2);calls.length=budgets.length=probes.length=0;
+ const result=await run(chunk=>{
+  for(const role of ['vocals','accompaniment'])assert.deepEqual(chunk[role],new Float32Array(chunk[role].length).fill(257/32768));
+ });
+ assert.equal(result.restoredPassages,3);assert.equal(records.size,4);
+ assert.deepEqual(calls,[3*STRIDE-HALO]);assert.deepEqual(budgets,[1]);
+ for(const index of [1,2])assert.equal(probes.filter(([start,,,mode])=>mode==='window'&&start===index*STRIDE-HALO).length,1);
+ probes.length=calls.length=0;
+ assert.equal((await run()).restoredPassages,4);assert.deepEqual(probes,[]);assert.deepEqual(calls,[]);
+});
+
+test('restored native donors require pinned stereo, both halos and a valid checkpoint at use',async()=>{
+ for(const fault of ['mutable','different-halo','missing','corrupt','fenced']){
+  const {run,raw,read,records,options,calls,probes}=loopFixture(),donor='deux-'+STRIDE;
+  if(fault==='different-halo')raw[(2*STRIDE-HALO+SAMPLES)*4-2]^=1;
+  if(fault==='mutable')read.immutableSource=false;
+  records.set(donor,await read(STRIDE-HALO,SAMPLES));
+  let reads=0;
+  options.checkpoint.readFloats=async key=>{
+   const saved=records.get(key);
+   if(key===donor&&++reads===3){
+    // The first two reads cover preflight and restoration of the donor's
+    // own position. Reuse must verify the checkpoint again at the target.
+    if(fault==='missing')return null;
+    if(fault==='corrupt'){const invalid=saved[1].slice();invalid[SAMPLES-1]=NaN;return [saved[0],invalid];}
+    if(fault==='fenced')throw Error('Analysis work was invalidated');
+   }
+   return saved;
+  };
+  if(fault==='fenced'){
+   await assert.rejects(run(),/invalidated/);
+   assert.equal(records.has('deux-'+2*STRIDE),false);assert.deepEqual(calls,[-HALO]);
+  }else{
+   const result=await run();
+   assert.equal(result.restoredPassages,1,fault);assert.deepEqual(calls,[-HALO,2*STRIDE-HALO,3*STRIDE-HALO]);
+   assert.equal(records.size,4);assert.equal(reads,['missing','corrupt'].includes(fault)?3:2);
+   if(fault==='mutable')assert.deepEqual(probes,[]);
+  }
+ }
+});
+
 test('a one-bit difference at the last right-channel halo sample prevents reuse despite equal prefixes',async()=>{
  const {run,raw,calls,budgets,probes}=loopFixture();
  raw[(2*STRIDE-HALO+SAMPLES)*4-2]^=1;

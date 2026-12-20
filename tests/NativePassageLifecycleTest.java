@@ -55,7 +55,9 @@ public final class NativePassageLifecycleTest {
     private static void closeRunningAndReplace()throws Exception{
         NativeDeux.reset();NativeDeux.blockRetirement=true;
         Context context=context("active-start");NativePassageTask task=task(context);
-        task.start(0);
+        BlockingQueue<String> wakes=new LinkedBlockingQueue<>();
+        task.onCompletion(wakes::add);
+        String oldToken=new JSONObject(task.start(0)).getString("token");
         try{
             require(NativeDeux.runEntered.await(5,TimeUnit.SECONDS),"native boundary did not start");
             require(((NativeRuntimeGuard)field(task,"runtimeGuard")).state()!=null,"active native work lacks execution lease");
@@ -69,18 +71,27 @@ public final class NativePassageLifecycleTest {
             require(((File)field(task,"output")).exists(),"controlled cleanup boundary was not exercised");
         }finally{NativeDeux.runAllowed.countDown();NativeDeux.retirementAllowed.countDown();task.close();}
         retired(task);require(NativeDeux.liveResources.get()==0,"native resources survived retirement");
+        require(wakes.isEmpty()&&!task.ownsToken(oldToken),"closed task woke an abandoned document");
 
         // A same-job replacement reuses its directory. Old idempotent close
         // must not remove output produced by the replacement after retirement.
         NativeDeux.blockRetirement=false;NativePassageTask replacement=task(context);
+        replacement.onCompletion(token->{
+            wakes.add(Thread.holdsLock(replacement)?"locked":token);
+            throw new IllegalStateException("WebView unavailable");
+        });
         String token=new JSONObject(replacement.start(0)).getString("token");
         try{
+            require(token.equals(wakes.poll(5,TimeUnit.SECONDS)),"current token wakes outside the bridge monitor");
+            require(replacement.ownsToken(token)&&!replacement.ownsToken(oldToken),"only the current token is live");
             long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
             while("running".equals(new JSONObject(replacement.status(token)).getString("state"))&&System.nanoTime()<deadline)Thread.sleep(5);
             require("completed".equals(new JSONObject(replacement.status(token)).getString("state")),"replacement did not complete");
             File result=replacement.result(token);task.close();
             require(result.isFile()&&result.length()==573300L*2*4,"retired task removed replacement output");
             require(NativeDeux.maxActive.get()==1,"native execution overlapped across replacement");
+            replacement.releaseIdle();
+            require(!replacement.ownsToken(token),"retired token could wake a later passage");
         }finally{replacement.close();}
         retired(replacement);require(NativeDeux.liveResources.get()==0,"replacement native resources leaked");
     }

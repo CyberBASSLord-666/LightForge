@@ -366,6 +366,86 @@ test('shared Studio restores only checksummed stems with the correct opaque sour
  }
 });
 
+async function repairStudio({edit=()=>{},corruptVoice=false,afterCommit,interrupt=false,native=true}={}){
+ const {disk,store,stems}=loadStore(),work=await store.open(key,{sourceId:key});
+ const cacheKey='stem-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',options={workId:other,studioWorkId:key,cacheKey,supportsNativeDeux:native,supportsNativeGame:native};
+ const config=require('../web/analysis/models/features.json'),samples=44101;
+ const model={modelId:'deux',modelSha256:other,runtime:native?'onnxruntime-android-cpu':'onnxruntime-web-wasm'};
+ const chunk={sampleRate:44100,startSample:0,vocals:new Float32Array(samples).fill(.25),accompaniment:new Float32Array(samples).fill(-.125)};
+ const original=await stems.create(cacheKey,samples,config,key);await original.append(chunk);
+ const meta=await original.finish();meta.createdAt=1;
+ const saved={separation:{...model},stemCache:meta},notes=[{start:.1,end:.8,midi:60}];
+ const voice={studioRevision:webcrypto.randomUUID(),vocals:{model:{id:'classifier'},warnings:[],phrases:[],accents:[],notes,transcription:{model:'game',notes}}};
+ if(native)voice.vocals.transcription.runtime='onnxruntime-android-cpu';
+ edit(saved,voice);
+ await work.write('separation',saved);await work.write('voice',voice);
+ for(const name of ['voice-classifier','game-0-0','bass','vocal-semantics','recurrence'])await work.write(name,{old:true});
+ if(corruptVoice)(await disk.file('lightforge-analysis-v1',key,'voice.json')).data[10]^=1;
+ await stems.discard(cacheKey); // Evict only the audition audio, retaining analysis checkpoints.
+ let worker;
+ const h=workerHarness({configureCapabilities(ctx){
+  worker=ctx;vm.runInContext(source('game.js'),ctx);
+  ctx.LightForgeAnalysisStore=store;ctx.LightForgeStemCache=stems;
+  ctx.LightForgeWavReader=class{constructor(){this.samples=samples;this.duration=samples/44100;}async open(){}};
+  ctx.fetch=async url=>({json:async()=>String(url).endsWith('features.json')?config:{precision:{}}});
+  ctx.LightForgeDeux.create=async()=>({async release(){},async process(read,total,append){
+   await append(chunk);
+   if(interrupt)throw new DOMException('Cancelled','AbortError');
+   return model;
+  }});
+  if(afterCommit){
+   const fullVoice=stems.fullVoice;
+   stems.fullVoice=async meta=>{
+    assert.ok(await work.read('separation'));assert.equal(await work.read('voice'),null);
+    await afterCommit({work,disk,cacheKey});
+    return fullVoice(meta);
+   };
+  }
+ }});
+ await h.run(options);
+ const result=h.messages.at(-1);
+ return {result,voice,work,async restore(){
+  await worker.onmessage({data:{stage:'voice',options,value:{...result.value,bpm:147}}});
+  return h.messages.at(-1);
+ }};
+}
+for(const native of [true,false])test('Studio repairs evicted stems and restores the verified '+(native?'Android':'WASM')+' voice under a new revision',async()=>{
+ const {work,result,voice,restore}=await repairStudio({native});
+ assert.equal(result.type,'result');assert.equal(result.value.stemCache.fullSamples,44101);
+ const saved=await work.read('voice');assert.ok(saved?.studioRevision);assert.notEqual(saved.studioRevision,voice.studioRevision);
+ assert.deepEqual(structuredClone(saved.vocals),voice.vocals);
+ for(const name of ['voice-classifier','game-0-0','bass','vocal-semantics','recurrence'])assert.equal(await work.read(name),null);
+ const hit=await restore();assert.equal(hit.restored,true);assert.equal(hit.value.bpm,147);
+ assert.equal(hit.value.studioRevision,saved.studioRevision);assert.deepEqual(structuredClone(hit.value.vocals),voice.vocals);
+});
+test('Studio never carries voice through changed inputs, model, execution, corrupt notes or a corrupt checkpoint',async()=>{
+ const edits=[
+  saved=>saved.stemCache.version=1,saved=>saved.stemCache.key='wrong',saved=>saved.stemCache.sourceId=other,
+  saved=>saved.stemCache.samples--,saved=>saved.stemCache.fullSamples--,saved=>saved.stemCache.duration-=1/44100,
+  saved=>saved.stemCache.sampleRate=44100,saved=>saved.separation.modelSha256=key,
+  saved=>saved.separation.runtime='onnxruntime-web-wasm',(_,v)=>delete v.vocals.transcription.runtime,
+  (_,v)=>delete v.studioRevision,(_,v)=>v.vocals.transcription.notes=[{start:0,end:.4,midi:128}],
+  (_,v)=>v.vocals.notes=[{start:0,end:2,midi:60}],saved=>delete saved.stemCache.files['voice-full.wav'],
+  saved=>saved.stemCache.files['vocals.wav'].bytes++,
+  ...['accompaniment.wav','vocals.wav','voice-full.wav'].map(name=>saved=>saved.stemCache.files[name].sha256=key)
+ ];
+ for(const scenario of [...edits.map(edit=>({edit})),{corruptVoice:true}]){
+  const {work,result}=await repairStudio(scenario);
+  assert.equal(result.type,'result');assert.ok(await work.read('separation'));
+  assert.equal(await work.read('voice'),null,String(scenario.edit||'corrupt checkpoint'));
+ }
+});
+test('interruption, a damaged replacement WAV or an intervening voice fence blocks Studio repair',async()=>{
+ const aborted=await repairStudio({interrupt:true});
+ assert.equal(aborted.result.type,'error');assert.equal(await aborted.work.read('separation'),null);assert.equal(await aborted.work.read('voice'),null);
+ const damaged=await repairStudio({afterCommit:async({disk,cacheKey})=>{
+  (await disk.file('lightforge-stems-v1',cacheKey,'accompaniment.wav')).data[99]^=1;
+ }});
+ assert.match(damaged.result.message,/integrity/);assert.equal(await damaged.work.read('voice'),null);
+ const fenced=await repairStudio({afterCommit:({work})=>work.invalidate(['voice'])});
+ assert.equal(fenced.result.code,'analysis-cache-stale');assert.equal(await fenced.work.read('voice'),null);
+});
+
 test('Studio uses eight WASM threads only with positive desktop capacity and isolation signals',async()=>{
  const desktop={hardwareConcurrency:9,userAgentData:{mobile:false},deviceMemory:8};
  for(const [navigator,isolated,expected] of [[desktop,true,8],[desktop,false,1],[{...desktop,hardwareConcurrency:8},true,4],

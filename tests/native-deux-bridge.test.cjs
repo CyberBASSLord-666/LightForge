@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const token='12345678-1234-1234-1234-123456789abc';
-function load(timer=callback=>setTimeout(callback,0)){const window={};vm.runInNewContext(fs.readFileSync(require.resolve('../web/background/native-deux.js'),'utf8'),{window,DOMException,setTimeout:timer});return window.LightForgeNativeDeux;}
+function load(timer=callback=>setTimeout(callback,0),clear=clearTimeout){const window={};vm.runInNewContext(fs.readFileSync(require.resolve('../web/background/native-deux.js'),'utf8'),{window,DOMException,setTimeout:timer,clearTimeout:clear});return window.LightForgeNativeDeux;}
 function bridge(states){const calls=[];return{calls,nativeDeuxStart(id,start){calls.push(['start',id,start]);return JSON.stringify({token,state:'running',progress:0});},nativeDeuxStatus(id,t){calls.push(['status',id,t]);return JSON.stringify({token,...states.shift()});},nativeDeuxCancel(id,t){calls.push(['cancel',id,t]);}};}
 test('native bridge exposes only complete audio from the matching private passage',async()=>{
  const url='https://appassets.androidplatform.net/background/native/'+token+'.bin',b=bridge([{state:'running',progress:.5,message:'Following voice'},{state:'completed',progress:1,url}]),progress=[];
@@ -54,4 +54,27 @@ test('Deux abort during the final wait prevents the next status read',async()=>{
  await assert.rejects(predict(0,controller.signal),{name:'AbortError'});
  assert.equal(b.calls.filter(([action])=>action==='status').length,1);
  assert.ok(b.calls.some(([action])=>action==='cancel'));
+});
+test('Only a matching Deux wake polls early and it cannot supply the result',async()=>{
+ const url='https://appassets.androidplatform.net/background/native/'+token+'.bin';
+ const b=bridge([{state:'running',progress:1},{state:'completed',url}]);
+ const timers=[],cleared=[],api=load((fn,ms)=>timers.push({fn,ms}),id=>cleared.push(id));
+ const waiting=api.create(b,'job')(0);
+ api.wake('stale');await new Promise(setImmediate);
+ assert.equal(b.calls.length,1);
+ api.wake(token);api.wake(token);await new Promise(setImmediate);
+ assert.equal(b.calls.length,2);
+ assert.deepEqual(cleared,[1]);
+ assert.deepEqual(timers.map(t=>t.ms),[500,100]);
+ // A lost notification still uses the original bounded timer.
+ timers[1].fn();assert.equal((await waiting).url,url);
+ api.wake(token);assert.deepEqual(cleared,[1,2]);
+ assert.deepEqual(b.calls.map(call=>call[0]),['start','status','status']);
+});
+test('A cancelled Deux wake never polls its retired token',async()=>{
+ const controller=new AbortController(),b=bridge([]),api=load(()=>1,()=>{});
+ const waiting=api.create(b,'job')(0,controller.signal);
+ controller.abort();api.wake(token);
+ await assert.rejects(waiting,{name:'AbortError'});
+ assert.equal(b.calls.some(([name])=>name==='status'),false);
 });

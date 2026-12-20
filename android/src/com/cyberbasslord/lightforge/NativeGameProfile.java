@@ -40,7 +40,7 @@ final class NativeGameProfile {
     void addInference(String graph,Stamp stamp){addGraph(inference,graphRun,graph,stamp);}
     void cache(boolean hit){if(snapshot==null){cacheObserved=true;if(hit)cacheHits++;else cacheMisses++;}}
     void batchPassages(int count){
-        if(count<1||count>2)throw new IllegalArgumentException("Invalid GAME passage count.");
+        if(count!=1&&count!=2&&count!=4)throw new IllegalArgumentException("Invalid GAME passage count.");
         if(snapshot==null)batchPassages=count;
     }
     private void add(Metric metric,Stamp stamp){if(snapshot==null)metric.add(elapsed(stamp));}

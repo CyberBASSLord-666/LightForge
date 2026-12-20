@@ -13,7 +13,7 @@ import java.security.MessageDigest;
 import java.util.*;
 
 /**
- * One or two independent bounded passages through the original float32 GAME
+ * One, two or four independent bounded passages through the original float32 GAME
  * graphs and eight steps, with no JNI resources retained between calls.
  * No normalization, rounding, quantization, graph specialization or context change.
  * The caller owns the process-wide inference gate and durable native crash lease.
@@ -125,7 +125,7 @@ public final class NativeGame implements AutoCloseable {
                 cancellation,profile).getJSONArray(0);
     }
 
-    /** Two independent original passages, sharing setup only while this call runs. */
+    /** A pair or four full-size contexts, sharing setup only while this call runs. */
     public synchronized JSONArray predictBatch(float[][] pcm,int[] languages,long[] seeds,
             Listener listener,Cancellation cancellation) throws Exception {
         return predictBatch(pcm,languages,seeds,listener,cancellation,new NativeGameProfile(inferenceThreads()));
@@ -133,8 +133,9 @@ public final class NativeGame implements AutoCloseable {
 
     synchronized JSONArray predictBatch(float[][] pcm,int[] languages,long[] seeds,Listener listener,
             Cancellation cancellation,NativeGameProfile profile) throws Exception {
-        if(pcm==null || languages==null || seeds==null || pcm.length!=2 || languages.length!=2 || seeds.length!=2)
-            throw new IOException("Expected exactly two independent singing passages.");
+        if(pcm==null || languages==null || seeds==null || (pcm.length!=2 && pcm.length!=4) ||
+                languages.length!=pcm.length || seeds.length!=pcm.length)
+            throw new IOException("Expected two singing passages or four full-size passages.");
         return predictPassages(pcm,languages,seeds,listener,cancellation,profile);
     }
 
@@ -145,7 +146,12 @@ public final class NativeGame implements AutoCloseable {
         // Each infer call still receives its own complete, unchanged PCM context.
         float[][] inputs=pcm.clone(),samples=new float[inputs.length][];
         int[] languageSnapshot=languages.clone();long[] seedSnapshot=seeds.clone();
-        for(int i=0;i<inputs.length;i++){check(cancellation);samples[i]=validatedPcm(inputs[i],languageSnapshot[i],seedSnapshot[i]);}
+        for(int i=0;i<inputs.length;i++){
+            check(cancellation);
+            if(inputs.length==4 && (inputs[i]==null || inputs[i].length!=MAX_SAMPLES))
+                throw new IOException("Four singing passages must each contain exactly 16 seconds.");
+            samples[i]=validatedPcm(inputs[i],languageSnapshot[i],seedSnapshot[i]);
+        }
         profile.batchPassages(samples.length);
         synchronized(lifecycle){check(cancellation);running=true;activeProfile=profile;}
         Throwable failure=null;

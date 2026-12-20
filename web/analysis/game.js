@@ -4,7 +4,7 @@
  * Output is estimated dominant sung notes, never lyrics or calibrated certainty.
  */
 (function(root){'use strict';
-const RATE=44100,CORE=12,HALO=2,STEPS=8;
+const RATE=44100,CORE=12,HALO=2,STEPS=8,FULL_SAMPLES=RATE*(CORE+2*HALO);
 const round=n=>Math.round(n*1000)/1000;
 function noise(length,seed){const out=new Float32Array(length);let x=seed>>>0;for(let i=0;i<length;i++){x^=x<<13;x^=x>>>17;x^=x<<5;out[i]=((x>>>0)+.5)/4294967296;}return out;}
 function free(out){if(out)for(const t of Object.values(out))t.dispose?.();}
@@ -14,6 +14,12 @@ function validNotes(notes,samples){
  return true;
 }
 function nativeFailure(cause){if(cause?.name==='AbortError'||cause?.code==='native-game-fallback'||cause?.code==='native-game-retirement-pending'||cause?.code==='native-game-fence-failed')return cause;const error=new Error('Native singing transcription requested a verified WASM restart.');error.code='native-game-fallback';return error;}
+function nativeSamples(pcm,language,seed){
+ if(!(pcm instanceof Float32Array)||pcm.length<1||pcm.length>FULL_SAMPLES||![0,1,2,3,4].includes(language)||!Number.isInteger(seed)||seed<0||seed>0xffffffff)throw nativeFailure();
+ const samples=pcm.length;
+ for(let i=0;i<samples;i++)if(!Number.isFinite(pcm[i]))throw nativeFailure();
+ return samples;
+}
 async function create({ort,baseUrl,onProgress=()=>{},checkpoint,telemetry,nativeInfer}){
  // These disjoint spans measure local work only; native bridge waits are not model inference.
  const timed=(name,fn)=>telemetry?.measure?telemetry.measure('performance.'+name,fn,{component:'game'}):fn();
@@ -33,11 +39,12 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,telemetry,native
  async function infer(pcm,language,seed,onStep=()=>{}){
   if(released)throw Error('Singing transcription is closed.');
   if(native){
-   if(!(pcm instanceof Float32Array)||pcm.length<1||pcm.length>RATE*(CORE+2*HALO)||![0,1,2,3,4].includes(language)||!Number.isInteger(seed)||seed<0||seed>0xffffffff||!pcm.every(Number.isFinite))throw nativeFailure();
+   // The bridge can transfer ownership of this PCM and detach its buffer.
+   const samples=nativeSamples(pcm,language,seed);
    try{
     // Bridge transport/session waits are not graph-inference measurements.
     const invoke=()=>nativeInfer(pcm,language,seed,onStep),notes=await (telemetry?.measureAsync?telemetry.measureAsync('native.game.wait',invoke,{component:'game',runtime:'onnxruntime-android-cpu'}):invoke());
-    if(!validNotes(notes,pcm.length))throw nativeFailure();
+    if(!validNotes(notes,samples))throw nativeFailure();
     return notes.map(n=>({start:n.start,end:n.end,midi:n.midi}));
    }catch(error){throw nativeFailure(error);}
   }
@@ -59,29 +66,50 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,telemetry,native
    onStep(1);return result;
   }finally{free(encoded);free(known);free(previous);free(timing);free(estimated);owned.forEach(t=>t.dispose());}
  }
- async function inferBatch(requests,onStep=()=>{}){
+ async function inferGroup(requests,size,onStep){
   if(released)throw Error('Singing transcription is closed.');
-  const validRequest=request=>request&&request.pcm instanceof Float32Array&&request.pcm.length>=1&&request.pcm.length<=RATE*(CORE+2*HALO)&&[0,1,2,3,4].includes(request.language)&&Number.isInteger(request.seed)&&request.seed>=0&&request.seed<=0xffffffff&&request.pcm.every(Number.isFinite);
-  if(!native||typeof nativeInfer.batch!=='function'||!Array.isArray(requests)||requests.length!==2||!validRequest(requests[0])||!validRequest(requests[1]))throw nativeFailure();
+  const method=size===4?'quad':'batch';
+  if(!native||typeof nativeInfer[method]!=='function'||!Array.isArray(requests)||requests.length!==size)throw nativeFailure();
+  // Check every slot, including holes, and retain the clocks before transfer.
+  const lengths=[];
+  for(let i=0;i<size;i++){
+   const request=requests[i];
+   if(!request)throw nativeFailure();
+   const samples=nativeSamples(request.pcm,request.language,request.seed);
+   if(size===4&&samples!==FULL_SAMPLES)throw nativeFailure();
+   lengths.push(samples);
+  }
   try{
-   const invoke=()=>nativeInfer.batch(requests,onStep),notes=await (telemetry?.measureAsync?telemetry.measureAsync('native.game.wait',invoke,{component:'game',runtime:'onnxruntime-android-cpu',passages:2}):invoke());
-   // Reject the complete pair before either result can enter a checkpoint.
-   if(!Array.isArray(notes)||notes.length!==2||!validNotes(notes[0],requests[0].pcm.length)||!validNotes(notes[1],requests[1].pcm.length))throw nativeFailure();
+   const invoke=()=>nativeInfer[method](requests,onStep),notes=await (telemetry?.measureAsync?telemetry.measureAsync('native.game.wait',invoke,{component:'game',runtime:'onnxruntime-android-cpu',passages:size}):invoke());
+   // A malformed member invalidates the whole native response before any write.
+   if(!Array.isArray(notes)||notes.length!==size)throw nativeFailure();
+   for(let i=0;i<size;i++)if(!validNotes(notes[i],lengths[i]))throw nativeFailure();
    return notes.map(passage=>passage.map(note=>({start:note.start,end:note.end,midi:note.midi})));
   }catch(error){throw nativeFailure(error);}
  }
+ const inferBatch=(requests,onStep=()=>{})=>inferGroup(requests,2,onStep);
  return {manifest,infer,inferBatch,async process(read,total,{language=0,onProgress=()=>{}}={}){
   if(released)throw Error('Singing transcription is closed.');
   if(![0,1,2,3,4].includes(language)||!Number.isSafeInteger(total)||total<1||total>RATE*14401)throw Error('Invalid transcription request.');
   const notifyProgress=onProgress;let reportedProgress=0;
   onProgress=(value,info)=>{if(Number.isFinite(value)){reportedProgress=Math.max(reportedProgress,Math.max(0,Math.min(1,value)));notifyProgress(reportedProgress,info);}};
   const notes=[],duration=total/RATE,chunks=Math.ceil(duration/CORE),prepared=new Map();let restoredPassages=0;
-  const canBatch=native&&typeof nativeInfer.batch==='function';
+  const canBatch=native&&typeof nativeInfer.batch==='function',canQuad=native&&typeof nativeInfer.quad==='function';
+  // Compare only useful 16 s work in this job, without replaying any PCM.
+  // A group spans four independent calls. If it no longer beats two pairs,
+  // let the remaining passages use smaller groups and checkpoint sooner.
+  const adaptive=canQuad&&canBatch&&typeof nativeInfer.groupTime==='function';
+  const stamp=()=>{try{const t=nativeInfer.groupTime();return Number.isFinite(t)&&t>=0?t:null;}catch{return null;}};
+  let pairMs=null,backOff=false;
   async function prepare(index){
-   if(prepared.has(index))return prepared.get(index);
+   const pending=prepared.get(index);
+   if(pending?.inferred)return pending;
+   // A prospective group may have stopped at a cache hit or silence. Recheck
+   // any unused entry after the intervening native work. Keep only owned PCM.
    const coreStart=index*CORE,coreEnd=Math.min(duration,coreStart+CORE),start=Math.max(0,coreStart-HALO),end=Math.min(duration,coreEnd+HALO),first=Math.round(start*RATE),last=Math.min(total,Math.round(end*RATE)),key='game-'+language+'-'+index,stored=await checkpoint?.read(key);
    const restored=!!(stored&&stored.model===manifest.id&&stored.steps===STEPS&&stored.first===first&&stored.last===last&&(stored.execution||'wasm-v1')===execution&&validNotes(stored.notes,last-first));
-   const item={coreStart,coreEnd,start,first,last,key,restored,candidates:restored?stored.notes:null,inferred:false};prepared.set(index,item);return item;
+   if(!restored&&pending?.pcm)return pending;
+   return {coreStart,coreEnd,start,first,last,key,restored,candidates:restored?stored.notes:null,inferred:false};
   }
   async function readPassage(item){
    if(item.pcm)return;
@@ -96,22 +124,38 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,telemetry,native
    else{
     if(!item.inferred){
      await readPassage(item);
-     if(canBatch&&item.peak>1e-5&&i+1<chunks){
-      const next=await prepare(i+1);
-      // Session reuse across different dynamic shapes can cost more than a
-      // fresh engine. Pair only the same original passage geometry.
-      if(next.restored||next.last-next.first!==last-first){
-       // A cache hit or geometry-only peek is not owned work. Re-read its
-       // checkpoint at use after the current, potentially long native call.
-       prepared.delete(i+1);
-      }else{
-       await readPassage(next);
-       if(next.peak>1e-5){
-        let pairProgress=0;
-        const paired=await inferBatch([{pcm:item.pcm,language,seed:(2025+i*104729)>>>0},{pcm:next.pcm,language,seed:(2025+(i+1)*104729)>>>0}],p=>{if(Number.isFinite(p)){pairProgress=Math.max(pairProgress,Math.max(0,Math.min(1,p)));onProgress((i+pairProgress*2)/chunks,{passageIndex:i+1+(pairProgress>=.5?1:0),passageCount:chunks,passagesCompleted:i,restoredPassages});}});
-        item.candidates=paired[0];next.candidates=paired[1];item.inferred=next.inferred=true;item.pcm=next.pcm=null;
-       }
+     // Four adjacent cores must each have both original two-second halos.
+     // Equal-length pairs retain the existing rule, including short tracks.
+     const interiors=Math.floor((total-HALO*RATE)/(CORE*RATE))-i;
+     const control=adaptive&&pairMs===null&&interiors>=6;
+     const fullQuad=canQuad&&!backOff&&!control&&i>0&&last-first===FULL_SAMPLES&&interiors>=4;
+     const limit=fullQuad?4:canBatch?2:1,group=[item];
+     if(item.peak>1e-5)for(let offset=1;offset<limit&&i+offset<chunks;offset++){
+      const next=await prepare(i+offset);
+      if(next.restored||next.last-next.first!==last-first)break;
+      await readPassage(next);prepared.set(i+offset,next);
+      if(next.peak<=1e-5)break;
+      group.push(next);
+     }
+     const size=group.length===4?4:canBatch&&group.length>=2?2:1;
+     if(size>1){
+      const requests=group.slice(0,size).map((entry,offset)=>({pcm:entry.pcm,language,seed:(2025+(i+offset)*104729)>>>0}));
+      const measure=adaptive&&!backOff&&last-first===FULL_SAMPLES;
+      const before=measure?stamp():null;
+      let fraction=0;
+      const results=await inferGroup(requests,size,p=>{
+       if(!Number.isFinite(p))return;
+       fraction=Math.max(fraction,Math.min(1,p));
+       const offset=Math.min(size-1,Math.floor(fraction*size));
+       onProgress((i+fraction*size)/chunks,{passageIndex:i+1+offset,passageCount:chunks,passagesCompleted:i,restoredPassages});
+      });
+      if(measure){
+       const after=stamp();
+       if(before===null||after===null||after<=before)backOff=true;
+       else if(size===2)pairMs=after-before;
+       else if(pairMs!==null&&after-before>=2*pairMs)backOff=true;
       }
+      for(let j=0;j<size;j++){group[j].candidates=results[j];group[j].inferred=true;group[j].pcm=null;}
      }
      if(!item.inferred){item.candidates=item.peak>1e-5?await infer(item.pcm,language,(2025+i*104729)>>>0,p=>onProgress((i+p)/chunks,{passageIndex:i+1,passageCount:chunks,passagesCompleted:i,restoredPassages})):[];item.pcm=null;}
     }

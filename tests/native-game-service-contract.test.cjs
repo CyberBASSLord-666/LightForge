@@ -8,6 +8,20 @@ const path=require('node:path');
 // runtime cancellation/retirement; these assertions do not execute JNI.
 const service=fs.readFileSync(process.env.LIGHTFORGE_SERVICE_SOURCE||path.join(__dirname,'..','android/src/com/cyberbasslord/lightforge/AnalysisService.java'),'utf8');
 
+test('terminal wakes are limited to the owning task, generation, private runner and token',()=>{
+ for(const [task,owned,singing] of [['nativePassage','ownedPassage',false],['nativeGame','ownedGame',true]]){
+  const offset=service.indexOf(owned+'.onCompletion(token->main.post(');
+  assert.ok(offset>=0);
+  const delivery=service.slice(offset,service.indexOf('}));',offset));
+  assert.ok(delivery.includes('ownsEngine(ownedJobId,ownedGeneration)&&'+task+'=='+owned+'&&'+owned+'.ownsToken(token)'));
+  assert.ok(delivery.includes('wakeStatus(ownerView,runnerUrl,token,'+singing+')'));
+ }
+ const wake=service.slice(service.indexOf('private void wakeStatus('),service.indexOf('private boolean ownsEngine('));
+ assert.ok(wake.includes('engine!=view')&&wake.includes('!runnerUrl.equals(view.getUrl())'));
+ assert.ok(wake.includes('JSONObject.quote(token)')&&wake.includes('token.matches('));
+ assert.ok(wake.includes('?.wake?.('));
+});
+
 test('unknown native retirement blocks all new engines including frozen WASM jobs',()=>{
  const start=service.slice(service.indexOf('private void startEngine('),service.indexOf('private boolean ownsEngine('));
  const guard=start.indexOf('if(!NativeGameTask.runtimeRetirementConfirmed())');

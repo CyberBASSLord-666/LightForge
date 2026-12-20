@@ -128,6 +128,27 @@ boost requires every window in that worker to have a checked shape, because
 its WebAssembly thread pool persists until the end of the stage. The
 additional pair of browser workers stays desktop-only.
 
+On eligible Android jobs the [singing adapter](NATIVE_GAME_EXECUTION.md#four-full-passages-on-android)
+can reuse a single set of five model sessions for four consecutive interior
+passages. Short endings, silence and restored passages keep their original
+boundaries. The native service can wake the WebView as soon as a passage
+finishes. The WebView still requests status and verifies the result.
+
+On resume, an earlier verified Studio checkpoint can supply an identical
+missing passage. Source matching includes all 13 seconds of both channels.
+The worker reopens the donor through the active checkpoint store after
+matching, so damaged or obsolete data cannot supply a result. A complete
+checkpoint set needs no extra source reads for repeat detection.
+
+If the OS removes cached WAVs, the worker can retain completed voice results
+only within the same Studio identity. It verifies the rebuilt WAVs on disk,
+compares all three SHA-256 digests, byte lengths, sample clocks, model and
+runtime, then publishes a fresh voice revision. Other dependent records
+are rebuilt. A changed file or an intervening invalidation prevents sharing.
+When Android has ample memory, the browser can hash one file of up to 32 MiB
+at a time with Web Crypto. Larger files and constrained devices use the
+incremental verifier. Stem writes drain all three streams before advancing.
+
 ## Atomic checkpoints and resume
 
 Each JSON or float checkpoint is written through an OPFS writable stream and is

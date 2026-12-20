@@ -264,7 +264,7 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,te
   // Retain only one classification and at most one donor key per passage.
   // The native preflight can check exact repeats only on pinned project audio.
   let probe=canReuse&&read.immutableSource===true&&typeof read.pcm16WindowProbe==='function';
-  const prefixes=new Map(),digests=new Map(),donors=[];
+  const prefixes=new Map(),digests=new Map(),donors=[],restored=[];
   async function identify(start){
    if(closed)throw Error('Studio separation is closed.');
    if(!probe)return;
@@ -282,7 +282,9 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,te
     if(closed)throw Error('Studio separation is closed.');
     const start=index*STRIDE,cached=await checkpoint?.readFloats('deux-'+start);
     if(closed)throw Error('Studio separation is closed.');
-    if(!validCheckpoint(cached)){
+    if(validCheckpoint(cached)){
+     if(probe)restored.push(start);
+    }else{
      const info=probe?await read.pcm16WindowProbe(start-HALO,SAMPLES,MIN_SIGNAL_PEAK):null;
      const active=typeof info?.active==='boolean'?info.active:await passageHasSignal(read,start-HALO);
      if(closed)throw Error('Studio separation is closed.');
@@ -290,12 +292,24 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,te
      if(active){
       presence[index]=2;
       if(Number.isInteger(info?.prefix)){
-       // Read a complete window only after a candidate match. Each candidate
-       // is hashed at most once, even when many prefixes collide.
-       const first=prefixes.get(info.prefix);
-       if(first===undefined)prefixes.set(info.prefix,start);
+       // Only a missing, active target needs earlier restored donors. A full
+       // cache hit still reads no source PCM. Queue keys, never model output.
+       for(const prior of restored){
+        if(closed)throw Error('Studio separation is closed.');
+        const saved=await read.pcm16WindowProbe(prior-HALO,SAMPLES,MIN_SIGNAL_PEAK);
+        if(saved?.active!==true||!Number.isInteger(saved.prefix))continue;
+        if(!prefixes.has(saved.prefix))prefixes.set(saved.prefix,[]);
+        prefixes.get(saved.prefix).push(prior);
+       }
+       restored.length=0;
+       // Hash each complete padded stereo window at most once, and only
+       // when an uncached passage shares its prefix. A match nominates a
+       // donor that process() must reopen through the current checkpoint.
+       const candidates=prefixes.get(info.prefix);
+       if(!candidates)prefixes.set(info.prefix,[start]);
        else{
-        if(first!==null){await identify(first);prefixes.set(info.prefix,null);}
+        for(const prior of candidates)await identify(prior);
+        candidates.length=0;
         donors[index]=await identify(start);
        }
       }

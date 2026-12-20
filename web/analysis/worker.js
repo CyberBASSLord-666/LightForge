@@ -27,6 +27,32 @@ function fullResolutionStemClock(stemCache){
  if(!Number.isSafeInteger(samples)||!Number.isFinite(duration)||Math.abs(samples/44100-duration)>1/44100)throw Error('Re-analyze to recover full-resolution voice audio.');
  return {samples,duration:samples/44100};
 }
+// Only the finished, project-independent voice evidence can survive a stem
+// repair. The original Studio store binds it to the PCM, models and execution
+// profile. Never carry classifier, GAME or project-stage records across a fence.
+async function studioVoiceCandidate(store,cached,studio,options){
+ const meta=cached.stemCache,model=cached.separation;
+ if(meta?.version!==2||meta.sourceId!==studio||meta.key!==options.cacheKey||!LightForgeStemCache.validKey(meta.key)||
+    !Number.isSafeInteger(meta.fullSamples)||meta.fullSamples<44100||meta.duration!==meta.fullSamples/44100||
+    meta.sampleRate!==22050||meta.samples!==Math.ceil(meta.fullSamples/2)||
+    !model?.modelId||!model.modelSha256||model.runtime!==(options.supportsNativeDeux?'onnxruntime-android-cpu':'onnxruntime-web-wasm'))return null;
+ const voice=await store.read('voice'),vocals=voice?.vocals,transcription=vocals?.transcription;
+ if(typeof voice?.studioRevision!=='string'||!voice.studioRevision||!vocals?.model?.id||!transcription?.model||
+    transcription.runtime!==(options.supportsNativeGame?'onnxruntime-android-cpu':undefined)||
+    !Array.isArray(vocals.warnings)||!Array.isArray(vocals.phrases)||!Array.isArray(vocals.accents)||
+    !LightForgeGAME.validNotes(transcription.notes,meta.fullSamples)||!LightForgeGAME.validNotes(vocals.notes,meta.fullSamples))return null;
+ return {meta,model,vocals};
+}
+function identicalStudioRepair({meta,model},{stemCache,separation}){
+ // createdAt changes on a repair. Both sample clocks, the execution path and
+ // all three complete WAVs (including the backing input for vocal detail) must agree.
+ return ['modelId','modelSha256','runtime'].every(key=>model[key]===separation[key])&&
+  ['version','key','sourceId','sampleRate','samples','duration','fullSamples'].every(key=>meta[key]===stemCache[key])&&
+  ['vocals.wav','accompaniment.wav','voice-full.wav'].every(name=>{
+   const before=meta.files?.[name],after=stemCache.files?.[name];
+   return before&&after&&before.bytes===after.bytes&&before.sha256===after.sha256;
+  });
+}
 function safeValidation(api,value,context){
  // Checkpoints are persisted independently from the worker script. Treat a
  // validator exception as corrupt/stale evidence so analysis can rebuild.
@@ -248,18 +274,22 @@ function nativeMdxPredict(encoded,onProgress=()=>{},onFallback=()=>{}){
  const payload=encoded.slice();
  return new Promise((resolve,reject)=>{const requestId=++nativeMdxSequence,expectedBytes=payload.byteLength;nativeMdxRequests.set(requestId,{resolve,reject,onProgress,onFallback,expectedBytes});try{postMessage({type:'native-mdx',requestId,buffer:payload.buffer},[payload.buffer]);}catch(error){nativeMdxRequests.delete(requestId);reject(error);}}).catch(error=>normalizeNativeFailure(error,onFallback,nativeMdxFallbackError));
 }
-function nativeGameInfer(pcm,language,seed,onProgress=()=>{},onFallback=()=>{}){
- // Do not detach the adapter's source PCM: it still validates the returned
- // note clock against this exact passage after the transport completes.
- const payload=pcm.slice();
+// Only fullVoice's single-use file slices can be transferred directly.
+// Unknown readers, shared buffers and subviews retain their original data.
+function gamePayload(pcm,owned){
+ return owned&&pcm.buffer instanceof ArrayBuffer&&pcm.byteOffset===0&&pcm.byteLength===pcm.buffer.byteLength?pcm:Float32Array.from(pcm);
+}
+function nativeGameInfer(pcm,language,seed,onProgress=()=>{},onFallback=()=>{},owned=false){
+ const payload=gamePayload(pcm,owned);
  return new Promise((resolve,reject)=>{const requestId=++nativeGameSequence;nativeGameRequests.set(requestId,{resolve,reject,onProgress,samples:pcm.length});try{postMessage({type:'native-game',requestId,buffer:payload.buffer,language,seed},[payload.buffer]);}catch(error){nativeGameRequests.delete(requestId);reject(error);}}).catch(async error=>{
   if(error?.name==='AbortError'||error?.code==='native-game-retirement-pending')throw error;
   try{await onFallback();}catch(fenceError){fenceError.code='native-game-fence-failed';throw fenceError;}
   throw nativeGameFallbackError(error);
  });
 }
-function nativeGameInferBatch(requests,onProgress=()=>{},onFallback=()=>{}){
- const passages=requests.map(({pcm,language,seed})=>({buffer:pcm.slice().buffer,language,seed}));
+function nativeGameInferBatch(requests,onProgress=()=>{},onFallback=()=>{},owned=false){
+ const unique=owned&&new Set(requests.map(r=>r.pcm.buffer)).size===requests.length;
+ const passages=requests.map(({pcm,language,seed})=>({buffer:gamePayload(pcm,unique).buffer,language,seed}));
  return new Promise((resolve,reject)=>{const requestId=++nativeGameSequence;nativeGameRequests.set(requestId,{resolve,reject,onProgress,batch:true,samples:requests.map(request=>request.pcm.length)});try{postMessage({type:'native-game-batch',requestId,passages},passages.map(passage=>passage.buffer));}catch(error){nativeGameRequests.delete(requestId);reject(error);}}).catch(async error=>{
   if(error?.name==='AbortError'||error?.code==='native-game-retirement-pending')throw error;
   try{await onFallback();}catch(fenceError){fenceError.code='native-game-fence-failed';throw fenceError;}
@@ -429,7 +459,7 @@ self.onmessage=async e=>{
   nativeGameRequests.delete(e.data.requestId);
   if(e.data.aborted){pending.reject(nativeAbortError(e.data.message));return;}
   if(e.data.code==='native-game-retirement-pending'){const error=nativeTransportError(e.data.message);error.code=e.data.code;pending.reject(error);return;}
-  const valid=e.data.type===(pending.batch?'native-game-batch-result':'native-game-result')&&(pending.batch?Array.isArray(e.data.notes)&&e.data.notes.length===2&&LightForgeGAME.validNotes(e.data.notes[0],pending.samples[0])&&LightForgeGAME.validNotes(e.data.notes[1],pending.samples[1]):LightForgeGAME.validNotes(e.data.notes,pending.samples));
+  const valid=e.data.type===(pending.batch?'native-game-batch-result':'native-game-result')&&(pending.batch?Array.isArray(e.data.notes)&&e.data.notes.length===pending.samples.length&&pending.samples.every((count,i)=>LightForgeGAME.validNotes(e.data.notes[i],count)):LightForgeGAME.validNotes(e.data.notes,pending.samples));
   if(e.data.fallback||e.data.error||!valid)pending.reject(nativeTransportError(e.data.message||e.data.error));
   else pending.resolve(e.data.notes);
   return;
@@ -469,14 +499,18 @@ self.onmessage=async e=>{
  const cacheRead=telemetry.begin('cache.read');
  let result=e.data.value||{};
  clearRecurrenceAnalysis(result);
- let cached=await store.read(stage);
+ let cached=await store.read(stage),voiceRepair=null;
  telemetry.end(cacheRead,{hit:!!cached});
  if(cached&&stage==='separation')try{
   const meta=cached.stemCache;
   if(shared&&(meta?.version!==2||meta.key!==cacheKey||meta.sourceId!==studio))throw Error('Studio stem identity changed.');
-  await LightForgeStemCache.files(meta);
-  await LightForgeStemCache.fullVoice(meta);
- }catch{cached=null;telemetry.cache(stage,'corrupt');}
+  await LightForgeStemCache.files(meta,options.androidThreads===8);
+  await LightForgeStemCache.fullVoice(meta,null,options.androidThreads===8);
+ }catch(error){
+  if(error?.name==='AbortError'||error?.code==='analysis-cache-stale')throw error;
+  if(shared)voiceRepair=await studioVoiceCandidate(store,cached,studio,options);
+  cached=null;telemetry.cache(stage,'corrupt');
+ }
  if(stage==='separation'&&!cached){telemetry.cache(stage,'invalidate');await store.invalidate(['separation','voice','vocal-semantics','game','bass','recurrence']);}
  // A project can outlive the shared stems. A bass record holds the *whole*
  // result, so it must never overwrite newly rebuilt vocal evidence, even
@@ -649,9 +683,17 @@ self.onmessage=async e=>{
  result.stemCache=await cacheWriter.finish();cacheWriter=null;
 
    await store.write(stage,{separation:result.separation,stemCache:result.stemCache});
+   if(voiceRepair&&identicalStudioRepair(voiceRepair,result)){
+    // Reopen the just-committed marker and verify all three files on disk.
+    // Use the original store handle so a concurrent invalidation blocks the
+    // write. A new revision forces each project to rebuild its own bass result.
+    await LightForgeStemCache.fullVoice(result.stemCache,telemetry,options.androidThreads===8);
+    await store.write('voice',{vocals:voiceRepair.vocals,studioRevision:crypto.randomUUID()});
+    telemetry.cache('voice','write',{repaired:true});
+   }
    report(.82,'Separating voice and instruments','Progress saved',{checkpointSaved:true,analysisStage:stage});
   }else if(stage==='voice'){
- const stems=await LightForgeStemCache.readers(result.stemCache,telemetry),fullVoice=await LightForgeStemCache.fullVoice(result.stemCache,telemetry),sourceClock=fullResolutionStemClock(result.stemCache);
+ const stems=await LightForgeStemCache.readers(result.stemCache,telemetry,options.androidThreads===8),fullVoice=await LightForgeStemCache.fullVoice(result.stemCache,telemetry,options.androidThreads===8),sourceClock=fullResolutionStemClock(result.stemCache);
  report(.83,'Recognizing the isolated voice','Distinguishing singing, speech and remaining instrument bleed');
  const classified=await store.read('voice-classifier')||await LightForgeVocals.analyze(stems.vocals,config,{ort,telemetry,includeClassifierScores:true,report:(p,stage,detail)=>report(.83+.075*p,'Recognizing the isolated voice',detail)});
  await store.write('voice-classifier',classified);
@@ -665,8 +707,12 @@ self.onmessage=async e=>{
   if(!nativeGameFence)nativeGameFence=Promise.resolve().then(()=>store.invalidate(['voice','vocal-semantics','game','bass','recurrence']));
   return nativeGameFence;
  };
- const nativeSingingInfer=options.supportsNativeGame?(pcm,language,seed,onProgress)=>nativeGameInfer(pcm,language,seed,onProgress,markNativeGameFallback):undefined;
- if(nativeSingingInfer&&options.supportsNativeGameBatch===true)nativeSingingInfer.batch=(requests,onProgress)=>nativeGameInferBatch(requests,onProgress,markNativeGameFallback);
+ const nativeSingingInfer=options.supportsNativeGame?(pcm,language,seed,onProgress)=>nativeGameInfer(pcm,language,seed,onProgress,markNativeGameFallback,fullVoice.singleUse===true):undefined;
+ if(nativeSingingInfer&&options.supportsNativeGameBatch===true)nativeSingingInfer.batch=(requests,onProgress)=>nativeGameInferBatch(requests,onProgress,markNativeGameFallback,fullVoice.singleUse===true);
+ if(nativeSingingInfer?.batch&&options.supportsNativeGameQuad===true&&options.androidThreads===8){
+  nativeSingingInfer.quad=nativeSingingInfer.batch;
+  nativeSingingInfer.groupTime=()=>performance.now();
+ }
  game=await LightForgeGAME.create({ort,telemetry,baseUrl:new URL('models/game/',self.location.href).href,onProgress:detail=>report(.942,'Loading singing transcription',detail),checkpoint:store,nativeInfer:nativeSingingInfer});
  let transcription;
  try{transcription=await game.process(fullVoice,sourceClock.samples,{onProgress:(p,info)=>report(.945+.04*p,'Transcribing sung notes','GAME Large • '+Math.round(p*100)+'%',info)});}
@@ -677,7 +723,7 @@ self.onmessage=async e=>{
    await store.write(stage,{vocals:result.vocals,...(shared?{studioRevision:result.studioRevision}:{})});
    report(.985,'Recognizing the isolated voice','Progress saved',{checkpointSaved:true,analysisStage:stage});
   }else{
-   const stems=await LightForgeStemCache.readers(result.stemCache,telemetry);
+   const stems=await LightForgeStemCache.readers(result.stemCache,telemetry,options.androidThreads===8);
  report(.985,'Following bass notes','Listening beneath the separated singing');
  const bass=await LightForgeBass.analyze(stems.accompaniment,config,{telemetry,onProgress:p=>report(.985+.014*p,'Following bass notes','Distinguishing sustained low notes from brief drum attacks')});
  const {notes,...bassAnalysis}=bass;result.bassNotes=notes;result.bassAnalysis={...bassAnalysis,source:'accompaniment-mixture-estimate',inputStem:'accompaniment',inputStemSeparated:true,instrumentSeparated:false,sourceSeparated:false,limitations:[...(bassAnalysis.limitations||[]),'Bass notes are estimated from a vocal-separated accompaniment mixture, not an isolated bass stem.']};

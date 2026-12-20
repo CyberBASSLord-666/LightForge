@@ -1,12 +1,35 @@
 /* Optional Android execution of the unchanged GAME graphs and diffusion steps. */
 (function(root){'use strict';
  const ANALYSIS_CACHE_PROFILE='native-game-onnxruntime-android-1.25.1-v1';
- const RATE=44100,MAX_SAMPLES=16*RATE,RAW_CHUNK=48*1024,MODEL='game-large-1.0.3-lightforge-1',PAIR_PROTOCOL='native-game-pair-v1';
+ // Largest multiple of both a Float32 sample and a Base64 triplet below 64 KiB.
+ const RATE=44100,MAX_SAMPLES=16*RATE,RAW_CHUNK=65532,MODEL='game-large-1.0.3-lightforge-1',PAIR_PROTOCOL='native-game-pair-v1',QUAD_PROTOCOL='native-game-quad-v1';
+ const retryPairs=Symbol('recheck refused four passages'),littleEndian=new Uint8Array(Uint32Array.of(1).buffer)[0]===1;
  const abortError=()=>new DOMException('Analysis cancelled','AbortError');
  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ const waiting=new Map(),wake=token=>waiting.get(token)?.();
+ async function waitForStatus(token,ms){
+  let timer;
+  try{await new Promise(resolve=>{waiting.set(token,resolve);timer=setTimeout(resolve,ms);});}
+  finally{waiting.delete(token);if(typeof clearTimeout==='function')clearTimeout(timer);}
+ }
  const parse=raw=>{const value=JSON.parse(raw);if(!value||typeof value!=='object'||value.error)throw Error(value?.error||'Invalid native singing response.');return value;};
  function retirementError(){const error=Error('Native singing cleanup could not be confirmed. Restart LightForge before resuming analysis.');error.code='native-game-retirement-pending';return error;}
- function pack(pcm){const bytes=new Uint8Array(pcm.length*4),view=new DataView(bytes.buffer);for(let i=0;i<pcm.length;i++){if(!Number.isFinite(pcm[i]))throw Error('Singing input contains invalid samples.');view.setFloat32(i*4,pcm[i],true);}return bytes;}
+ function pack(pcm){
+  // Take one private snapshot before progress callbacks can mutate the input.
+  const bytes=new Uint8Array(pcm.byteLength);
+  if(littleEndian){
+   bytes.set(new Uint8Array(pcm.buffer,pcm.byteOffset,pcm.byteLength));
+   const values=new Float32Array(bytes.buffer);
+   for(let i=0;i<values.length;i++)if(!Number.isFinite(values[i]))throw Error('Singing input contains invalid samples.');
+  }else{
+   const view=new DataView(bytes.buffer);
+   for(let i=0;i<pcm.length;i++){
+    if(!Number.isFinite(pcm[i]))throw Error('Singing input contains invalid samples.');
+    view.setFloat32(i*4,pcm[i],true);
+   }
+  }
+  return bytes;
+ }
  function encode(bytes){
   if(typeof bytes.toBase64==='function')return bytes.toBase64();
   // Keep the fallback bounded on older WebViews, including the final partial chunk.
@@ -24,14 +47,15 @@
  }
  function create(bridge,jobId,onCompatibility=()=>{}){
   if(!bridge||['Availability','Begin','Append','Run','Status','Cancel','Release'].some(name=>typeof bridge['nativeGame'+name]!=='function'))return undefined;
-  let batchAvailable=false;
+  let batchAvailable=false,quadAvailable=false;
   try{
    const availability=parse(bridge.nativeGameAvailability(jobId));
    if(availability.available!==true){onCompatibility('Native singing acceleration is unavailable; using verified WebAssembly.');return undefined;}
    batchAvailable=availability.batchProtocol===PAIR_PROTOCOL&&availability.maxBatchPassages===2&&availability.maxBatchInputBytes===2*MAX_SAMPLES*4&&typeof bridge.nativeGameBeginBatch==='function';
+   quadAvailable=batchAvailable&&availability.quadProtocol===QUAD_PROTOCOL&&availability.maxQuadPassages===4&&availability.maxQuadInputBytes===4*MAX_SAMPLES*4;
   }catch(error){root.LightForgeDiagnostics?.log('warn','native-game-compatibility',error);onCompatibility('Native singing acceleration is unavailable; using verified WebAssembly.');return undefined;}
   let released=false,disabled=false,busy=false,token=null,activeCall=null,cleanupUnknown=false;
-  const cancel=()=>{if(token)try{bridge.nativeGameCancel(jobId,token);}catch{}};
+  const cancel=()=>{if(token){wake(token);try{bridge.nativeGameCancel(jobId,token);}catch{}}};
   async function retire(){
    if(cleanupUnknown)throw retirementError();
    if(token){
@@ -48,31 +72,34 @@
    try{parse(bridge.nativeGameRelease(jobId));}catch{throw retirementError();}
    token=null;
   }
-  function pairIdentity(state,requests){
-   if(state.batchProtocol!==PAIR_PROTOCOL||!Array.isArray(state.passages)||state.passages.length!==2)throw Error('Native singing pair identity is invalid.');
-   for(let i=0;i<2;i++){const descriptor=state.passages[i],request=requests[i];if(!descriptor||Object.keys(descriptor).length!==3||descriptor.samples!==request.pcm.length||descriptor.language!==request.language||descriptor.seed!==request.seed)throw Error('Native singing pair passage identity is invalid.');}
+  function batchIdentity(state,requests){
+   if(state.batchProtocol!==(requests.length===4?QUAD_PROTOCOL:PAIR_PROTOCOL)||!Array.isArray(state.passages)||state.passages.length!==requests.length)throw Error('Native singing batch identity is invalid.');
+   for(let i=0;i<requests.length;i++){const descriptor=state.passages[i],request=requests[i];if(!descriptor||Object.keys(descriptor).length!==3||descriptor.samples!==request.pcm.length||descriptor.language!==request.language||descriptor.seed!==request.seed)throw Error('Native singing batch passage identity is invalid.');}
   }
-  const invoke=async(requests,batch,signal,onProgress=()=>{})=>{
+  const invoke=async(requests,count,signal,onProgress=()=>{})=>{
+   const batch=count>1;
    if(released)throw Error('Native singing transcription is closed.');
    if(disabled)return undefined;
    if(busy)throw Error('A native singing passage is already active.');
    if(signal?.aborted)throw abortError();
-   if(!Array.isArray(requests)||requests.length!==(batch?2:1))throw Error('Invalid native singing input.');
-   if(!requests[0]||(batch&&!requests[1]))throw Error('Invalid native singing input.');
+   if(!Array.isArray(requests)||requests.length!==count||Array.from(requests).some(r=>!r||(count===4&&r.pcm?.length!==MAX_SAMPLES)))throw Error('Invalid native singing input.');
    const payloads=requests.map(request=>{if(!request||!(request.pcm instanceof Float32Array)||request.pcm.length<1||request.pcm.length>MAX_SAMPLES||![0,1,2,3,4].includes(request.language)||!Number.isInteger(request.seed)||request.seed<0||request.seed>0xffffffff)throw Error('Invalid native singing input.');return pack(request.pcm);});
    const descriptors=requests.map(({pcm,language,seed})=>({samples:pcm.length,language,seed}));busy=true;
    const call=(async()=>{
     try{
      const request=requests[0],started=parse(batch?bridge.nativeGameBeginBatch(jobId,JSON.stringify(descriptors)):bridge.nativeGameBegin(jobId,payloads[0].length,request.language,request.seed));
+     // The service may decline before allocating any token. Only this
+     // exact response permits retrying as pairs without a retirement.
+     if(count===4&&started.retryPairs===true&&Object.keys(started).length===1)return retryPairs;
      token=started.token;
      if(typeof token!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(token)){cleanupUnknown=true;throw retirementError();}
-     if(batch)pairIdentity(started,requests);
+     if(batch)batchIdentity(started,requests);
      signal?.addEventListener('abort',cancel,{once:true});
      for(const bytes of payloads)for(let first=0;first<bytes.length;first+=RAW_CHUNK){
       if(signal?.aborted||released)throw abortError();
       const state=parse(bridge.nativeGameAppend(jobId,token,encode(bytes.subarray(first,first+RAW_CHUNK))));
       if(state.token!==token||state.state!=='uploading')throw Error('Native singing input upload stopped.');
-      if(batch)pairIdentity(state,requests);
+      if(batch)batchIdentity(state,requests);
       onProgress({progress:Math.max(0,Math.min(.2,Number(state.progress)||0)),message:'Sending singing passage to Android'});
      }
      if(signal?.aborted||released)throw abortError();
@@ -80,9 +107,9 @@
      while(true){
       if(signal?.aborted||released)throw abortError();
       if(state.token!==token)throw Error('Native singing passage identity changed.');
-      if(batch)pairIdentity(state,requests);
+      if(batch)batchIdentity(state,requests);
       if(state.state==='completed'){
-       if(batch&&(!Array.isArray(state.notes)||state.notes.length!==2))throw Error('Native singing pair notes are incomplete.');
+       if(batch&&(!Array.isArray(state.notes)||state.notes.length!==count))throw Error('Native singing batch notes are incomplete.');
        const notes=batch?requests.map((request,index)=>result({...state,...descriptors[index],notes:state.notes[index]},request.pcm.length,request.language,request.seed)):result(state,request.pcm.length,request.language,request.seed);await retire();
        onProgress({progress:1,message:'Native singing transcription complete'});
        if(signal?.aborted||released)throw abortError();return notes;
@@ -94,7 +121,8 @@
       // notes are ready but retirement still has to succeed. Split one poll.
       const finishing=progress>=.9&&quickChecks>0;
       if(finishing)quickChecks--;
-      await delay(finishing?50:250);
+      if(signal?.aborted||released)throw abortError();
+      await waitForStatus(token,finishing?50:250);
       if(signal?.aborted||released)throw abortError();
       state=parse(bridge.nativeGameStatus(jobId,token));
      }
@@ -108,8 +136,19 @@
    })();
    activeCall=call;try{return await call;}finally{busy=false;if(activeCall===call)activeCall=null;}
   };
-  const predict=(pcm,language,seed,signal,onProgress)=>invoke([{pcm,language,seed}],false,signal,onProgress);
-  if(batchAvailable)predict.batch=(requests,signal,onProgress)=>invoke(requests,true,signal,onProgress);
+  const predict=(pcm,language,seed,signal,onProgress)=>invoke([{pcm,language,seed}],1,signal,onProgress);
+  if(batchAvailable)predict.batch=(requests,signal,onProgress)=>invoke(requests,2,signal,onProgress);
+  if(quadAvailable)predict.quad=async(requests,signal,onProgress=()=>{})=>{
+   const value=await invoke(requests,4,signal,onProgress);
+   if(value!==retryPairs)return value;
+   const notes=[];
+   for(let i=0;i<2;i++){
+    const pair=await invoke(requests.slice(2*i,2*i+2),2,signal,p=>onProgress({...p,progress:(i+p.progress)/2}));
+    if(!pair)return undefined;
+    notes.push(...pair);
+   }
+   return notes;
+  };
   predict.release=async()=>{
    if(released&&!activeCall&&!token&&!cleanupUnknown)return;
    released=true;cancel();if(activeCall)await activeCall.catch(()=>{});await retire();
@@ -117,5 +156,5 @@
   predict.analysisCacheProfile=ANALYSIS_CACHE_PROFILE;
   return predict;
  }
- root.LightForgeNativeGame={create,analysisCacheProfile:ANALYSIS_CACHE_PROFILE,constants:{RATE,MAX_SAMPLES,MODEL}};
+ root.LightForgeNativeGame={create,wake,analysisCacheProfile:ANALYSIS_CACHE_PROFILE,constants:{RATE,MAX_SAMPLES,MODEL}};
 })(window);

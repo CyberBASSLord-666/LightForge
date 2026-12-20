@@ -153,7 +153,7 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
  delete serializableOptions.studioWorkId;
  delete serializableOptions.androidThreads;
  const fallbackDiagnostic=requestedNativeFallback&&typeof requestedNativeFallback==='object'&&typeof requestedNativeFallback.attemptedExecution==='string'&&typeof requestedNativeFallback.reason==='string'?{schemaVersion:1,attemptedExecution:requestedNativeFallback.attemptedExecution.slice(0,80),reason:requestedNativeFallback.reason.slice(0,120),resultExecution:'wasm-v1'}:null;
- const clock=createDiagnosticClock(),runOptions={...serializableOptions,cacheKey,workId,supportsNativeDeux:hasNative,supportsNativeMdx:hasMdx,supportsNativeGame:hasGame,supportsNativeGameBatch:hasGame&&typeof nativeGame.batch==='function',analysisImplementationFingerprint:cacheIdentity.implementationFingerprint,analysisAssetFingerprint:cacheIdentity.assetFingerprint,nativeRuntimeProfile:cacheIdentity.nativeRuntimeProfile},stages=stagesFor(actualOptions),timings={},started=clock.start;let value={},progress=0;
+ const clock=createDiagnosticClock(),runOptions={...serializableOptions,cacheKey,workId,supportsNativeDeux:hasNative,supportsNativeMdx:hasMdx,supportsNativeGame:hasGame,supportsNativeGameBatch:hasGame&&typeof nativeGame.batch==='function',supportsNativeGameQuad:hasGame&&typeof nativeGame.batch==='function'&&typeof nativeGame.quad==='function',analysisImplementationFingerprint:cacheIdentity.implementationFingerprint,analysisAssetFingerprint:cacheIdentity.assetFingerprint,nativeRuntimeProfile:cacheIdentity.nativeRuntimeProfile},stages=stagesFor(actualOptions),timings={},started=clock.start;let value={},progress=0;
  function runStage(stage){return new Promise((resolve,reject)=>{
   if(signal?.aborted){reject(aborted());return;}
   scope.LightForgeDiagnostics?.log('info','analysis-worker','Stage started: '+stage);
@@ -207,7 +207,11 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
    }
    if(m.type==='native-game-batch'){
     const validPassage=passage=>passage&&Object.keys(passage).length===3&&passage.buffer instanceof ArrayBuffer&&passage.buffer.byteLength>=4&&passage.buffer.byteLength<=44100*16*4&&passage.buffer.byteLength%4===0&&[0,1,2,3,4].includes(passage.language)&&Number.isInteger(passage.seed)&&passage.seed>=0&&passage.seed<=0xffffffff;
-    if(stage!=='voice'||!hasGame||typeof nativeGame.batch!=='function'||nativeGameActive||!Number.isSafeInteger(m.requestId)||!Array.isArray(m.passages)||m.passages.length!==2||!validPassage(m.passages[0])||!validPassage(m.passages[1])||m.passages[0].buffer===m.passages[1].buffer){end(new Error('Invalid native singing pair request.'));return;}
+    const count=Array.isArray(m.passages)?m.passages.length:0;
+    if(stage!=='voice'||!hasGame||!runOptions.supportsNativeGameBatch||nativeGameActive||!Number.isSafeInteger(m.requestId)||
+       (count!==2&&!(count===4&&runOptions.supportsNativeGameQuad))||
+       !Array.from(m.passages).every(p=>validPassage(p)&&(count!==4||p.buffer.byteLength===44100*16*4))||
+       new Set(m.passages.map(p=>p.buffer)).size!==count){end(new Error('Invalid native singing pair request.'));return;}
     const requests=m.passages.map(passage=>({pcm:new Float32Array(passage.buffer),language:passage.language,seed:passage.seed}));
     if(requests.some(request=>!allFinite(request.pcm))){end(new Error('Invalid native singing audio.'));return;}
     nativeGameActive=true;let nativeProgress=-1,nativeMessage='';
@@ -217,9 +221,9 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
      lastActivity=clock.now();nativeProgress=Math.max(nativeProgress,p.progress);nativeMessage=p.message;
      worker.postMessage({type:'native-game-batch-progress',requestId:m.requestId,value:{progress:Math.max(0,Math.min(1,p.progress)),message:String(p.message||'Singing transcription')}});
     };
-    Promise.resolve().then(()=>nativeGame.batch(requests,controller.signal,reportNative)).then(notes=>{
+    Promise.resolve().then(()=>nativeGame[count===4?'quad':'batch'](requests,controller.signal,reportNative)).then(notes=>{
      if(finished)return;nativeGameActive=false;lastActivity=clock.now();
-     worker.postMessage({type:'native-game-batch-result',requestId:m.requestId,...(Array.isArray(notes)&&notes.length===2&&Array.isArray(notes[0])&&Array.isArray(notes[1])?{notes}:{fallback:true})});
+     worker.postMessage({type:'native-game-batch-result',requestId:m.requestId,...(Array.isArray(notes)&&notes.length===count&&Array.from(notes).every(Array.isArray)?{notes}:{fallback:true})});
     }).catch(error=>{if(!finished){scope.LightForgeDiagnostics?.log(error?.name==='AbortError'?'info':'error','analysis',error);nativeGameActive=false;if(error?.name==='AbortError')worker.postMessage({type:'native-game-batch-result',requestId:m.requestId,aborted:true,message:error.message||'Analysis cancelled'});else worker.postMessage({type:'native-game-batch-result',requestId:m.requestId,fallback:error?.code!=='native-game-retirement-pending',code:error?.code==='native-game-retirement-pending'?error.code:undefined,message:typeof error?.message==='string'?error.message.slice(0,320):undefined});}});return;
    }
    if(m.type==='native-game'){
