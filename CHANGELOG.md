@@ -8,6 +8,10 @@ retains detailed historical development notes and their original limitations.
 
 ## Unreleased
 
+- The 3D preview now smooths edges at every quality level, shows colored light
+  on the floor and cabin surfaces, and offers six paint finishes. Camera views
+  reframe for the screen and Orbit follows the show clock. The cabin cutaway
+  reveals all six interior lighting zones. Exports are unchanged.
 - When Android's singing model fails after separation, the same analysis can
   reuse the separated audio after checking the source, model, active checkpoint
   and all three audio files. Damaged results trigger a full retry.

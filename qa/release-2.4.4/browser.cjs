@@ -164,6 +164,24 @@ const hashes=()=>Object.fromEntries(sourceNames().map(f=>[f,crypto.createHash('s
   });
   await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>window.LightForgeApp?.state.show&&!LightForgeApp.state.composing,{},{timeout:60000});
   assert.equal(await page.evaluate(()=>LightForgeApp.vehiclePreview.ready),true);
+  const finishes=await page.evaluate(async()=>{
+   const p=LightForgeApp.vehiclePreview;
+   await p.ready;
+   const hash=LightForgeApp.state.compiled.sha256;
+   const picker=document.getElementById('displayOptions');
+   picker.open=true;
+   const choices=[...document.querySelectorAll('input[name="previewPaint"]')];
+   const applied=choices.map(control=>{
+    control.click();
+    return control.checked&&control.getAttribute('aria-label')===document.getElementById('paintName').textContent&&
+      p.rig.paintMaterials.length>0&&p.rig.paintMaterials.every(m=>m.color.getHexString()===control.value.slice(1));
+   });
+   const fits=picker.scrollWidth<=picker.clientWidth+1;
+   picker.open=false;
+   return {applied,fits,unchanged:hash===LightForgeApp.state.compiled.sha256};
+  });
+  assert.deepEqual(finishes,{applied:[true,true,true,true,true,true],fits:true,unchanged:true});
+  receipt.checks.push('All six body finishes update the paint materials and leave the compiled show untouched.');
   await checkPlaybackLayout(page);
   receipt.checks.push('Play reveals the complete stage, seek bar, pause and size controls in portrait and landscape, including expanded mode.');
   await page.locator('#workspace-review').click();await page.locator('#cueWorkspace').evaluate(e=>e.open=true);
@@ -176,7 +194,10 @@ const hashes=()=>Object.fromEntries(sourceNames().map(f=>[f,crypto.createHash('s
   const exp=await page.evaluate(()=>qaExport),bytes=Buffer.concat(exp.chunks.map(c=>Buffer.from(c,'base64'))),offset=bytes.readUInt16LE(4);
   assert.equal(crypto.createHash('sha256').update(bytes.subarray(offset)).digest('hex'),frameHash);assert.equal(exp.metadata.projectState.provenance.app,'2.4.4');assert.equal(exp.metadata.validation.synchronization.manual[0].status,'matched');
   fs.writeFileSync(path.join(out,'browser-export.fseq'),bytes);fs.writeFileSync(path.join(out,'browser-export-project.json'),JSON.stringify(exp.metadata.projectState));receipt.checks.push('Streamed export payload matches the saved frame SHA-256 and contains synchronization review.');
-  await page.locator('#exportDone').click();await page.reload();await page.waitForFunction(()=>window.LightForgeApp?.state.show&&!LightForgeApp.state.composing);assert.equal(await page.evaluate(()=>LightForgeApp.state.compiled.sha256),frameHash);receipt.checks.push('Reload preserved exact compiled frames and musical edits.');await captureApplicationDiagnostics(page,receipt,'after-reload');
+  await page.locator('#exportDone').click();await page.reload();await page.waitForFunction(()=>window.LightForgeApp?.state.show&&!LightForgeApp.state.composing);assert.equal(await page.evaluate(()=>LightForgeApp.state.compiled.sha256),frameHash);receipt.checks.push('Reload preserved exact compiled frames and musical edits.');
+  assert.equal(await page.evaluate(()=>document.querySelector('input[name="previewPaint"]:checked')?.getAttribute('aria-label')),'Copper');
+  receipt.checks.push('Preview paint persists after reload.');
+  await captureApplicationDiagnostics(page,receipt,'after-reload');
   await page.locator('#export').click();await page.waitForFunction(()=>window.qaExport?.chunks.length&&!LightForgeApp.state.busy);assert.equal(await page.evaluate(()=>qaExport.metadata.validation.synchronization.manual[0].status),'matched');await page.locator('#exportDone').click();receipt.checks.push('Export after reopening retained the verified synchronization report.');
   await page.locator('#workspace-review').click();await page.locator('#cueWorkspace').evaluate(e=>e.open=true);await page.locator('#syncDetails').evaluate(e=>e.open=true);
   for(const width of [320,393,768,1440]){

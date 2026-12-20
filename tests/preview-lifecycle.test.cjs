@@ -83,6 +83,33 @@ test('hiding before the first studio frame cancels it and resumes exactly one RA
   } finally { t.close(); }
 });
 
+test('a quick pause can cancel pending playback without hiding real audio failures', async () => {
+  const t = studio();
+  try {
+    const audio = t.d.getElementById('audio'), play = t.d.getElementById('play');
+    const toast = t.d.getElementById('toast');
+    play.disabled = false;
+    let paused = true, cancel;
+    Object.defineProperty(audio, 'paused', {get: () => paused});
+    audio.play = () => new Promise((_, reject) => {
+      paused = false;
+      cancel = () => reject(new t.w.DOMException('Playback interrupted', 'AbortError'));
+    });
+    audio.pause = () => { paused = true; cancel(); };
+    play.click();
+    assert.equal(paused, false);
+    play.click();
+    await Promise.resolve();
+    assert.equal(paused, true);
+    assert.equal(toast.hidden, true);
+    audio.play = () => Promise.reject(new t.w.DOMException('Unsupported track', 'NotSupportedError'));
+    play.click();
+    await Promise.resolve();
+    assert.equal(toast.hidden, false);
+    assert.match(toast.textContent, /Unsupported track/);
+  } finally { t.close(); }
+});
+
 test('native preview pause stays effective while the document is visible until explicit resume', () => {
   const t = studio();
   try {
@@ -146,7 +173,7 @@ function renderer() {
   const raf = scheduler();
   let hidden = false, gpuDraws = 0, gpuResizes = 0;
   const document = {get hidden() { return hidden; }};
-  const context = {window: {}, document, performance: {now: () => 100},
+  const context = {window: {}, document, devicePixelRatio: 3, performance: {now: () => 100},
     requestAnimationFrame: callback => raf.request(callback), cancelAnimationFrame: id => raf.cancel(id)};
   const source = fs.readFileSync(path.join(root, 'web/preview/src/vehicle-preview.js'), 'utf8')
     .replace(/^import .*;\s*$/gm, '');
@@ -166,6 +193,52 @@ function renderer() {
   return {preview, raf, document, setHidden(value) { hidden = value; },
     get gpuDraws() { return gpuDraws; }, get gpuResizes() { return gpuResizes; }};
 }
+
+test('each quality caps the size of expanded targets and keeps edge smoothing on', () => {
+  const {preview: p} = renderer();
+  let supported = new Int32Array([8, 4, 2]), disposals = 0;
+  p.renderer.getContext = () => ({getInternalformatParameter: () => supported});
+  p.fxaa = {};
+  p.bloom = {};
+  const targets = [1, 2].map(() => ({samples: 0, dispose() { disposals++; }}));
+  [p.composer.renderTarget1, p.composer.renderTarget2] = targets;
+  for (const [profile, ratio, pixels, samples] of [
+    ['high', 1.75, 1600000, 4], ['balanced', 1.25, 960000, 0], ['battery', 1, 560000, 0]
+  ]) {
+    p.effectiveQuality = profile;
+    assert.equal(p.pixelRatio(320, 256), ratio);
+    assert.ok(p.pixelRatio(4096, 2048) ** 2 * 4096 * 2048 <= pixels + .001);
+    p.configureSampling();
+    assert.deepEqual(targets.map(t => t.samples), [samples, samples]);
+    assert.equal(p.fxaa.enabled, !samples);
+    assert.equal(p.bloom.needsSwap, p.fxaa.enabled);
+    const before = disposals;
+    p.configureSampling();
+    assert.equal(disposals, before, 'a stable profile must not discard its framebuffers');
+  }
+  p.effectiveQuality = 'high';
+  supported = new Int32Array();
+  p.configureSampling();
+  assert.equal(p.fxaa.enabled, true, 'devices without multisampled HDR still get FXAA');
+  assert.equal(p.bloom.needsSwap, true);
+});
+
+test('paint preferences survive deferred loading and only redraw the body finish', () => {
+  const {preview: p, raf} = renderer();
+  for (const bad of [-1, 0x1000000, .5, NaN, '#ffaa00']) {
+    assert.throws(() => p.setPaint(bad), /Invalid paint/);
+  }
+  p.setPaint(0);
+  assert.equal(p.paint, 0);
+  assert.equal(raf.pending.size, 0);
+  const colors = [];
+  p.rig = {paintMaterials: [1, 2].map(() => ({color: {setHex: n => colors.push(n)}}))};
+  p.setPaint(p.paint);
+  p.setPaint(0x174896);
+  assert.deepEqual(colors, [0, 0, 0x174896, 0x174896]);
+  assert.equal(raf.pending.size, 1);
+  assert.equal(p.renderer.shadowMap.needsUpdate, undefined);
+});
 
 test('renderer explicit pause cancels pending submission and blocks draws and resize allocations', () => {
   const t = renderer(), p = t.preview;

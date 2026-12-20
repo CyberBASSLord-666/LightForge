@@ -282,6 +282,36 @@
   $('variationA').onclick = () => switchVariation('A');
   $('variationB').onclick = () => switchVariation('B');
   $('finishComparison').onclick = () => { snapshots = {}; comparing = false; refresh(); app.toast('Current variation kept and saved with your project.'); };
+  // A device preference, independent of each project's choreography and exports.
+  const paints = [
+    ['Graphite', '#324c65'], ['Pearl white', '#e9e7e1'], ['Black', '#101319'],
+    ['Deep blue', '#174896'], ['Crimson', '#99172d'], ['Copper', '#b05225']
+  ];
+  const paintKey = 'lightforge-preview-paint';
+  const savedPaint = readLocal(paintKey, null);
+  const selectedPaint = paints.some(([, color]) => color === savedPaint) ? savedPaint : paints[0][1];
+  for (const [name, color] of paints) {
+    const label = document.createElement('label'), input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'previewPaint';
+    input.value = color;
+    input.setAttribute('aria-label', name);
+    input.checked = color === selectedPaint;
+    label.title = name;
+    label.style.setProperty('--paint', color);
+    label.append(input, document.createElement('span'));
+    $('paintSwatches').append(label);
+    const apply = () => {
+      $('paintName').textContent = name;
+      app.vehiclePreview.setPaint?.(parseInt(color.slice(1), 16));
+    };
+    if (input.checked) apply();
+    input.onchange = () => {
+      if (!input.checked) return;
+      apply();
+      writeLocal(paintKey, color);
+    };
+  }
   $('previewQuality').onchange = () => {
     try { app.vehiclePreview.setQuality?.($('previewQuality').value); renderQuality(); }
     catch (error) { app.toast(error.message || 'Preview quality could not be changed.', true); }

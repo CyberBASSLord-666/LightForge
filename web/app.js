@@ -881,7 +881,17 @@ function renderFrame(time){if(state.soloPreview){const solo=state.soloPreview,t=
 function updateMovementLabels(closures){const groups=[[37,38,39,40],[35,36],[41],[46]];document.querySelectorAll('#movementStrip b').forEach((b,i)=>{const items=closures.filter(c=>groups[i].includes(c.channel)),moving=items.filter(c=>c.moving),dancing=items.filter(c=>c.dancing);let label=items.some(c=>c.rainbow)?'Rainbow':dancing.length?(i===0?dancing.length+' dancing':'Dancing'):moving.some(c=>c.motion==='opening')?(i===1?'Unfolding':'Opening'):moving.some(c=>c.motion==='closing')?(i===1?'Folding':'Closing'):items.some(c=>c.motion==='stopped')?'Stopped':items.length?items.every(c=>(c.openFraction??c.estimatedPosition)<.02)?(i===1?'Folded':'Closed'):items.every(c=>(c.openFraction??c.estimatedPosition)>.98)?(i===1?'Unfolded':'Open'):'Part open':'—';if(b.textContent!==label)text(b,label);b.classList.toggle('active',moving.length>0||dancing.length>0);});}
 function drawWave(){const can=canvasSize($('waveCanvas'));if(!can)return;const {ctx,w,h,ratio}=can;ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,w,h);const waveform=state.music?.waveform||[],duration=state.project?.duration||1,time=audio.currentTime||0,playX=w*Math.min(1,time/duration);const sections=state.music?.sections||[];for(let i=0;i<sections.length;i++){const s=sections[i];ctx.fillStyle=i%2?'#192d3c66':'#0a192822';ctx.fillRect(w*s.start/duration,0,w*(s.end-s.start)/duration,h);}const bars=Math.floor(w/3);for(let i=0;i<bars;i++){let amp=waveform.length?(waveform[Math.floor(i/bars*waveform.length)]||0):.13;const height=Math.max(2,Math.pow(Math.abs(amp),.7)*(h-6));ctx.fillStyle=i/bars*w<=playX?'#70e6ff':'#8374ce';rounded(ctx,i*3,(h-height)/2,1.7,height,.8);ctx.fill();}ctx.fillStyle='#f4f8ff';ctx.fillRect(Math.max(0,playX-1),0,1.5,h);}
 function tick(ts){frameRequest=0;if(previewPaused||document.hidden)return;if(ts-lastDraw>=15&&state.view==='studio'&&state.project){const time=audio.currentTime||0;if(state.soloPreview||time!==renderedTime||state.show!==renderedShow){lastDraw=ts;renderFrame(time);drawWave();}}frameRequest=requestAnimationFrame(tick);}
-function togglePlay(){stopInspection();if(!state.project)return;if(audio.paused)audio.play().catch(e=>toast('Audio playback could not start: '+e.message,true));else audio.pause();}
+function togglePlay(){
+ stopInspection();
+ if(!state.project)return;
+ if(!audio.paused){audio.pause();return;}
+ audio.play().catch(error=>{
+  // Pausing or replacing the track can cancel a pending play() before its
+  // first audio buffer is ready. The newer transport action already won.
+  if(error.name==='AbortError')return;
+  toast('Audio playback could not start. '+error.message,true);
+ });
+}
 function updatePlay(){const playing=!audio.paused;$('play').innerHTML=playing?'<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>':'<svg viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></svg>';$('play').setAttribute('aria-label',playing?'Pause preview':'Play preview');}
 async function openNativeProject(project,isNew){
  if(!isNew)state.pendingProjectAction=null;

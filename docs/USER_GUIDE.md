@@ -139,11 +139,27 @@ prepare, travel and return; the editor/compiler checks prerequisites and command
 budgets. Mirror Dance is unavailable. A Dance command does not expose control of
 each physical stroke's cadence.
 
-The preview visualizes the compiled sequence and estimated movement state on the
-Highland Model 3 model. Camera, stage and preview-quality choices do not change
-exported commands. Model geometry, lamp glow and travel envelopes are not physical
-vehicle calibration. Inspect the actual vehicle in safe conditions before relying
-on its behavior; do not operate a light show while driving.
+### Inspect the 3D preview
+
+Tap **Front**, **Rear** or **Driver** to check the exterior lamps. **Cabin**
+cuts away the roof so you can see the six interior lighting zones. **Orbit**
+rotates with the show, so seeking back returns to the same angle. With reduced
+motion enabled the camera stays still. Drag the car to check a particular angle.
+
+Open **Lighting and display**. Use **Studio** to see body details and **Night**
+to check where light falls on the ground. Choose a **Preview paint** swatch
+to see the car in Graphite, Pearl white, Black, Deep blue, Crimson or Copper.
+LightForge remembers the finish on this device.
+
+Leave **Render quality** on **Auto** to adapt to playback performance. For a
+closer look, select **High**. Try **Balanced** if playback stutters or **Battery**
+to reduce rendering work. All three levels keep lamp glow and edge smoothing.
+Changing the camera, lighting, paint or quality leaves the exported commands
+untouched.
+
+The preview uses the compiled sequence. Geometry, brightness, reflections and
+motor travel are estimates. Check the actual car in safe conditions before
+relying on its behavior. Never operate a light show while driving.
 
 ## Projects, backup and cache
 

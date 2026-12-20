@@ -7,12 +7,100 @@ const zeroRGB=[0,0,0];
 const windowBindings=[['windowFL',37],['windowRL',38],['windowFR',39],['windowRR',40]];
 const clamp=v=>Math.max(0,Math.min(1,Number(v)||0));
 const V=p=>new THREE.Vector3(...p);
+// Only the inner door liners, dashboard, console and seats receive cabin bounce.
+// Split these from the exterior black trim before batching the static meshes.
+const doorLinings=new Set([228,230,231,232,234,235,236,238,256,258,259,260,261,264,271,272,273,274,277,279]);
+const dashboard=new Set([75,76,77,78,94,95,96,97]);
+function shadeCabin(geometry,zones){
+ // Bake the local falloff from the actual screen and trim extents once. Each
+ // vertex gets six bytes of weights. Only the six RGB uniforms change at runtime.
+ const p=geometry.attributes.position,weights=[new Uint8Array(p.count*3),new Uint8Array(p.count*3)];
+ for(let zone=0;zone<zones.length;zone++){
+  const bounds=zones[zone]?.userData.normalizedBounds;
+  if(!bounds)continue;
+  const {min,max}=bounds;
+  const radius=zone===0?.32:zone===3?.23:.34;
+  for(let i=0;i<p.count;i++){
+   const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+   const dx=Math.max(min[0]-x,0,x-max[0]),dy=Math.max(min[1]-y,0,y-max[1]),dz=Math.max(min[2]-z,0,z-max[2]);
+   const falloff=1/(1+(dx*dx+dy*dy+dz*dz)/(radius*radius));
+   weights[zone<3?0:1][i*3+zone%3]=Math.round(255*falloff*falloff*(zone===0?clamp((z-min[2])/.15):1));
+  }
+ }
+ geometry.setAttribute('cabinA',new THREE.BufferAttribute(weights[0],3,true));
+ geometry.setAttribute('cabinB',new THREE.BufferAttribute(weights[1],3,true));
+}
+function cabinMaterial(material,colors){
+ // Apply bounced light to diffuse reflectance, leaving emission, specular
+ // highlights, shadows and exported channel values entirely independent.
+ material.onBeforeCompile=shader=>{
+  shader.uniforms.cabinColors={value:colors};
+  shader.vertexShader=`attribute vec3 cabinA,cabinB;
+   uniform vec3 cabinColors[6];
+   varying vec3 cabinSpill;
+  `+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+   cabinSpill = cabinA.x*cabinColors[0] + cabinA.y*cabinColors[1] + cabinA.z*cabinColors[2]
+              + cabinB.x*cabinColors[3] + cabinB.y*cabinColors[4] + cabinB.z*cabinColors[5];`);
+  shader.fragmentShader='varying vec3 cabinSpill;\n'+shader.fragmentShader.replace('#include <lights_fragment_end>',
+   `#include <lights_fragment_end>
+    reflectedLight.indirectDiffuse += diffuseColor.rgb * cabinSpill;`);
+ };
+}
+// The 0.5–2 mm strips sit under the door and dashboard lips. Measure
+// each strip's local top and bottom edges once (at most 130 vertices).
+// In cutaway only, widen those same surfaces and bias depth past the lips.
+// Keep source positions, exterior appearance and lamp anchors unchanged.
+function exposeTrim(strip,cutawayAmount){
+ const {material,geometry}=strip;
+ material.side=THREE.DoubleSide;material.color.set(0x161c22);
+ const p=geometry.attributes.position,spread=new Float32Array(p.count);
+ for(let j=0;j<p.count;j++){
+  let min=p.getY(j),max=min;
+  for(let k=0;k<p.count;k++){
+   if(Math.abs(p.getX(k)-p.getX(j))>.004||Math.abs(p.getZ(k)-p.getZ(j))>.004)continue;
+   min=Math.min(min,p.getY(k));max=Math.max(max,p.getY(k));
+  }
+  spread[j]=(p.getY(j)-min)/Math.max(.0001,max-min);
+ }
+ geometry.setAttribute('spread',new THREE.BufferAttribute(spread,1));
+ material.onBeforeCompile=shader=>{
+  shader.uniforms.cutawayAmount=cutawayAmount;
+  shader.vertexShader='attribute float spread; uniform float cutawayAmount;\n'+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+   vec3 inset = position.z < -0.77 ? vec3(0.0,0.018,0.025) : vec3(sign(position.x)*(spread*0.014 - 0.018),0.008,0.0);
+   transformed += cutawayAmount * (inset + vec3(0.0,spread*0.032,0.0));`).replace('#include <project_vertex>',`#include <project_vertex>
+   gl_Position.z -= cutawayAmount * 0.018 * gl_Position.w;`);
+ };
+}
+// Partition the roof seals and mirror stem from the one-piece interior shell.
+// Reuse the existing roof batch so hiding these pieces adds no draw calls.
+function splitHeadliner(shell){
+ const geometry=shell.geometry,index=geometry.index,p=geometry.attributes.position;
+ const body=[],roof=[];
+ for(let i=0;i<index.count;i+=3){
+  const a=index.getX(i),b=index.getX(i+1),c=index.getX(i+2);
+  const x=(p.getX(a)+p.getX(b)+p.getX(c))/3;
+  const y=(p.getY(a)+p.getY(b)+p.getY(c))/3;
+  const z=(p.getZ(a)+p.getZ(b)+p.getZ(c))/3;
+  (Math.abs(x)<.575&&y>1.15&&z>-.6&&z<1.12?roof:body).push(a,b,c);
+ }
+ const headliner=shell.clone(false);
+ headliner.geometry=new THREE.BufferGeometry().setIndex(roof);
+ for(const [key,attribute] of Object.entries(geometry.attributes))headliner.geometry.setAttribute(key,attribute);
+ geometry.setIndex(body);
+ headliner.userData.headliner=true;
+ shell.parent.add(headliner);
+ return headliner;
+}
 export function buildHighlandRig(source){
  const textile=cargoTextile();
  const root=new THREE.Group();root.name='Highland_Model_3';root.add(source);root.updateMatrixWorld(true);
- const nodes=[],parts={},lamps=[],drivers=[],materials=new Map(),cutaway=[],brakeEmitters=[];
+ const nodes=[],parts={},lamps=[],drivers=[],materials=new Map(),paintMaterials=[],cutaway=new Set(),brakeEmitters=[];
  source.traverse(o=>{if(o.isMesh){nodes.push(o);}});
  const node=(mesh,c)=>nodes.find(o=>o.userData.sourceMesh===mesh&&o.userData.sourceComponent===c&&!o.name.includes('_trunk_'));
+ const shell=node(12,17);
+ if(shell)nodes.push(splitHeadliner(shell));
+ const rgbBindings=[node(1,0),node(3,1),node(6,1),node(6,2),node(6,0),node(3,0)];
+ const cabinColors=rgbBindings.map(()=>new THREE.Color(0)),cutawayAmount={value:0};
  const group=(key,pivot)=>{const g=new THREE.Group();g.name=key;g.position.copy(V(pivot));root.add(g);parts[key]=g;return g;};
  const trunk=group('trunk',[0,1.135,1.55]),charge=group('charge',[-.788,.86,1.814]);
  const chargeHingeAxis=new THREE.Vector3(-.94,-.34,0).normalize();
@@ -20,25 +108,59 @@ export function buildHighlandRig(source){
  root.updateMatrixWorld(true);
  const attach=(o,g)=>{if(o){g.attach(o);o.userData.rigPart=g.name;}};
  for(const o of nodes){const m=o.userData.sourceMesh,c=o.userData.sourceComponent;let type='base';if(m===16&&c>=4)type='seat';
+  if((m===11&&doorLinings.has(c))||(m===12&&dashboard.has(c)))type='lining';
+  // Mesh 7 also contains the passenger-side windows. A dark window tint
+  // on the optical covers used to obscure the actual front diffusers.
+  if(m===7&&c>=2)type='lens';
+  const b=o.userData.normalizedBounds;
+  if(o.userData.headliner||m===8||(m===4&&[31,32,33].includes(c))||
+     (m>=10&&m<=12&&b&&b.min[1]>1.1&&b.min[0]>-.59&&b.max[0]<.59&&b.min[2]>-.55&&b.max[2]<1.1))type='roof';
   if(o.name.includes('_trunk_'))type='lid';
   // Preserve the original asymmetric floor, side bins, loading lip and split seatback geometry.
   if(m===12&&[5,29,39,43,137,140].includes(c))type='cargo';
   if(m===12&&[4,73,74].includes(c))type='lampPocket';
   const old=o.material,key=old.name+type;let material=materials.get(key);
   if(!material){material=old.clone();material.emissive?.set(0);material.emissiveIntensity=0;material.envMapIntensity=.7;material.side=THREE.FrontSide;
-   if(m===9)material=new THREE.MeshPhysicalMaterial({name:old.name,color:0x06080b,metalness:.14,roughness:.23,clearcoat:1,clearcoatRoughness:.19,envMapIntensity:.70});
+   if(m===9){
+    material=new THREE.MeshPhysicalMaterial({name:old.name,color:0x324c65,metalness:.64,roughness:.24,clearcoat:.78,clearcoatRoughness:.19,envMapIntensity:1.02});
+    paintMaterials.push(material);
+   }
    if(m===11||m===12){material.color.set(0x111318);material.roughness=.5;material.metalness=.16;}
-   if(m===13){material.color.set(0x434a53);material.roughness=.29;material.metalness=.78;}
-   if(m===10){material.roughness=.26;material.metalness=.8;}
-   if(m===17){material.roughness=.91;material.metalness=0;}
+   if(m===4){material.roughness=.42;material.metalness=.12;material.envMapIntensity=.52;}
+   if(m===13){material.color.set(0x8a94a1);material.roughness=.29;material.metalness=.76;material.vertexColors=true;}
+   if(m===14||m===15){material.color.set(m===14?0x530916:0x512914);material.roughness=.32;material.metalness=.14;material.envMapIntensity=.4;}
+   if(m===10){material.color.set(0xb3c2cd);material.roughness=.31;material.metalness=.78;}
+   if(m===17){material.color.set(0x979797);material.roughness=.91;material.metalness=0;material.normalScale.setScalar(.62);}
    if(type==='lid')material.side=THREE.DoubleSide;
    if(type==='lampPocket'){material.color.set(0x28292a);material.roughness=.88;material.metalness=0;material.side=THREE.DoubleSide;}
    if(type==='cargo'){material.map=textile;material.name='Cargo_carpet';material.color.set(0x383739);material.roughness=.98;material.metalness=0;material.vertexColors=true;material.envMapIntensity=.25;}
-   if(type==='seat'){material.color.set(0x252930);material.roughness=.7;material.metalness=0;}
-   if(old.transparent){material.color.set(0x101a24);material.opacity=.62;material.depthWrite=false;material.roughness=.11;material.metalness=.25;material.side=THREE.DoubleSide;}
+   if(type==='seat'||type==='lining'){
+    material.color.set(type==='seat'?0x4e5660:0x333d49);material.roughness=.78;material.metalness=0;
+    cabinMaterial(material,cabinColors);
+   }
+   if(old.transparent){
+    const lens=type==='lens';
+    material.color.set(lens?0x1e2732:0x0a1928);material.opacity=lens?.16:m===8?.66:.61;
+    material.roughness=lens?.2:.18;material.metalness=.05;material.envMapIntensity=lens?.38:.66;
+    material.depthWrite=false;material.side=THREE.DoubleSide;material.forceSinglePass=true;
+   }
    if(m===16&&c<4){material.color.set(0x414950);material.roughness=.22;}
    if(m===0||m===1){material.emissiveMap=null;material.color.set(0x0b0d10);}
    materials.set(key,material);
+  }
+  if(type==='seat'||type==='lining')shadeCabin(o.geometry,rgbBindings);
+  if(type==='roof')cutaway.add(o);
+  // Recess the hidden hood liner. Its narrow vertical ribs can otherwise
+  // break through the paint at grazing angles with multisampled depth.
+  if(m===11&&c===117)o.position.y-=.025;
+  if(m===13){
+   // Machined spoke fronts catch the light. Recessed faces stay graphite.
+   const normals=o.geometry.attributes.normal,colors=new Uint8Array(normals.count*3);
+   for(let i=0;i<normals.count;i++){
+    const v=Math.round(52+203*Math.pow(Math.abs(normals.getX(i)),5));
+    colors.fill(v,i*3,i*3+3);
+   }
+   o.geometry.setAttribute('color',new THREE.BufferAttribute(colors,3,true));
   }
   if(type==='cargo'){
    // A dark textile contact gradient around the wheelhouses, seatback and
@@ -60,12 +182,9 @@ export function buildHighlandRig(source){
   if((m===9&&c===15)||(m===11&&c===226)||(m===10&&c===3))attach(o,parts.mirrorR);
   if(o.name.includes('_trunk_'))attach(o,trunk);
   // Mesh 12 includes the body-side lamp mounting pockets behind the moving C lamps.
-  const b=o.userData.normalizedBounds;
   if(b&&b.min[2]>1.90&&b.min[1]>.60&&b.max[1]<1.09&&m!==9&&m!==8&&m!==12)attach(o,trunk);
   // The rear driver-side port cover is separate from the lid-mounted rear lamp.
   if((m===4&&[17,19,22].includes(c))||(m===14&&c===5))attach(o,charge);
-  if(m===8&&(c===0||c===1))cutaway.push(o);
-  if(m===4&&c===32)cutaway.push(o);
  }
  const cloneLamp=(o)=>{if(!o)return null;if(!o.userData.lamp){o.material=o.material.clone();o.material.emissiveMap=null;o.userData.lamp=true;o.castShadow=false;}return o;};
  const addLamp=(ids,objects,value,tint=0xe7f5ff,normal=[0,0,-1],estimatedMapping=false,peakIntensity=7)=>{
@@ -167,8 +286,19 @@ export function buildHighlandRig(source){
  // Real interior ambient trim surfaces from the imported cabin and front display.
  // The official RGB interface exposes the center FRONT display only. The rear
  // passenger screen remains a normal screen, not a seventh RGB output.
- const rgbBindings=[[node(1,0)],[node(3,1)],[node(6,1)],[node(6,2)],[node(6,0)],[node(3,0)]];
- for(let i=0;i<6;i++){const objects=rgbBindings[i].filter(Boolean),tint=new THREE.Color();addLamp('rgb-'+i,objects,d=>{const rgb=d?.interior?.[i]||zeroRGB;return Math.max(rgb[0],rgb[1],rgb[2])/255;},d=>{const rgb=d?.interior?.[i]||zeroRGB,peak=Math.max(rgb[0],rgb[1],rgb[2],1);return tint.setRGB(rgb[0]/peak,rgb[1]/peak,rgb[2]/peak,THREE.SRGBColorSpace);},[0,1,0],false,i===0?7:3);}
+ for(let i=0;i<rgbBindings.length;i++){
+  const tint=new THREE.Color();
+  const lamp=addLamp('rgb-'+i,[rgbBindings[i]],d=>{
+   const rgb=d?.interior?.[i]||zeroRGB;
+   return Math.max(rgb[0],rgb[1],rgb[2])/255;
+  },d=>{
+   const rgb=d?.interior?.[i]||zeroRGB,peak=Math.max(rgb[0],rgb[1],rgb[2],1);
+   return tint.setRGB(rgb[0]/peak,rgb[1]/peak,rgb[2]/peak,THREE.SRGBColorSpace);
+  },[0,1,0],false,i===0?7:3);
+  if(!lamp)continue;
+  if(i!==0)exposeTrim(lamp.object,cutawayAmount);
+  drivers.push(()=>cabinColors[i].copy(lamp.object.material.emissive).multiplyScalar(lamp.physicalValue*(i===0?2.5:3.4)));
+ }
  // The port status light is the Tesla T-shaped indicator, not a glowing ring.
  const logoCap=new THREE.Shape();logoCap.moveTo(-.037,.026);logoCap.quadraticCurveTo(0,.043,.037,.026);logoCap.lineTo(.035,.020);logoCap.quadraticCurveTo(0,.034,-.035,.020);logoCap.closePath();
  const logoStem=new THREE.Shape();logoStem.moveTo(-.029,.017);logoStem.quadraticCurveTo(0,.029,.029,.017);logoStem.lineTo(.008,.009);logoStem.lineTo(.003,-.032);logoStem.lineTo(-.003,-.032);logoStem.lineTo(-.008,.009);logoStem.closePath();
@@ -202,10 +332,15 @@ export function buildHighlandRig(source){
  // Merge static geometry after assigning motion and emissive groups. Keeps the
  // detailed mesh at mobile-friendly draw counts rather than 684 draw calls.
  root.updateMatrixWorld(true);const buckets=new Map();
- for(const o of nodes){if(o.userData.lamp||cutaway.includes(o)||o.userData.rigPart)continue;
+ for(const o of nodes){if(o.userData.lamp||o.userData.rigPart)continue;
   const k=o.material.uuid;if(!buckets.has(k))buckets.set(k,[]);buckets.get(k).push(o);
  }
- for(const list of buckets.values()){if(list.length<2)continue;const geometries=list.map(o=>o.geometry.clone().applyMatrix4(o.matrixWorld));const merged=mergeGeometries(geometries,false);geometries.forEach(g=>g.dispose());if(!merged)continue;const mesh=new THREE.Mesh(merged,list[0].material);mesh.name='Static_'+list[0].material.name;mesh.castShadow=list[0].castShadow;mesh.receiveShadow=true;root.add(mesh);list.forEach(o=>o.removeFromParent());}
+ for(const list of buckets.values()){if(list.length<2)continue;const geometries=list.map(o=>o.geometry.clone().applyMatrix4(o.matrixWorld));const merged=mergeGeometries(geometries,false);geometries.forEach(g=>g.dispose());if(!merged)continue;const mesh=new THREE.Mesh(merged,list[0].material);mesh.name='Static_'+list[0].material.name;mesh.castShadow=list[0].castShadow;mesh.receiveShadow=true;root.add(mesh);
+  if(cutaway.has(list[0])){
+   for(const o of list)cutaway.delete(o);
+   cutaway.add(mesh);
+  }
+  list.forEach(o=>o.removeFromParent());}
  root.updateMatrixWorld(true);const fitPoints=[];
  root.traverse(o=>{if(!o.isMesh)return;const a=o.geometry.attributes.position,step=Math.max(1,Math.ceil(a.count/240));for(let i=0;i<a.count;i+=step){const p=new THREE.Vector3().fromBufferAttribute(a,i).applyMatrix4(o.matrixWorld);fitPoints.push(p);if(o.userData.rigPart==='trunk')for(const angle of [.75,1.55])fitPoints.push(p.clone().sub(trunk.position).applyAxisAngle(new THREE.Vector3(1,0,0),-angle).add(trunk.position));}});
  // Environmental spill originates at the same physical optic surfaces as the
@@ -213,18 +348,23 @@ export function buildHighlandRig(source){
  const opticCenter=objects=>{const bounds=new THREE.Box3();for(const o of objects)bounds.expandByObject(o);return bounds.getCenter(new THREE.Vector3());};
  const lightingAnchors={tail:[26,27].map(id=>opticCenter(lamps.find(l=>l.id===id)?.objects||[])),headlights:[1,2].map(id=>opticCenter(lamps.find(l=>l.id===id)?.objects||[])),reverse:reverseOptics.map(opticCenter),fasciaTail:fasciaTailOptics.map(opticCenter)};
  const positions=new Float64Array(47),lastPositions=new Float64Array(47);lastPositions.fill(NaN);
- const usedClosures=[35,36,37,38,39,40,41,46];
- return {root,lamps,parts,chargeLED,fitPoints,lightingAnchors,usesFasciaTails,
+ const shadowClosures=[35,36,41,46];
+ return {root,lamps,parts,paintMaterials,chargeLED,fitPoints,lightingAnchors,usesFasciaTails,
   update(data){
    positions.fill(0);positions[35]=positions[36]=1;
    for(const c of data?.closures||[]){if(c.channel>=0&&c.channel<positions.length)positions[c.channel]=clamp(c.openFraction??c.estimatedPosition??positions[c.channel]);}
-   let moved=false;for(const ch of usedClosures){if(positions[ch]!==lastPositions[ch]){moved=true;lastPositions[ch]=positions[ch];}}
-   if(moved){for(const [key,ch] of windowBindings)parts[key].position.y=-positions[ch]*.53;
+   // The four moving windows are transparent and cast no shadows.
+   for(const [key,ch] of windowBindings)if(positions[ch]!==lastPositions[ch]){
+    parts[key].position.y=-positions[ch]*.53;lastPositions[ch]=positions[ch];
+   }
+   let shadowDirty=false;
+   for(const ch of shadowClosures)if(positions[ch]!==lastPositions[ch]){shadowDirty=true;lastPositions[ch]=positions[ch];}
+   if(shadowDirty){
     parts.mirrorL.rotation.y=(1-positions[35])*1.32;parts.mirrorR.rotation.y=-(1-positions[36])*1.32;
     trunk.rotation.x=-positions[41]*1.55;charge.quaternion.setFromAxisAngle(chargeHingeAxis,positions[46]*1.65);socket.visible=chargeLED.visible=positions[46]>.04;
    }
-   for(const apply of drivers)apply(data);return moved;
+   for(const apply of drivers)apply(data);return shadowDirty;
   },
-  setCutaway(value){for(const o of cutaway)o.visible=!value;}
+  setCutaway(value){cutawayAmount.value=value?1:0;for(const o of cutaway)o.visible=!value;}
  };
 }

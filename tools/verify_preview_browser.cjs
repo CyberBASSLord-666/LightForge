@@ -6,7 +6,7 @@ const receiptPath=path.join(outDir,'preview-verification.json');
 const out={release:version,scope:'Desktop Chromium WebGL2 with SwiftShader software rasterization; no Android phone GPU or vehicle testing.',startedAt:new Date().toISOString(),status:'running',passed:false,checks:[],errors:[],externalRequests:[],quality:[],screenshots:[]};
 // Invalidate any earlier success before loading browser dependencies or assets.
 fs.writeFileSync(receiptPath,JSON.stringify(out,null,2));
-const files=['qa/locked-benchmark/local-http-security.cjs','web/version.js','web/preview/src/vehicle-preview.js','web/preview/src/highland-rig.js','web/preview/src/trunk-interior.js','web/preview/vehicle-preview.js','web/engine/show-engine.js','web/engine/light-planner.js','web/engine/movement-planner.js','web/engine/vehicle-profile.js','web/app.js','web/preview/models/highland.glb','tools/verify_preview_browser.cjs'];
+const files=['qa/locked-benchmark/local-http-security.cjs','web/version.js','web/preview/src/vehicle-preview.js','web/preview/src/highland-rig.js','web/preview/src/camera-path.js','web/preview/src/studio-bloom.js','web/preview/src/studio-floor.js','web/preview/src/studio-environment.js','web/preview/src/trunk-interior.js','web/preview/vehicle-preview.js','web/engine/show-engine.js','web/engine/light-planner.js','web/engine/movement-planner.js','web/engine/vehicle-profile.js','web/app.js','web/preview/models/highland.glb','tools/verify_preview_browser.cjs'];
 const hashes=()=>Object.fromEntries(files.map(p=>[p,crypto.createHash('sha256').update(fs.readFileSync(root+'/'+p)).digest('hex')]));
 const firstHashes=hashes();
 const html=`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0;background:#080d13;color:#e4efff;font:16px system-ui}main{width:390px;max-width:100%;padding-top:12px}h1,p{margin:12px;font-size:16px}canvas{display:block;width:100%;height:340px}button{padding:10px}#spacer{height:1800px}</style></head><body><main><h1>LightForge · Highland preview</h1><canvas id="carCanvas" tabindex="0"></canvas><p id="previewStatus"></p><button data-stage="studio">Studio</button><button data-stage="night">Night</button><p>2025 Model 3 · LR RWD · estimated motor travel</p></main><div id="spacer"></div><script src="version.js"></script><script src="engine/vehicle-profile.js"></script><script src="engine/light-planner.js"></script><script src="engine/movement-planner.js"></script><script src="engine/show-engine.js"></script><script src="preview/vehicle-preview.js"></script><script>window.preview=new VehiclePreview(document.querySelector('canvas'));window.qualityEvents=[];preview.canvas.addEventListener('previewperformance',e=>qualityEvents.push(e.detail));const frames=new Uint8Array(4000*200);function set(ch,start,end,v){for(let f=Math.floor(start*50);f<Math.floor(end*50);f++)frames[f*200+ch-1]=v;}set(3,1,3,204);set(5,0,3,255);set(25,0,3,255);set(28,0,3,255);set(30,0,3,255);set(37,0,.5,63);set(41,0,.5,63);set(35,0,.5,191);set(46,0,2,63);set(46,2,5,127);for(let f=0;f<4000;f++){frames[f*200+175]=64;frames[f*200+176]=128;frames[f*200+177]=255;}window.show={frames,frameCount:4000,stepMs:20,channels:200,channelCount:200,duration:80,sections:[{start:0,end:80,label:'Preview test'}]};window.renderAt=t=>preview.render(ShowEngine.stateAt(show,t),t);</script></body></html>`;
@@ -136,12 +136,55 @@ function assetServer(){
  assert.deepStrictEqual(otherFixtures.interior.map(l=>l.surface),['mat01_mesh01_component000','mat03_mesh03_component001','mat06_mesh06_component001','mat06_mesh06_component002','mat06_mesh06_component000','mat03_mesh03_component000']);
  assert(otherFixtures.interior[0].intensity>otherFixtures.interior[1].intensity&&otherFixtures.interior.slice(1).every(l=>l.intensity===otherFixtures.interior[1].intensity&&l.intensity>0));
  out.chargeAndCabin=otherFixtures;out.checks.push('Decoded show commands raise the charge cover above the fixed inlet, light the unplugged indicator, animate its Dance colors, and drive four independent windows and six cabin RGB surfaces with a brighter front display.');
+ const shadows=await page.evaluate(()=>{
+  const rig=preview.rig;
+  rig.update(null);
+  const windowOnly=rig.update({closures:[{channel:37,openFraction:.5}]});
+  const height=rig.parts.windowFL.position.y;
+  const lid=rig.update({closures:[{channel:41,openFraction:.5}]});
+  renderAt(1.5);preview.getSnapshot();
+  return {windowOnly,height,lid};
+ });
+ assert.deepStrictEqual(shadows,{windowOnly:false,height:-.265,lid:true});
+ out.checks.push('Non-casting glass moves without refreshing the shadow map. The moving trunk still refreshes it.');
  const expected=await page.evaluate(()=>preview.getSnapshot());assert(Math.abs(expected.lamps.find(x=>x.id===3).value-.5)<.011);
  for(const quality of ['high','balanced','battery']){
   await page.evaluate(q=>preview.setQuality(q),quality);await settle(page);const current=await page.evaluate(()=>({snapshot:preview.getSnapshot(),performance:preview.getPerformance(),emitter:preview.rig.lamps.find(x=>x.id===3).object.material.emissiveIntensity,frame:preview.last[0].frame,shadowAuto:preview.renderer.shadowMap.autoUpdate}));assert.deepStrictEqual(current.snapshot,expected);assert.equal(current.emitter,3.5);assert(current.performance.bloomEnabled);assert.equal(current.performance.effectiveQuality,quality);assert.equal(current.shadowAuto,false);out.quality.push(current.performance);
   const path=`${outDir}/preview-${quality}.png`;await page.locator('main').screenshot({path});out.screenshots.push(path);
  }
  assert(out.quality[0].pixelRatio>out.quality[1].pixelRatio&&out.quality[1].pixelRatio>out.quality[2].pixelRatio);assert.deepStrictEqual(out.quality.map(x=>x.shadowSize),[1024,512,256]);out.checks.push('All manual qualities change raster/shadow resolution while preserving exact frames, fades, RGB, closure states, every emitter and estimated-mapping flags.');
+ assert(['FXAA','MSAA'].includes(out.quality[0].antiAliasing));
+ for(const q of out.quality.slice(1))assert.equal(q.antiAliasing,'FXAA');
+ const spill=await page.evaluate(()=>{
+  const p=preview,gl=p.renderer.getContext(),frames=new Uint8Array(4*200);
+  frames[200+12]=255;frames[400+13]=255;
+  const fixture={...show,frames,frameCount:4,duration:.08};
+  const camera=p.camera.position.clone(),rotation=p.camera.quaternion.clone();
+  p.camera.position.set(0,3,-5);p.camera.lookAt(0,0,-2.4);
+  p.setStage('night');
+  const sample=frame=>{
+   const data=ShowEngine.stateAt(fixture,frame*.02);
+   p.applyState(data,frame*.02);p.composer.render();
+   return [-.8,.8].map(x=>{
+    const v=camera.clone().set(x,-.006,p.rig.lightingAnchors.headlights[0].z-.4).project(p.camera);
+    const pixel=new Uint8Array(4);
+    gl.readPixels(Math.floor((v.x+1)*gl.drawingBufferWidth/2),Math.floor((v.y+1)*gl.drawingBufferHeight/2),1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+    return Array.from(pixel);
+   });
+  };
+  const values=[0,1,2,0].map(sample);
+  p.camera.position.copy(camera);p.camera.quaternion.copy(rotation);
+  p.setStage('studio');renderAt(1.5);p.getSnapshot();
+  return {values,error:gl.getError()};
+ });
+ const [off,left,right,back]=spill.values;
+ assert.equal(spill.error,0);assert.deepStrictEqual(off,back);
+ for(const [a,b] of [[left[0],left[1]],[right[1],right[0]]]){
+  assert(a[0]>b[0]+25&&a[0]>a[1]&&a[1]>a[2],'Amber floor bounce must follow its own indicator: '+JSON.stringify(spill));
+ }
+ out.indicatorSpill=spill;
+ out.checks.push('Each quality smooths edges. The Battery framebuffer shows independent amber ground reflections and no afterimage on rewind.');
+ await settle(page);
  assert(await page.evaluate(()=>{try{preview.setQuality('invalid');return false;}catch(e){return e instanceof RangeError;}}));assert.equal(await page.evaluate(()=>localStorage.getItem('lightforge-preview-quality')),'battery');out.checks.push('Quality preference persists and invalid modes fail explicitly.');
  const frozen=await page.evaluate(()=>preview.renderCount);await page.waitForTimeout(250);assert.equal(await page.evaluate(()=>preview.renderCount),frozen);out.checks.push('Paused, settled preview does not continually redraw.');
  // Projection data is lazy. During playback update neither scans provenance nor allocates snapshots until asked.
