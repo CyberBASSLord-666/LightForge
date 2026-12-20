@@ -62,6 +62,7 @@
     let token=timing?.begin('performance.choreography_planning'),scope='light-candidate-planning';
     try{
     const ctx=context(m),step=s.stepMs/1000,shift=s.offsetMs/1000,end=show.frameCount*step-step;
+    const recoveryFrames=Math.ceil(.08/step-1e-9);
     const outputs=PROFILE.outputs.filter(o=>o.available&&o.kind==='light'),byId=new Map(outputs.map(o=>[o.id,o]));
     const candidates=[],accepted=[],lanes=new Map(outputs.map(o=>[o.id,[]]));let serial=0,gestureSerial=0;
     const symmetry={requestedPairs:0,reservationSuppressedPairs:0,acceptedPairs:0,collisionSuppressedPairs:0,filteredPairs:0};
@@ -81,10 +82,42 @@
     const separatedVoice=m.vocals?.sourceSeparated===true&&m.vocals?.source==='separated-vocals';
     const voiceRoutes=separatedVoice?[]:vocalPhrases.filter(p=>!p.continuation).map((p,i)=>({p,ids:vocalFocus>=.55?voicePair:[voiceSide(i%2)].filter(Boolean),length:vocalFocus>=.55?p.end-p.start:Math.min(p.end-p.start,.18+vocalFocus*.3)}));
     const bassRoutes=bassNotes.map((p,i)=>{const left=i%2===0,ids=[bassSide(left)].filter(Boolean);if(bassFocus>=.55&&p.strength>=.65)enabled('brakes')&&ids.push('brakes');if(bassFocus>=.8&&p.strength>=.88&&p.end-p.start>=.5)bassSide(!left)&&ids.push(bassSide(!left));return {p,ids:[...new Set(ids)],length:bassFocus>=.55?Math.min(p.end-p.start,2.2):Math.min(p.end-p.start,.12+bassFocus*.2)};});
-    // A sustained note must release before the next entrance on the same lamp.
-    // Resolve from the end so every note keeps its original time, never a delay.
-    const nextBass=new Map();
-    for(let i=bassRoutes.length-1;i>=0;i--){const cue=bassRoutes[i];for(const id of cue.ids){const next=nextBass.get(id);if(next!==undefined)cue.length=Math.max(0,Math.min(cue.length,next-cue.p.start-.08));nextBass.set(id,cue.p.start);}}
+    // An 80 ms rest takes six complete frames on the 15 ms clock. Work
+    // backwards from the actual next attack, including the whole-show offset.
+    // Trim only an automatic tail, never move the next entrance or lengthen
+    // the source. Keep the musical 100 ms eligibility test before rounding.
+    const recoveryDeadline=next=>(Math.round((next+shift)/step)-recoveryFrames)*step-shift;
+    function spaceEntrances(routes,bass){
+      const nextOnLamp=new Map();
+      for(let i=routes.length-1;i>=0;i--){
+        const cue=routes[i],{p}=cue;
+        if(!ctx.active(p.start))continue;
+        // Adjacent notes can alternate beams while sharing a brake accent.
+        // Drop only the optional brake if it alone needs recovery. Never
+        // split a bilateral gesture or relax the 100 ms hold + 80 ms rest.
+        if(bass&&cue.ids.length>1&&cue.ids.includes('brakes')){
+          const tooClose=id=>(nextOnLamp.get(id)??Infinity)-p.start<.10+.08-1e-9;
+          if(tooClose('brakes')&&!cue.ids.some(id=>id!=='brakes'&&tooClose(id))){
+            cue.ids=cue.ids.filter(id=>id!=='brakes');
+          }
+        }
+        let next=Infinity;
+        for(const id of cue.ids){
+          next=Math.min(next,nextOnLamp.get(id)??Infinity);
+          nextOnLamp.set(id,p.start);
+        }
+        // Preserve guided vocal passages and overlapping phrase estimates.
+        if(!Number.isFinite(next)||(!bass&&(p.manual||p.end>next+1e-9)))continue;
+        const span=Math.min(cue.length,next-p.start-.08);
+        if(span<.1-1e-9){
+          if(bass)cue.length=0;
+          continue;
+        }
+        cue.length=Math.min(span,recoveryDeadline(next)-p.start);
+      }
+    }
+    spaceEntrances(voiceRoutes,false);
+    spaceEntrances(bassRoutes,true);
     for(const {p,ids,length}of voiceRoutes.concat(bassRoutes))if(length>0)for(const id of ids)reserve(id,p.start,p.start+length);
     for(const [id,spans]of reservations){const merged=[];for(const span of spans.sort((a,b)=>a.start-b.start)){const last=merged[merged.length-1];if(last&&span.start<=last.end)last.end=Math.max(last.end,span.end);else merged.push({...span});}reservations.set(id,merged);}
     const reserved=(id,start,finish)=>{const spans=reservations.get(id);if(!spans)return false;const i=lower(spans,finish,'start')-1;return i>=0&&spans[i].end>start;};
@@ -115,8 +148,14 @@
       for(const point of pool.sort((a,b)=>b.priority-a.priority||a.time-b.time)){const bin=Math.floor(point.time/spacing);let collision=false;for(let b=bin-1;b<=bin+1;b++)if((occupied.get(b)||[]).some(t=>Math.abs(t-point.time)<spacing-1e-8)){collision=true;break;}if(!collision){selected.push(point);const bucket=occupied.get(bin)||[];bucket.push(point.time);occupied.set(bin,bucket);}}
       selected.sort((a,b)=>a.time-b.time);
       for(let i=0;i<selected.length;i++){
-        const point=selected[i],next=selected[i+1]?.time??p.end,ni=lower(localNotes,point.time+.050001,'start')-1,match=localNotes[ni],note=point.note||(match?.end>point.time?match:null);
-        const available=Math.min(next-.08,p.end)-point.time;if(available<.10)continue;
+        const point=selected[i],ni=lower(localNotes,point.time+.050001,'start')-1,match=localNotes[ni],note=point.note||(match?.end>point.time?match:null);
+        // Leave recovery space for another attack, including a nearby next
+        // phrase. An isolated phrase ending is already a release boundary.
+        const following=vocalPhrases[pi+1];
+        const nextAttack=selected[i+1]?.time??(following&&!following.continuation?Math.max(following.start,p.end):Infinity);
+        const musicalSpan=Math.min(nextAttack-.08,p.end)-point.time;
+        if(musicalSpan<.10-1e-9)continue;
+        const available=Math.min(musicalSpan,recoveryDeadline(nextAttack)-point.time);
         const held=note&&note.end-point.time>=.7,phrasePeak=point.strength>=.82&&point.confidence>=.65;
         const direction=vocalStrategy&&typeof vocalStrategy.directionFor==='function'
           ?vocalStrategy.directionFor({sourceStart:p.start,sourceEventTime:point.time,kind:point.kind,note})
@@ -234,13 +273,14 @@
         // before those points; there is no invented word or syllable timeline.
         const points=[{time:p.start},...selected.sort((a,b)=>a.time-b.time)];
         for(let i=0;i<points.length;i++){
-          const start=points[i].time,stop=i+1<points.length?points[i+1].time-.08:finish;if(stop-start<.1)continue;
+          const start=points[i].time,next=points[i+1]?.time;
+          const stop=next===undefined?finish:Math.min(next-.08,recoveryDeadline(next));
           const release=vocalFocus>=.55&&stop-start>=.75?.5:0,accent=i>0&&start===points[i].time;
           add(ids,start,stop-start,64+vocalFocus*5,accent?'estimated vocal-region accent':'estimated vocal '+(release?'sustain':'entrance'),p.strength,0,false,{role:'vocals',preserveSpan:true,release,sourceStart:p.start,sourceEnd:p.end,sourceConfidence:p.confidence,sourceEventTime:points[i].time,estimatedAccent:accent});
         }
       }
       for(const {p,ids,length}of bassRoutes){
-        if(length>=.1)add(ids,p.start,length,62+bassFocus*5+p.strength*2,'pitched bass note',p.strength,0,false,{role:'bass',preserveSpan:true,sourceStart:p.originalStart??p.start,sourceEnd:p.end,sourceEventTime:p.start,sourceConfidence:p.confidence,midi:p.midi,frequency:p.frequency});
+        if(length>0)add(ids,p.start,length,62+bassFocus*5+p.strength*2,'pitched bass note',p.strength,0,false,{role:'bass',preserveSpan:true,sourceStart:p.originalStart??p.start,sourceEnd:p.end,sourceEventTime:p.start,sourceConfidence:p.confidence,midi:p.midi,frequency:p.frequency});
       }
       // Motifs repeat over phrases. Meter, phase and beat spacing come from the
       // analysis, rather than a hard-coded four-beat clock or average BPM.
@@ -372,10 +412,10 @@
       if(b<=a)return {ok:false,reason:'duration'};
       if(cue.fade&&b-a<2*Math.ceil((cue.fade+.05)/step-1e-9))return {ok:false,reason:'ramp-duration'};
       const lane=lanes.get(cue.id);if(!lane)return {ok:false,reason:'unavailable'};
-      const index=lower(lane,a,'a'),gap=Math.ceil(.08/step-1e-9);
+      const index=lower(lane,a,'a');
       // A section boundary changes the arrangement, not the lamp's recovery
       // time. Independent attacks need the same dark gap on either side of it.
-      if(index>0&&lane[index-1].b+gap>a||index<lane.length&&b+gap>lane[index].a)return {ok:false,reason:'collision'};
+      if(index>0&&lane[index-1].b+recoveryFrames>a||index<lane.length&&b+recoveryFrames>lane[index].a)return {ok:false,reason:'collision'};
       return {ok:true,a,b,lane,index};
     }
     function accept(cue,slot){

@@ -41,6 +41,12 @@ function nativeRuntimeProfile(options,hasNative,hasMdx,hasGame){
  return validNativeProfile(profile)?profile:null;
 }
 function validAssetRecord(value){return !!value&&Number.isSafeInteger(value.bytes)&&value.bytes>0&&typeof value.sha256==='string'&&HEX_256.test(value.sha256);}
+// Each MDX pass returns over three million floats on the WebView thread.
+// Scan the exact view without a generic array callback per element.
+function allFinite(samples){
+ for(let i=0,n=samples.length;i<n;i++)if(!Number.isFinite(samples[i]))return false;
+ return true;
+}
 async function assetsFingerprint(signal){
  if(implementationAssets)return implementationAssets;
  const response=await fetch(new URL(ASSET_MANIFEST,base),{cache:'no-store',signal});
@@ -77,6 +83,27 @@ async function analysisCacheIdentity(options={},signal,refreshEpoch=null){
  const workId=await scope.LightForgeAnalysisStore.hash(new TextEncoder().encode(JSON.stringify(binding)));
  return {schemaVersion:1,pipeline:ANALYSIS_PIPELINE_REVISION,persistent,verified:implementation.verified===true,workId,execution,refreshEpoch:epoch,implementationFingerprint:implementation.fingerprint,assetFingerprint:implementation.assets,nativeRuntimeProfile:implementation.native};
 }
+// Studio separation and singing inference use the original 44.1 kHz WAV and
+// its sample clock. Neither consumes a beat grid, user overrides or a project
+// name. Only these stages can share a namespace. A forced refresh (including
+// its retries) stays entirely inside the original epoch-scoped namespace.
+async function studioWorkIdentity(options,identity,windowScope=false){
+ const store=scope.LightForgeAnalysisStore,pcm=options.studioPcmSha256;
+ if(!identity.persistent||!identity.verified||identity.refreshEpoch||options.analysisQuality==='balanced'||
+    typeof pcm!=='string'||!HEX_256.test(pcm)||typeof store.contentAddress!=='function')return null;
+ try{
+  // Only a fully hashed native input window may cross a source revision.
+  // Keep all other Studio records, including stems, scoped to the whole song.
+  const key=await store.contentAddress(windowScope?'studio-deux-windows':'studio-stems',{
+   version:1,pipeline:identity.pipeline,release:scope.LightForgeVersion?.name||'unknown',
+   quality:'precision',pcm:windowScope?null:pcm,execution:identity.execution,implementationFingerprint:identity.implementationFingerprint
+  });
+  return typeof key==='string'&&HEX_256.test(key)?key:null;
+ }catch(error){
+  if(error?.name==='AbortError')throw error;
+  return null;
+ }
+}
 function createDiagnosticClock(){
  let factory;try{factory=scope.LightForgeDiagnosticClock;}catch(_){return {start:0,now:()=>null,elapsed:()=>0};}
  if(factory&&typeof factory.create==='function')try{
@@ -102,14 +129,35 @@ function resourceDiagnostics(timings,scheduler,totalWallClockMs){
 async function analyze(audioUrl,options={},onProgress=()=>{},signal){
  const aborted=()=>new DOMException('Analysis cancelled','AbortError');
  if(signal?.aborted)throw aborted();
- const {nativePredict,nativeMdx,nativeGame,analysisImplementationFingerprint:ignoredImplementationFingerprint,analysisAssetFingerprint:ignoredAssetFingerprint,nativeRuntimeProfile:ignoredNativeRuntimeProfile,cacheIdentityQuery:ignoredCacheIdentityQuery,cacheIdentityNativeRuntimeProfile:ignoredCacheIdentityNativeRuntimeProfile,cacheIdentityExecution:ignoredCacheIdentityExecution,cacheIdentityRefreshEpoch:ignoredCacheIdentityRefreshEpoch,analysisRefreshEpoch:requestedRefreshEpoch,analysisNativeFallback:requestedNativeFallback,onNativeFallback:requestedNativeFallbackPersistence,...serializableOptions}=options;
+ const {nativePredict,nativeMdx,nativeGame,readStudioThreads,analysisImplementationFingerprint:ignoredImplementationFingerprint,analysisAssetFingerprint:ignoredAssetFingerprint,nativeRuntimeProfile:ignoredNativeRuntimeProfile,cacheIdentityQuery:ignoredCacheIdentityQuery,cacheIdentityNativeRuntimeProfile:ignoredCacheIdentityNativeRuntimeProfile,cacheIdentityExecution:ignoredCacheIdentityExecution,cacheIdentityRefreshEpoch:ignoredCacheIdentityRefreshEpoch,analysisRefreshEpoch:requestedRefreshEpoch,analysisNativeFallback:requestedNativeFallback,onNativeFallback:requestedNativeFallbackPersistence,...serializableOptions}=options;
  const actualOptions={...serializableOptions,nativePredict,nativeMdx,nativeGame,nativeRuntimeProfile:options.nativeRuntimeProfile};
  if(suppliedRefreshEpochIsInvalid(requestedRefreshEpoch))throw Error('Analysis refresh epoch is invalid. Start a fresh analysis again.');
  const refreshEpoch=normalizeRefreshEpoch(requestedRefreshEpoch);
  const {hasNative,hasMdx,hasGame}=nativeCapabilities(actualOptions),cacheIdentity=await analysisCacheIdentity(actualOptions,signal,refreshEpoch),persistent=cacheIdentity.persistent,workId=cacheIdentity.workId;
- const id=workId.slice(0,32),cacheKey='stem-'+[id.slice(0,8),id.slice(8,12),id.slice(12,16),id.slice(16,20),id.slice(20)].join('-');
+ const studioWorkId=await studioWorkIdentity(actualOptions,cacheIdentity);
+ const studioWindowId=studioWorkId&&hasNative?await studioWorkIdentity(actualOptions,cacheIdentity,true):null;
+ // The Android rhythm pass has a second WAV. It is only portable with
+ // both source digests. Browser imports use the original Blob throughout.
+ let studioRhythmId=null;
+ if(studioWorkId){
+  const rhythm=actualOptions.analysisUrl?actualOptions.studioRhythmSha256:actualOptions.studioPcmSha256;
+  if(typeof rhythm==='string'&&HEX_256.test(rhythm))try{
+   studioRhythmId=await scope.LightForgeAnalysisStore.contentAddress('studio-beat-this',{
+    version:1,studioWorkId,rhythm,source:actualOptions.analysisUrl?'analysis':'original'
+   });
+  }catch(error){if(error?.name==='AbortError')throw error;}
+ }
+ const id=(studioWorkId||workId).slice(0,32),cacheKey='stem-'+[id.slice(0,8),id.slice(8,12),id.slice(12,16),id.slice(16,20),id.slice(20)].join('-');
+ // Only opaque addresses go to the stage workers. Ignore any caller-supplied
+ // address, including a previous native execution's address on WASM fallback.
+ delete serializableOptions.studioPcmSha256;
+ delete serializableOptions.studioRhythmSha256;
+ delete serializableOptions.studioRhythmId;
+ delete serializableOptions.studioWorkId;
+ delete serializableOptions.studioWindowId;
+ delete serializableOptions.androidThreads;
  const fallbackDiagnostic=requestedNativeFallback&&typeof requestedNativeFallback==='object'&&typeof requestedNativeFallback.attemptedExecution==='string'&&typeof requestedNativeFallback.reason==='string'?{schemaVersion:1,attemptedExecution:requestedNativeFallback.attemptedExecution.slice(0,80),reason:requestedNativeFallback.reason.slice(0,120),resultExecution:'wasm-v1'}:null;
- const clock=createDiagnosticClock(),runOptions={...serializableOptions,cacheKey,workId,supportsNativeDeux:hasNative,supportsNativeMdx:hasMdx,supportsNativeGame:hasGame,supportsNativeGameBatch:hasGame&&typeof nativeGame.batch==='function',analysisImplementationFingerprint:cacheIdentity.implementationFingerprint,analysisAssetFingerprint:cacheIdentity.assetFingerprint,nativeRuntimeProfile:cacheIdentity.nativeRuntimeProfile},stages=stagesFor(actualOptions),timings={},started=clock.start;let value={},progress=0;
+ const clock=createDiagnosticClock(),runOptions={...serializableOptions,cacheKey,workId,supportsNativeDeux:hasNative,supportsNativeMdx:hasMdx,supportsNativeMdxEnsemble:hasMdx&&typeof nativeMdx.ensemble==='function',supportsNativeGame:hasGame,supportsNativeGameBatch:hasGame&&typeof nativeGame.batch==='function',supportsNativeGameQuad:hasGame&&typeof nativeGame.batch==='function'&&typeof nativeGame.quad==='function',analysisImplementationFingerprint:cacheIdentity.implementationFingerprint,analysisAssetFingerprint:cacheIdentity.assetFingerprint,nativeRuntimeProfile:cacheIdentity.nativeRuntimeProfile},stages=stagesFor(actualOptions),timings={},started=clock.start;let value={},progress=0;
  function runStage(stage){return new Promise((resolve,reject)=>{
   if(signal?.aborted){reject(aborted());return;}
   scope.LightForgeDiagnostics?.log('info','analysis-worker','Stage started: '+stage);
@@ -136,13 +184,16 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
      lastActivity=clock.now();nativeProgress=Math.max(nativeProgress,p.progress);nativeMessage=p.message;
      worker.postMessage({type:'native-deux-progress',requestId:m.requestId,value:{progress:Math.max(0,Math.min(1,p.progress)),message:String(p.message||'Studio analysis')}});
     };
-    Promise.resolve().then(()=>nativePredict(m.startSample,controller.signal,reportNative,remainingUseful)).then(result=>{
+    Promise.resolve().then(()=>nativePredict(m.startSample,controller.signal,reportNative,remainingUseful,m.adjacent===true&&remainingUseful>=2)).then(result=>{
      if(finished)return;if(typeof result?.url!=='string')throw Error('Native studio output is unavailable.');
      nativeActive=false;lastActivity=clock.now();worker.postMessage({type:'native-deux-result',requestId:m.requestId,url:result.url});
     }).catch(error=>{if(!finished){scope.LightForgeDiagnostics?.log(error?.name==='AbortError'?'info':'error','analysis',error);nativeActive=false;if(error?.name==='AbortError')worker.postMessage({type:'native-deux-result',requestId:m.requestId,aborted:true,message:error.message||'Analysis cancelled'});else worker.postMessage({type:'native-deux-result',requestId:m.requestId,fallback:true,message:typeof error?.message==='string'?error.message.slice(0,320):undefined});}});return;
    }
    if(m.type==='native-mdx'){
-    if(stage!=='separation'||!hasMdx||nativeMdxActive||!Number.isSafeInteger(m.requestId)||!(m.buffer instanceof ArrayBuffer)){end(new Error('Invalid native balanced request.'));return;}
+    const ensemble=m.ensemble===true;
+    if(stage!=='separation'||!hasMdx||nativeMdxActive||!Number.isSafeInteger(m.requestId)||!(m.buffer instanceof ArrayBuffer)||
+       (m.ensemble!==undefined&&typeof m.ensemble!=='boolean')||
+       (ensemble&&(!runOptions.supportsNativeMdxEnsemble||m.buffer.byteLength!==4*3072*256*4))){end(new Error('Invalid native balanced request.'));return;}
     nativeMdxActive=true;let nativeProgress=-1,nativeMessage='';const expectedFloats=m.buffer.byteLength/Float32Array.BYTES_PER_ELEMENT;
     const reportNative=p=>{
      if(finished||!p||!Number.isFinite(p.progress))return;
@@ -150,22 +201,27 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
      lastActivity=clock.now();nativeProgress=Math.max(nativeProgress,p.progress);nativeMessage=p.message;
      worker.postMessage({type:'native-mdx-progress',requestId:m.requestId,value:{progress:Math.max(0,Math.min(1,p.progress)),message:String(p.message||'Balanced MDX analysis')}});
     };
-    Promise.resolve().then(()=>nativeMdx(new Float32Array(m.buffer),controller.signal,reportNative)).then(result=>{
+    const predict=ensemble?nativeMdx.ensemble:nativeMdx;
+    Promise.resolve().then(()=>predict(new Float32Array(m.buffer),controller.signal,reportNative)).then(result=>{
      if(finished)return;nativeMdxActive=false;lastActivity=clock.now();
-     const valid=result instanceof Float32Array&&result.length===expectedFloats&&Array.prototype.every.call(result,Number.isFinite);
+     const valid=result instanceof Float32Array&&result.length===expectedFloats&&allFinite(result);
      if(!valid){worker.postMessage({type:'native-mdx-result',requestId:m.requestId,fallback:true});return;}
      // Transfer only a standalone full ArrayBuffer. Shared buffers and subviews
      // are copied so unrelated samples never cross the worker boundary.
      const fullArrayBuffer=result.buffer instanceof ArrayBuffer&&result.byteOffset===0&&result.byteLength===result.buffer.byteLength;
      const buffer=fullArrayBuffer?result.buffer:Float32Array.from(result).buffer;
-     worker.postMessage({type:'native-mdx-result',requestId:m.requestId,buffer},[buffer]);
+     worker.postMessage({type:'native-mdx-result',requestId:m.requestId,buffer,...(ensemble?{ensemble:true}:{})},[buffer]);
     }).catch(error=>{if(!finished){scope.LightForgeDiagnostics?.log(error?.name==='AbortError'?'info':'error','analysis',error);nativeMdxActive=false;if(error?.name==='AbortError')worker.postMessage({type:'native-mdx-result',requestId:m.requestId,aborted:true,message:error.message||'Analysis cancelled'});else worker.postMessage({type:'native-mdx-result',requestId:m.requestId,fallback:true,message:typeof error?.message==='string'?error.message.slice(0,320):undefined});}});return;
    }
    if(m.type==='native-game-batch'){
     const validPassage=passage=>passage&&Object.keys(passage).length===3&&passage.buffer instanceof ArrayBuffer&&passage.buffer.byteLength>=4&&passage.buffer.byteLength<=44100*16*4&&passage.buffer.byteLength%4===0&&[0,1,2,3,4].includes(passage.language)&&Number.isInteger(passage.seed)&&passage.seed>=0&&passage.seed<=0xffffffff;
-    if(stage!=='voice'||!hasGame||typeof nativeGame.batch!=='function'||nativeGameActive||!Number.isSafeInteger(m.requestId)||!Array.isArray(m.passages)||m.passages.length!==2||!validPassage(m.passages[0])||!validPassage(m.passages[1])||m.passages[0].buffer===m.passages[1].buffer){end(new Error('Invalid native singing pair request.'));return;}
+    const count=Array.isArray(m.passages)?m.passages.length:0;
+    if(stage!=='voice'||!hasGame||!runOptions.supportsNativeGameBatch||nativeGameActive||!Number.isSafeInteger(m.requestId)||
+       (count!==2&&!(count===4&&runOptions.supportsNativeGameQuad))||
+       !Array.from(m.passages).every(p=>validPassage(p)&&(count!==4||p.buffer.byteLength===44100*16*4))||
+       new Set(m.passages.map(p=>p.buffer)).size!==count){end(new Error('Invalid native singing pair request.'));return;}
     const requests=m.passages.map(passage=>({pcm:new Float32Array(passage.buffer),language:passage.language,seed:passage.seed}));
-    if(requests.some(request=>!request.pcm.every(Number.isFinite))){end(new Error('Invalid native singing audio.'));return;}
+    if(requests.some(request=>!allFinite(request.pcm))){end(new Error('Invalid native singing audio.'));return;}
     nativeGameActive=true;let nativeProgress=-1,nativeMessage='';
     const reportNative=p=>{
      if(finished||!p||!Number.isFinite(p.progress))return;
@@ -173,14 +229,14 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
      lastActivity=clock.now();nativeProgress=Math.max(nativeProgress,p.progress);nativeMessage=p.message;
      worker.postMessage({type:'native-game-batch-progress',requestId:m.requestId,value:{progress:Math.max(0,Math.min(1,p.progress)),message:String(p.message||'Singing transcription')}});
     };
-    Promise.resolve().then(()=>nativeGame.batch(requests,controller.signal,reportNative)).then(notes=>{
+    Promise.resolve().then(()=>nativeGame[count===4?'quad':'batch'](requests,controller.signal,reportNative)).then(notes=>{
      if(finished)return;nativeGameActive=false;lastActivity=clock.now();
-     worker.postMessage({type:'native-game-batch-result',requestId:m.requestId,...(Array.isArray(notes)&&notes.length===2&&Array.isArray(notes[0])&&Array.isArray(notes[1])?{notes}:{fallback:true})});
+     worker.postMessage({type:'native-game-batch-result',requestId:m.requestId,...(Array.isArray(notes)&&notes.length===count&&Array.from(notes).every(Array.isArray)?{notes}:{fallback:true})});
     }).catch(error=>{if(!finished){scope.LightForgeDiagnostics?.log(error?.name==='AbortError'?'info':'error','analysis',error);nativeGameActive=false;if(error?.name==='AbortError')worker.postMessage({type:'native-game-batch-result',requestId:m.requestId,aborted:true,message:error.message||'Analysis cancelled'});else worker.postMessage({type:'native-game-batch-result',requestId:m.requestId,fallback:error?.code!=='native-game-retirement-pending',code:error?.code==='native-game-retirement-pending'?error.code:undefined,message:typeof error?.message==='string'?error.message.slice(0,320):undefined});}});return;
    }
    if(m.type==='native-game'){
     if(stage!=='voice'||!hasGame||nativeGameActive||!Number.isSafeInteger(m.requestId)||!(m.buffer instanceof ArrayBuffer)||m.buffer.byteLength<4||m.buffer.byteLength>44100*16*4||m.buffer.byteLength%4!==0||![0,1,2,3,4].includes(m.language)||!Number.isInteger(m.seed)||m.seed<0||m.seed>0xffffffff){end(new Error('Invalid native singing request.'));return;}
-    const pcm=new Float32Array(m.buffer);if(!pcm.every(Number.isFinite)){end(new Error('Invalid native singing audio.'));return;}
+    const pcm=new Float32Array(m.buffer);if(!allFinite(pcm)){end(new Error('Invalid native singing audio.'));return;}
     nativeGameActive=true;let nativeProgress=-1,nativeMessage='';
     const reportNative=p=>{
      if(finished||!p||!Number.isFinite(p.progress))return;
@@ -200,7 +256,17 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
   };
   worker.onerror=e=>end(new Error(e.message||'The '+stage+' engine stopped. Completed passages are saved; reopen and resume.'));
   worker.onmessageerror=()=>end(new Error('The '+stage+' engine returned an unreadable response.'));
-  try{worker.postMessage({audioUrl:String(audioUrl),options:runOptions,stage,value});}catch(error){end(error);}
+  // Recheck immediately before each heavy stage, including a WASM retry.
+  // The callback stays on the service thread and cannot be restored from JSON.
+  let androidThreads;
+  if(typeof readStudioThreads==='function'){
+   androidThreads=0;
+   if(runOptions.analysisQuality!=='balanced'&&['rhythm','separation','voice'].includes(stage))try{
+    const threads=readStudioThreads();
+    if([1,2,3,4,8].includes(threads))androidThreads=threads;
+   }catch(_){/* Older WebViews keep the original limits. */}
+  }
+  try{worker.postMessage({audioUrl:String(audioUrl),options:{...runOptions,studioWorkId,studioRhythmId,studioWindowId,androidThreads},stage,value});}catch(error){end(error);}
  });}
  let schedulerLease=null,schedulerDiagnostics=null,restartWithWasm=false,restartProgress=0,restartReason=null;
  try{
@@ -252,8 +318,8 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
    if(fallbackDiagnostic)value.engine.nativeFallback=fallbackDiagnostic;
    const resources=resourceDiagnostics(timings,schedulerDiagnostics,clock.elapsed(started));
    if(resources)value.engine.resourceDiagnostics=resources;
-   // Browsers lack a durable source fingerprint. Keep their audition stems, but
-   // do not retain an unreachable checkpoint namespace after successful work.
+   // Sources without a durable fingerprint can still audition their stems.
+   // Do not retain their unreachable checkpoint namespace after success.
    if(!persistent)await Promise.allSettled([scope.LightForgeAnalysisStore.discard(workId)]);
    return value;
   }
@@ -279,7 +345,7 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
   }
   // Retry only under a distinct verified WASM identity while retaining this
   // fresh-run epoch.
-  return analyze(audioUrl,{...actualOptions,nativePredict:undefined,nativeMdx:undefined,nativeGame:undefined,nativeRuntimeProfile:undefined,analysisRefreshEpoch:refreshEpoch,analysisNativeFallback:{attemptedExecution:cacheIdentity.execution,reason:restartReason||'native-fallback'}},value=>{
+  return analyze(audioUrl,{...actualOptions,readStudioThreads,nativePredict:undefined,nativeMdx:undefined,nativeGame:undefined,nativeRuntimeProfile:undefined,analysisRefreshEpoch:refreshEpoch,analysisNativeFallback:{attemptedExecution:cacheIdentity.execution,reason:restartReason||'native-fallback'}},value=>{
    const next=Math.max(restartProgress,Math.min(1,Number(value?.progress)||0));
    onProgress({...value,progress:next});
   },signal);

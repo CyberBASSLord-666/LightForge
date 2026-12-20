@@ -22,6 +22,7 @@ public final class NativeGameLifecycleTest {
         if(args.length==2){fatalRetirement(args[1].endsWith("throw"),args[1].startsWith("batch-"));System.out.println("PASS: native retirement failure blocks fallback until process restart");return;}
         ownershipAndBounds();invalidPcm();invalidNotes();successfulFreshPassages();stalledConstruction();failedConstruction();
         batchMetadata();successfulBatch();invalidBatchPcm();failedSecondPassage();invalidSecondPassage();cancelSecondPassage();batchWaitsForRetirement();
+        quadAdmission();successfulQuad();invalidFourthPassage();cancelFourthPassage();
         cancelRunning();terminalWaitsForRetirement();cancelDuringRetirement();sharedGate();closeQueued();queueRejection();closeUploading();symlinkStorage();
         System.out.println("PASS: "+checks+" production NativeGameTask lifecycle checks");
     }
@@ -151,6 +152,88 @@ public final class NativeGameLifecycleTest {
         }finally{stopped(task);}
         require(AppDiagnostics.profileSummaries.size()==1&&AppDiagnostics.profileSummaries.get(0).contains("batchPassages=2"),"one pair produces one explicit bounded profile");
     }
+    private static String quadDescriptors()throws Exception {
+        JSONArray result=new JSONArray();
+        for(int i=0;i<4;i++)result.put(new JSONObject().put("samples",705600).put("language",i+1).put("seed",0xffffffffL-i));
+        return result.toString();
+    }
+    private static void quadAdmission()throws Exception {
+        NativeGame.reset();NativeGameTask task=task("quad-admission");
+        try{
+            JSONObject limited=new JSONObject(task.availability(JOB));
+            require(!limited.has("quadProtocol")&&!limited.has("maxQuadPassages")&&!limited.has("maxQuadInputBytes"),"four passages require headroom");
+            String quad=quadDescriptors();
+            NativeGame.budget=8;
+            require(new JSONObject(task.beginBatch(JOB,quad)).getBoolean("retryPairs"),"unadvertised capability cannot be used");
+            JSONObject capability=new JSONObject(task.availability(JOB));
+            require("native-game-quad-v1".equals(capability.getString("quadProtocol"))&&capability.getInt("maxQuadPassages")==4&&
+                    capability.getLong("maxQuadInputBytes")==11289600L,"full-size four-passage capability");
+            require("native-game-pair-v1".equals(capability.getString("batchProtocol"))&&capability.getLong("maxBatchInputBytes")==5644800L,
+                    "pair capability remains unchanged");
+            NativeGame.budget=4;
+            rejected(()->task.beginBatch(OTHER,quad),"stale owner received retry");
+            rejected(()->task.beginBatch(JOB,quad.replaceFirst("705600","705599")),"short context accepted in four-passage request");
+            rejected(()->task.beginBatch(JOB,quad.replace("4294967292","4294967296")),"invalid fourth seed accepted");
+            rejected(()->task.beginBatch(JOB,quad.replace("4294967292","2.5")),"noninteger fourth seed accepted");
+            JSONObject retry=new JSONObject(task.beginBatch(JOB,quad));
+            require(retry.length()==1&&retry.getBoolean("retryPairs")&&field(task,"token")==null&&field(task,"input")==null&&
+                    guard(task).state()==null&&NativeGame.constructed.get()==0,"recheck declines without a token, PCM or native lease");
+            for(int i=1;i<=2;i++){
+                String token=startBatch(task);
+                require(terminal(task,token,"completed").getInt("completedPasses")==2*i,"pairs still run after a headroom change");
+                task.releaseIdle(JOB);
+            }
+        }finally{stopped(task);}
+    }
+    private static String startQuad(NativeGameTask task)throws Exception {
+        NativeGame.budget=8;task.availability(JOB);
+        JSONObject state=new JSONObject(task.beginBatch(JOB,quadDescriptors()));
+        require("native-game-quad-v1".equals(state.getString("batchProtocol"))&&state.getJSONArray("passages").length()==4&&
+                (Long)field(task,"expectedBytes")==11289600L,"four full contexts share one bounded upload");
+        String token=state.getString("token");
+        rejected(()->task.beginBatch(JOB,descriptors()),"pair overwrote four-passage upload");
+        ByteBuffer chunk=ByteBuffer.allocate(44100).order(ByteOrder.LITTLE_ENDIAN);
+        for(int passage=0;passage<4;passage++){
+            chunk.clear();while(chunk.hasRemaining())chunk.putFloat((passage+1)*.125f);
+            String encoded=Base64.getEncoder().encodeToString(chunk.array());
+            for(int i=0;i<64;i++)task.append(JOB,token,encoded);
+        }
+        task.run(JOB,token);return token;
+    }
+    private static void successfulQuad()throws Exception {
+        NativeGame.reset();NativeGameTask task=task("quad-success");leaseBoundaries(task);
+        try{
+            JSONObject result=terminal(task,startQuad(task),"completed");
+            require(result.getInt("completedPasses")==4&&"native-game-quad-v1".equals(result.getString("batchProtocol"))&&
+                    result.getJSONArray("notes").length()==4,"four complete ordered results");
+            for(int i=0;i<4;i++){
+                require(NativeGame.lastPcm[i].length==705600&&NativeGame.lastPcm[i][0]==(i+1)*.125f&&
+                        NativeGame.lastPcm[i][705599]==(i+1)*.125f,"exact PCM split for context "+i);
+                require(NativeGame.lastSeeds[i]==0xffffffffL-i&&NativeGame.lastLanguages[i]==i+1,"ordered seeds and languages");
+                require(result.getJSONArray("notes").getJSONArray(i).getJSONObject(0).getDouble("midi")==60.123456789+i,"unrounded ordered notes");
+            }
+            require(NativeGame.constructed.get()==1&&NativeGame.runs.get()==4&&NativeGame.closed.get()==1&&guard(task).state()==null&&
+                    NativeDeux.INFERENCE_GATE.availablePermits()==1&&field(task,"input")==null,"one engine and complete retirement before publication");
+        }finally{stopped(task);}
+        require(AppDiagnostics.profileSummaries.size()==1&&AppDiagnostics.profileSummaries.get(0).contains("batchPassages=4"),"single four-passage summary");
+    }
+    private static void invalidFourthPassage()throws Exception {
+        NativeGame.reset();NativeGame.invalidFourthNotes=true;NativeGameTask task=task("quad-invalid");
+        try{
+            JSONObject result=terminal(task,startQuad(task),"failed");
+            require(!result.has("notes")&&result.getInt("completedPasses")==0,"bad fourth result discards all notes");
+        }finally{stopped(task);}
+    }
+    private static void cancelFourthPassage()throws Exception {
+        NativeGame.reset();NativeGame.blockFourth=true;NativeGameTask task=task("quad-cancel");leaseBoundaries(task);
+        try{
+            String token=startQuad(task);require(NativeGame.fourthEntered.await(5,TimeUnit.SECONDS),"fourth context reached");
+            require(NativeGame.runs.get()==3&&!new JSONObject(task.status(JOB,token)).has("notes"),"first three results stay private");
+            prompt(()->task.cancel(JOB,token),"fourth passage cancellation blocked");
+            JSONObject state=terminal(task,token,"cancelled");
+            require(!state.has("notes")&&state.getInt("completedPasses")==0&&NativeGame.closed.get()==1,"cancelled batch publishes no results");
+        }finally{stopped(task);}
+    }
     private static void invalidBatchPcm()throws Exception {
         NativeGame.reset();NativeGameTask task=task("batch-invalid-pcm");
         try{String token=uploadBatch(task,true);task.run(JOB,token);JSONObject state=terminal(task,token,"failed");
@@ -220,18 +303,32 @@ public final class NativeGameLifecycleTest {
         finally{NativeGame.runAllowed.countDown();stopped(task);}
     }
     private static void terminalWaitsForRetirement()throws Exception {
-        NativeGame.reset();NativeGame.blockClose=true;NativeGameTask task=task("retirement");leaseBoundaries(task);String token=start(task);
+        NativeGame.reset();NativeGame.blockClose=true;NativeGameTask task=task("retirement");leaseBoundaries(task);
+        BlockingQueue<String> wakes=new LinkedBlockingQueue<>();
+        task.onCompletion(value->{
+            wakes.add(Thread.holdsLock(task)?"locked":value);
+            throw new IllegalStateException("WebView unavailable");
+        });
+        String token=start(task);
         try{require(NativeGame.closeEntered.await(5,TimeUnit.SECONDS),"native destruction entered");JSONObject state=new JSONObject(task.status(JOB,token));require("running".equals(state.getString("state"))&&!state.has("notes"),"prepared notes stay private during retirement");
             require(guard(task).state()!=null&&NativeDeux.INFERENCE_GATE.availablePermits()==0,"blocked destructor retains lease and gate");
             require(!NativeGameTask.runtimeRetirementConfirmed(),"a replacement service cannot start WASM while native destruction is pending");
             rejected(()->task.releaseIdle(JOB),"release overlapped retirement");rejected(()->task.begin(JOB,4,0,0),"replacement overlapped retirement");
-            NativeGame.closeAllowed.countDown();terminal(task,token,"completed");
+            require(wakes.isEmpty(),"GAME wake arrived before native destruction");
+            NativeGame.closeAllowed.countDown();
+            require(token.equals(wakes.poll(5,TimeUnit.SECONDS)),"GAME wake must be outside the bridge monitor");
+            require(task.ownsToken(token)&&!task.ownsToken(OTHER),"only the current GAME token can wake");
+            terminal(task,token,"completed");
+            task.releaseIdle(JOB);require(!task.ownsToken(token),"released GAME token remained live");
         }finally{NativeGame.closeAllowed.countDown();stopped(task);}
     }
     private static void cancelDuringRetirement()throws Exception {
-        NativeGame.reset();NativeGame.blockClose=true;NativeGameTask task=task("cancel-retirement");leaseBoundaries(task);String token=start(task);
+        NativeGame.reset();NativeGame.blockClose=true;NativeGameTask task=task("cancel-retirement");leaseBoundaries(task);
+        BlockingQueue<String> wakes=new LinkedBlockingQueue<>();task.onCompletion(wakes::add);
+        String token=start(task);
         try{require(NativeGame.closeEntered.await(5,TimeUnit.SECONDS),"cancel test reaches destruction");prompt(()->task.cancel(JOB,token),"cancellation blocks on destruction");NativeGame.closeAllowed.countDown();JSONObject state=terminal(task,token,"cancelled");require(!state.has("notes"),"late cancellation discards prepared notes");}
         finally{NativeGame.closeAllowed.countDown();stopped(task);}
+        require(wakes.isEmpty()&&!task.ownsToken(token),"cancelled GAME worker sent a stale wake");
     }
     private static void sharedGate()throws Exception {
         NativeGame.reset();NativeDeux.INFERENCE_GATE.acquire();NativeGameTask task=task("gate");String token=start(task);
@@ -305,13 +402,15 @@ final class NativeGame implements AutoCloseable {
     interface Cancellation {boolean cancelled();}
     static final AtomicInteger constructed=new AtomicInteger(),runs=new AtomicInteger(),closed=new AtomicInteger(),live=new AtomicInteger(),cancellations=new AtomicInteger();
     static volatile boolean blockCreate,failCreate,blockRun,blockClose,failClose,unconfirmedClose,invalidNotes,closedDuringRun,
-        blockSecond,failSecond,invalidSecondNotes;
+        blockSecond,failSecond,invalidSecondNotes,blockFourth,invalidFourthNotes;
     static volatile float[][] lastPcm;static volatile int[] lastLanguages;static volatile long[] lastSeeds;
     static volatile Runnable beforeConstruct,beforeClose;
-    static CountDownLatch createEntered,createAllowed,runEntered,runAllowed,closeEntered,closeAllowed,secondEntered,secondAllowed;
+    static CountDownLatch createEntered,createAllowed,runEntered,runAllowed,closeEntered,closeAllowed,secondEntered,secondAllowed,fourthEntered;
+    static volatile int budget;
     private volatile boolean cancelled,running;
     private boolean retired;
     static int inferenceThreads(){return 4;}
+    static int deviceThreads(Context context){return budget;}
     NativeGame(Context context)throws Exception {
         if(beforeConstruct!=null)beforeConstruct.run();constructed.incrementAndGet();createEntered.countDown();
         if(blockCreate)await(createAllowed);if(failCreate)throw new IOException("Controlled creation failure");live.incrementAndGet();
@@ -319,10 +418,10 @@ final class NativeGame implements AutoCloseable {
     static void reset(){
         if(live.get()!=0||NativeDeux.INFERENCE_GATE.availablePermits()!=1)throw new AssertionError("Previous native boundary leaked");
         constructed.set(0);runs.set(0);closed.set(0);cancellations.set(0);blockCreate=failCreate=blockRun=blockClose=failClose=unconfirmedClose=invalidNotes=closedDuringRun=false;
-        blockSecond=failSecond=invalidSecondNotes=false;lastPcm=null;lastLanguages=null;lastSeeds=null;
+        blockSecond=failSecond=invalidSecondNotes=blockFourth=invalidFourthNotes=false;lastPcm=null;lastLanguages=null;lastSeeds=null;budget=4;
         AppDiagnostics.profileSummaries.clear();
         beforeConstruct=beforeClose=null;createEntered=new CountDownLatch(1);createAllowed=new CountDownLatch(1);runEntered=new CountDownLatch(1);runAllowed=new CountDownLatch(1);closeEntered=new CountDownLatch(1);closeAllowed=new CountDownLatch(1);
-        secondEntered=new CountDownLatch(1);secondAllowed=new CountDownLatch(1);
+        secondEntered=new CountDownLatch(1);secondAllowed=new CountDownLatch(1);fourthEntered=new CountDownLatch(1);
     }
     static void await(CountDownLatch latch){try{if(!latch.await(10,TimeUnit.SECONDS))throw new AssertionError("Controlled native boundary timed out");}catch(InterruptedException error){Thread.currentThread().interrupt();throw new AssertionError(error);}}
     JSONArray predict(float[] pcm,int language,long seed,Listener listener,Cancellation cancellation,NativeGameProfile profile)throws Exception {
@@ -335,17 +434,22 @@ final class NativeGame implements AutoCloseable {
     }
     JSONArray predictBatch(float[][] pcm,int[] languages,long[] seeds,Listener listener,Cancellation cancellation,NativeGameProfile profile)throws Exception {
         lastPcm=pcm;lastLanguages=languages.clone();lastSeeds=seeds.clone();JSONArray result=new JSONArray();
-        for(int i=0;i<2;i++) {
+        for(int i=0;i<pcm.length;i++) {
             if(i==1) {
                 secondEntered.countDown();
                 while(blockSecond&&!secondAllowed.await(10,TimeUnit.MILLISECONDS))if(cancelled||cancellation.cancelled())throw new InterruptedIOException("Controlled pair cancellation");
                 if(cancelled||cancellation.cancelled())throw new InterruptedIOException("Controlled pair cancellation");
                 if(failSecond)throw new IOException("Controlled second-passage failure");
             }
+            if(i==3&&blockFourth){
+                fourthEntered.countDown();
+                while(!cancelled&&!cancellation.cancelled())Thread.sleep(10);
+                throw new InterruptedIOException("Controlled fourth passage cancellation");
+            }
             final int passage=i;
-            JSONArray notes=predict(pcm[i],languages[i],seeds[i],(value,detail)->listener.update((passage+value)/2,detail),cancellation,profile);
-            notes.getJSONObject(0).put("midi",i==0?60.123456789:61.123456789);
-            if(i==1&&invalidSecondNotes)notes.getJSONObject(0).put("end",17);
+            JSONArray notes=predict(pcm[i],languages[i],seeds[i],(value,detail)->listener.update((passage+value)/pcm.length,detail),cancellation,profile);
+            notes.getJSONObject(0).put("midi",60.123456789+i);
+            if((i==1&&invalidSecondNotes)||(i==3&&invalidFourthNotes))notes.getJSONObject(0).put("end",17);
             result.put(notes);
         }
         return result;

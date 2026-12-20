@@ -144,3 +144,29 @@ test('saved-show keyboard activation prevents scrolling and repeated opening on 
   const held=new w.KeyboardEvent('keydown',{key:'Enter',repeat:true,bubbles:true,cancelable:true});card.dispatchEvent(held);assert.equal(held.defaultPrevented,true);assert.equal(app.state.project,null);
  }finally{t.close();}
 });
+
+test('resetting only lighting reuses current analysis and preserves pending analysis changes',()=>{
+ for(const [patch,version,pending,reuse] of [
+  [{style:'pulse',intensity:.5},8,false,true],
+  [{analysisQuality:'balanced'},8,false,false],
+  [{sensitivity:.3},8,false,false],
+  [{bpmOverride:116},8,false,false],
+  [{recurrenceAnalysis:false},8,false,false],
+  [{vocalSemanticEnrichment:false},8,false,false],
+  [{},8,true,false],
+  [{},5,false,false]
+ ]){
+  const t=appHarness(),{app,d}=t;
+  try{
+   const {state}=app;
+   state.project={id:'reset',duration:12};
+   state.music={analysisVersion:version,duration:12};
+   Object.assign(state.settings,patch);
+   state.needAnalysis=pending;
+   d.getElementById('resetSettings').click();
+   assert.equal(state.settings.style,'festival');
+   assert.equal(state.needAnalysis,!reuse);
+   assert.equal(state.composing,reuse);
+  }finally{t.close();}
+ }
+});

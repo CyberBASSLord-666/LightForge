@@ -104,7 +104,7 @@ test('paired identity needs explicit side and stable opaque run ID', () => {
   for (const mutation of [{ run_id: '../pair' }, { run_id: 123 }, { source_commit: ['a'.repeat(40)] }, { report_side: 'release' }, { source_commit: 'short' }, { extra: true }]) assert.throws(() => capture.validateIdentity({ ...item, ...mutation }, item.web_manifest_sha256));
 });
 test('configuration cannot override measured source/cache identities or claim native execution', () => {
-  for (const key of ['analysisIdentity', 'nativePredict', 'supportsNativeDeux', 'analysisRefreshEpoch', 'projectId']) {
+  for (const key of ['analysisIdentity', 'nativePredict', 'supportsNativeDeux', 'analysisRefreshEpoch', 'projectId', 'studioPcmSha256', 'studioRhythmSha256', 'studioWorkId', 'studioRhythmId']) {
     const config = configuration(); config.analysis_options[key] = 'fake'; assert.throws(() => capture.validateConfiguration(config), /Reserved/);
   }
 });

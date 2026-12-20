@@ -27,6 +27,32 @@ function fullResolutionStemClock(stemCache){
  if(!Number.isSafeInteger(samples)||!Number.isFinite(duration)||Math.abs(samples/44100-duration)>1/44100)throw Error('Re-analyze to recover full-resolution voice audio.');
  return {samples,duration:samples/44100};
 }
+// Only the finished, project-independent voice evidence can survive a stem
+// repair. The original Studio store binds it to the PCM, models and execution
+// profile. Never carry classifier, GAME or project-stage records across a fence.
+async function studioVoiceCandidate(store,cached,studio,options){
+ const meta=cached.stemCache,model=cached.separation;
+ if(meta?.version!==2||meta.sourceId!==studio||meta.key!==options.cacheKey||!LightForgeStemCache.validKey(meta.key)||
+    !Number.isSafeInteger(meta.fullSamples)||meta.fullSamples<44100||meta.duration!==meta.fullSamples/44100||
+    meta.sampleRate!==22050||meta.samples!==Math.ceil(meta.fullSamples/2)||
+    !model?.modelId||!model.modelSha256||model.runtime!==(options.supportsNativeDeux?'onnxruntime-android-cpu':'onnxruntime-web-wasm'))return null;
+ const voice=await store.read('voice'),vocals=voice?.vocals,transcription=vocals?.transcription;
+ if(typeof voice?.studioRevision!=='string'||!voice.studioRevision||!vocals?.model?.id||!transcription?.model||
+    transcription.runtime!==(options.supportsNativeGame?'onnxruntime-android-cpu':undefined)||
+    !Array.isArray(vocals.warnings)||!Array.isArray(vocals.phrases)||!Array.isArray(vocals.accents)||
+    !LightForgeGAME.validNotes(transcription.notes,meta.fullSamples)||!LightForgeGAME.validNotes(vocals.notes,meta.fullSamples))return null;
+ return {meta,model,vocals};
+}
+function identicalStudioRepair({meta,model},{stemCache,separation}){
+ // createdAt changes on a repair. Both sample clocks, the execution path and
+ // all three complete WAVs (including the backing input for vocal detail) must agree.
+ return ['modelId','modelSha256','runtime'].every(key=>model[key]===separation[key])&&
+  ['version','key','sourceId','sampleRate','samples','duration','fullSamples'].every(key=>meta[key]===stemCache[key])&&
+  ['vocals.wav','accompaniment.wav','voice-full.wav'].every(name=>{
+   const before=meta.files?.[name],after=stemCache.files?.[name];
+   return before&&after&&before.bytes===after.bytes&&before.sha256===after.sha256;
+  });
+}
 function safeValidation(api,value,context){
  // Checkpoints are persisted independently from the worker script. Treat a
  // validator exception as corrupt/stale evidence so analysis can rebuild.
@@ -230,28 +256,40 @@ async function normalizeNativeFailure(error,onFallback,fallback){
  if(error?.code===fallback().code)throw error;
  await onFallback();throw fallback(error);
 }
-function nativePredict(startSample,onProgress=()=>{},onFallback=()=>{},remainingUseful=-1){return new Promise((resolve,reject)=>{const requestId=++nativeSequence;nativeRequests.set(requestId,{resolve,reject,onProgress,onFallback});try{postMessage({type:'native-deux',requestId,startSample,remainingUseful});}catch(error){nativeRequests.delete(requestId);reject(error);}}).then(async url=>{
+const nativeLittleEndian=new Uint8Array(new Uint16Array([1]).buffer)[0]===1;
+function nativePredict(startSample,onProgress=()=>{},onFallback=()=>{},remainingUseful=-1,adjacent=false){return new Promise((resolve,reject)=>{const requestId=++nativeSequence;nativeRequests.set(requestId,{resolve,reject,onProgress,onFallback});try{postMessage({type:'native-deux',requestId,startSample,remainingUseful,...(adjacent?{adjacent:true}:{})});}catch(error){nativeRequests.delete(requestId);reject(error);}}).then(async url=>{
  if(typeof url!=='string')throw Error('Native studio audio is unavailable.');
  const response=await fetch(url);if(!response.ok)throw Error('Native studio audio could not be read.');const bytes=await response.arrayBuffer(),samples=573300;
- if(bytes.byteLength!==samples*8)throw Error('Native studio audio is incomplete.');const view=new DataView(bytes),result={};let at=0;
- for(const role of ['vocals','accompaniment']){const pcm=new Float32Array(samples);for(let i=0;i<samples;i++,at+=4){pcm[i]=view.getFloat32(at,true);if(!Number.isFinite(pcm[i]))throw Error('Native studio audio contains invalid samples.');}result[role]=pcm;}return result;
+ if(bytes.byteLength!==samples*8)throw Error('Native studio audio is incomplete.');
+ const view=nativeLittleEndian?null:new DataView(bytes),result={};let at=0;
+ for(const role of ['vocals','accompaniment']){
+  const pcm=view?new Float32Array(samples):new Float32Array(bytes,at,samples);
+  if(view)for(let i=0;i<samples;i++)pcm[i]=view.getFloat32(at+i*4,true);
+  for(let i=0;i<samples;i++)if(!Number.isFinite(pcm[i]))throw Error('Native studio audio contains invalid samples.');
+  result[role]=pcm;at+=pcm.byteLength;
+ }
+ return result;
 }).catch(error=>normalizeNativeFailure(error,onFallback,nativeDeuxFallbackError));}
-function nativeMdxPredict(encoded,onProgress=()=>{},onFallback=()=>{}){
+function nativeMdxPredict(encoded,onProgress=()=>{},onFallback=()=>{},ensemble=false){
  const payload=encoded.slice();
- return new Promise((resolve,reject)=>{const requestId=++nativeMdxSequence,expectedBytes=payload.byteLength;nativeMdxRequests.set(requestId,{resolve,reject,onProgress,onFallback,expectedBytes});try{postMessage({type:'native-mdx',requestId,buffer:payload.buffer},[payload.buffer]);}catch(error){nativeMdxRequests.delete(requestId);reject(error);}}).catch(error=>normalizeNativeFailure(error,onFallback,nativeMdxFallbackError));
+ return new Promise((resolve,reject)=>{const requestId=++nativeMdxSequence,expectedBytes=payload.byteLength;nativeMdxRequests.set(requestId,{resolve,reject,onProgress,onFallback,expectedBytes,ensemble});try{postMessage({type:'native-mdx',requestId,buffer:payload.buffer,...(ensemble?{ensemble:true}:{})},[payload.buffer]);}catch(error){nativeMdxRequests.delete(requestId);reject(error);}}).catch(error=>normalizeNativeFailure(error,onFallback,nativeMdxFallbackError));
 }
-function nativeGameInfer(pcm,language,seed,onProgress=()=>{},onFallback=()=>{}){
- // Do not detach the adapter's source PCM: it still validates the returned
- // note clock against this exact passage after the transport completes.
- const payload=pcm.slice();
+// Only fullVoice's single-use file slices can be transferred directly.
+// Unknown readers, shared buffers and subviews retain their original data.
+function gamePayload(pcm,owned){
+ return owned&&pcm.buffer instanceof ArrayBuffer&&pcm.byteOffset===0&&pcm.byteLength===pcm.buffer.byteLength?pcm:Float32Array.from(pcm);
+}
+function nativeGameInfer(pcm,language,seed,onProgress=()=>{},onFallback=()=>{},owned=false){
+ const payload=gamePayload(pcm,owned);
  return new Promise((resolve,reject)=>{const requestId=++nativeGameSequence;nativeGameRequests.set(requestId,{resolve,reject,onProgress,samples:pcm.length});try{postMessage({type:'native-game',requestId,buffer:payload.buffer,language,seed},[payload.buffer]);}catch(error){nativeGameRequests.delete(requestId);reject(error);}}).catch(async error=>{
   if(error?.name==='AbortError'||error?.code==='native-game-retirement-pending')throw error;
   try{await onFallback();}catch(fenceError){fenceError.code='native-game-fence-failed';throw fenceError;}
   throw nativeGameFallbackError(error);
  });
 }
-function nativeGameInferBatch(requests,onProgress=()=>{},onFallback=()=>{}){
- const passages=requests.map(({pcm,language,seed})=>({buffer:pcm.slice().buffer,language,seed}));
+function nativeGameInferBatch(requests,onProgress=()=>{},onFallback=()=>{},owned=false){
+ const unique=owned&&new Set(requests.map(r=>r.pcm.buffer)).size===requests.length;
+ const passages=requests.map(({pcm,language,seed})=>({buffer:gamePayload(pcm,unique).buffer,language,seed}));
  return new Promise((resolve,reject)=>{const requestId=++nativeGameSequence;nativeGameRequests.set(requestId,{resolve,reject,onProgress,batch:true,samples:requests.map(request=>request.pcm.length)});try{postMessage({type:'native-game-batch',requestId,passages},passages.map(passage=>passage.buffer));}catch(error){nativeGameRequests.delete(requestId);reject(error);}}).catch(async error=>{
   if(error?.name==='AbortError'||error?.code==='native-game-retirement-pending')throw error;
   try{await onFallback();}catch(fenceError){fenceError.code='native-game-fence-failed';throw fenceError;}
@@ -298,8 +336,37 @@ function rhythmTransform(audioIdentity,configIdentity,config,duration){
   component('chroma',[Math.ceil(n/10),12],4410,'ten-frame-symmetric-hann-sum-divided-by-ten',config.windowLength,-705)
  ]};
 }
+function studioRhythmIdentity(options){
+ const valid=id=>typeof id==='string'&&/^[a-f0-9]{64}$/.test(id);
+ return options.analysisQuality!=='balanced'&&valid(options.studioWorkId)&&valid(options.studioRhythmId)?options.studioRhythmId:null;
+}
+// Persist the transformer's two Float32 outputs before tempo decoding. A hit
+// still runs summarize() and rhythm hierarchy with this project's controls.
+async function studioBeatCache(options,n,telemetry){
+ const key=studioRhythmIdentity(options);
+ if(!key)return {};
+ try{
+  const store=await LightForgeAnalysisStore.open(key,{sourceId:key,resourceDiagnostics:telemetry.resource});
+  const arrays=await store.readFloats('beat-this');
+  const valid=arrays?.length===2&&arrays.every(channel=>{
+   if(!floatFeature(channel,n))return false;
+   for(let i=0;i<n;i++)if(!(channel[i]>=0&&channel[i]<=1))return false;
+   return true;
+  });
+  telemetry.cache('beat-this',valid?'hit':arrays?'corrupt':'miss');
+  if(valid)return {beat:arrays[0],down:arrays[1]};
+  return {save:async data=>{
+   try{await store.writeFloats('beat-this',[data.beat,data.down]);telemetry.cache('beat-this','write');}
+   catch(error){if(error?.name==='AbortError')throw error;telemetry.cache('beat-this','corrupt');}
+  }};
+ }catch(error){
+  if(error?.name==='AbortError')throw error;
+  telemetry.cache('beat-this','corrupt');
+  return {};
+ }
+}
 async function reusableRhythmFeatures(options,config,resourceDiagnostics=null,duration=null){
- const audioIdentity=options.analysisIdentity,assetFingerprint=options.analysisAssetFingerprint,api=self.LightForgeFeatureStore,store=self.LightForgeAnalysisStore;
+ const audioIdentity=studioRhythmIdentity(options)||options.analysisIdentity,assetFingerprint=options.analysisAssetFingerprint,api=self.LightForgeFeatureStore,store=self.LightForgeAnalysisStore;
  if(typeof audioIdentity!=='string'||!/^[a-f0-9]{64}$/.test(audioIdentity)||typeof assetFingerprint!=='string'||!/^[a-f0-9]{64}$/.test(assetFingerprint)||!api||typeof api.open!=='function'||!store||typeof store.contentAddress!=='function')return null;
  try{
   if(!Number.isFinite(duration)||duration<=0)return null;
@@ -332,7 +399,18 @@ async function recurrenceEvidenceInput(result,options,config,telemetry){
  input.chromaStep=data.chromaStep;
  return input;
 }
-function wasmThreadCount(){
+// GAME owns 12 s cores with two seconds of context on each side.
+// One WebAssembly runtime serves the entire voice stage. Keep its smaller
+// pool if *any* window has a short or irregular shape. The final window
+// includes the left context, so its checked lengths are 10 or 14 seconds.
+function wideVoiceWindows(samples){
+ if(!Number.isSafeInteger(samples)||samples<=0)return false;
+ const second=44100,core=12*second;
+ if(samples<=core)return samples===10*second;
+ const remainder=samples%core;
+ return remainder===0||remainder===8*second;
+}
+function wasmThreadCount(fullModel=false,androidThreads){
  // Privacy wrappers may intentionally deny hardware-concurrency access. The
  // safe fallback keeps analysis running single-threaded instead of turning a
  // diagnostic capability probe into a worker-stage failure.
@@ -340,6 +418,15 @@ function wasmThreadCount(){
   if(!self.crossOriginIsolated||typeof SharedArrayBuffer!=='function')return 1;
   const nav=typeof navigator==='undefined'?null:navigator,reported=nav&&nav.hardwareConcurrency;
   const cores=typeof reported==='number'&&Number.isFinite(reported)&&reported>0?reported:2;
+  // A service-owned Android job gets its capacity from a fresh OS check.
+  // An unavailable hint uses the original conservative WebView ceiling.
+  if(androidThreads!==undefined){
+   if(fullModel&&androidThreads===8)return 8;
+   return Math.min(4,Math.max(1,Math.floor(cores/2)),[1,2,3,4].includes(androidThreads)?androidThreads:4);
+  }
+  if(fullModel&&cores>=9)try{
+   if(nav.userAgentData?.mobile===false&&typeof nav.deviceMemory==='number'&&Number.isFinite(nav.deviceMemory)&&nav.deviceMemory>=8)return 8;
+  }catch(_){/* Optional device hints can be withheld independently. */}
   return Math.min(4,Math.max(1,Math.floor(cores/2)));
  }catch(_){return 1;}
 }
@@ -362,7 +449,7 @@ self.onmessage=async e=>{
   if(e.data.type==='native-mdx-progress'){pending.onProgress(e.data.value);return;}
   nativeMdxRequests.delete(e.data.requestId);
   if(e.data.aborted){pending.reject(nativeAbortError(e.data.message));return;}
-  if(e.data.fallback||e.data.error||!(e.data.buffer instanceof ArrayBuffer)||e.data.buffer.byteLength!==pending.expectedBytes||e.data.buffer.byteLength%Float32Array.BYTES_PER_ELEMENT!==0)Promise.resolve().then(()=>pending.onFallback()).then(()=>pending.reject(nativeMdxFallbackError(nativeTransportError(e.data.message||e.data.error))),error=>pending.reject(error));
+  if(e.data.fallback||e.data.error||(e.data.ensemble??false)!==pending.ensemble||!(e.data.buffer instanceof ArrayBuffer)||e.data.buffer.byteLength!==pending.expectedBytes||e.data.buffer.byteLength%Float32Array.BYTES_PER_ELEMENT!==0)Promise.resolve().then(()=>pending.onFallback()).then(()=>pending.reject(nativeMdxFallbackError(nativeTransportError(e.data.message||e.data.error))),error=>pending.reject(error));
   else pending.resolve(new Float32Array(e.data.buffer));
   return;
  }
@@ -372,7 +459,7 @@ self.onmessage=async e=>{
   nativeGameRequests.delete(e.data.requestId);
   if(e.data.aborted){pending.reject(nativeAbortError(e.data.message));return;}
   if(e.data.code==='native-game-retirement-pending'){const error=nativeTransportError(e.data.message);error.code=e.data.code;pending.reject(error);return;}
-  const valid=e.data.type===(pending.batch?'native-game-batch-result':'native-game-result')&&(pending.batch?Array.isArray(e.data.notes)&&e.data.notes.length===2&&LightForgeGAME.validNotes(e.data.notes[0],pending.samples[0])&&LightForgeGAME.validNotes(e.data.notes[1],pending.samples[1]):LightForgeGAME.validNotes(e.data.notes,pending.samples));
+  const valid=e.data.type===(pending.batch?'native-game-batch-result':'native-game-result')&&(pending.batch?Array.isArray(e.data.notes)&&e.data.notes.length===pending.samples.length&&pending.samples.every((count,i)=>LightForgeGAME.validNotes(e.data.notes[i],count)):LightForgeGAME.validNotes(e.data.notes,pending.samples));
   if(e.data.fallback||e.data.error||!valid)pending.reject(nativeTransportError(e.data.message||e.data.error));
   else pending.resolve(e.data.notes);
   return;
@@ -383,7 +470,10 @@ self.onmessage=async e=>{
  const cacheKey=options.cacheKey,quality=options.analysisQuality==='balanced'?'balanced':'precision';
  const telemetry=createTelemetry(stage,{quality});
  const storeOpen=telemetry.begin('store.open');
- const store=await LightForgeAnalysisStore.open(options.workId,{sourceId:options.projectId||'',resourceDiagnostics:telemetry.resource});
+ const studio=quality==='precision'&&typeof options.studioWorkId==='string'&&/^[a-f0-9]{64}$/.test(options.studioWorkId)?options.studioWorkId:null;
+ const shared=studio&&(stage==='separation'||stage==='voice');
+ const sourceId=shared?studio:options.projectId||'';
+ const store=await LightForgeAnalysisStore.open(shared?studio:options.workId,{sourceId,resourceDiagnostics:telemetry.resource});
  telemetry.end(storeOpen);
  if(stage==='recurrence'){
   if(!self.LightForgeRecurrence)importScripts('recurrence.js');
@@ -409,10 +499,27 @@ self.onmessage=async e=>{
  const cacheRead=telemetry.begin('cache.read');
  let result=e.data.value||{};
  clearRecurrenceAnalysis(result);
- let cached=await store.read(stage);
+ let cached=await store.read(stage),voiceRepair=null;
  telemetry.end(cacheRead,{hit:!!cached});
- if(cached&&stage==='separation')try{await LightForgeStemCache.files(cached.stemCache);await LightForgeStemCache.fullVoice(cached.stemCache);}catch{cached=null;telemetry.cache(stage,'corrupt');}
+ if(cached&&stage==='separation')try{
+  const meta=cached.stemCache;
+  if(shared&&(meta?.version!==2||meta.key!==cacheKey||meta.sourceId!==studio))throw Error('Studio stem identity changed.');
+  await LightForgeStemCache.files(meta,options.androidThreads===8);
+  await LightForgeStemCache.fullVoice(meta,null,options.androidThreads===8);
+ }catch(error){
+  if(error?.name==='AbortError'||error?.code==='analysis-cache-stale')throw error;
+  if(shared)voiceRepair=await studioVoiceCandidate(store,cached,studio,options);
+  cached=null;telemetry.cache(stage,'corrupt');
+ }
  if(stage==='separation'&&!cached){telemetry.cache(stage,'invalidate');await store.invalidate(['separation','voice','vocal-semantics','game','bass','recurrence']);}
+ // A project can outlive the shared stems. A bass record holds the *whole*
+ // result, so it must never overwrite newly rebuilt vocal evidence, even
+ // after the shared namespace was evicted and recreated under the same key.
+ if(cached&&shared&&stage==='voice'&&(!cached.studioRevision||!cached.vocals))cached=null;
+ if(cached&&studio&&stage==='bass'&&(!result.studioRevision||cached.studioRevision!==result.studioRevision||
+    JSON.stringify(cached.stemCache)!==JSON.stringify(result.stemCache))){
+  telemetry.cache(stage,'invalidate');await store.invalidate(['bass','vocal-semantics','recurrence']);cached=null;
+ }
  if(cached){
   telemetry.cache(stage,'restore');
   const restored={...result,...cached};
@@ -424,7 +531,9 @@ self.onmessage=async e=>{
     if(hierarchy.attached)await store.write(stage,restored);
    }else if(Object.prototype.hasOwnProperty.call(restored,'rhythmHierarchy'))delete restored.rhythmHierarchy;
   }
-  if(stage==='voice')await ensureVocalSemantics(restored,options,store,telemetry);
+  // For shared voice inference, build the optional sidecar once in the
+  // project-specific bass stage using the current project's reconciled clock.
+  if(stage==='voice'&&!shared)await ensureVocalSemantics(restored,options,store,telemetry);
   if(stage==='bass'){
    const provenanceChanged=normalizeBassProvenance(restored),cachedStemRouting=restored.stemRouting;
    const vocalSemantics=await ensureVocalSemantics(restored,options,store,telemetry);
@@ -439,6 +548,7 @@ self.onmessage=async e=>{
    telemetry.end(saliencePhase,{restored:true,eventCount:musicSalience.events.length,profile:musicSalience.summary.context.profile,cacheReused:salienceWasCurrent});
    if(!stemRoutingWasCurrent||!timelineWasCurrent||!salienceWasCurrent||provenanceChanged)await store.write(stage,persistableAnalysis(restored));
    if(vocalSemantics)linkVocalSemantics(restored);
+   delete restored.studioRevision;
   }
   report(({rhythm:.4,separation:.82,voice:.985,bass:1})[stage],'Restoring saved progress','Completed '+stage+' work restored',{checkpointSaved:true,restoredStage:stage});
   const restoredTiming=workerClock.measure(started);
@@ -449,11 +559,23 @@ self.onmessage=async e=>{
   return;
  }
  telemetry.cache(stage,'miss');
- ort.env.wasm.wasmPaths=new URL('vendor/',self.location.href).href;ort.env.wasm.numThreads=wasmThreadCount();ort.env.wasm.proxy=false;
+ ort.env.wasm.wasmPaths=new URL('vendor/',self.location.href).href;
+ const fullModel=quality==='precision'&&((stage==='separation'&&!options.supportsNativeDeux)||
+  (stage==='voice'&&!options.supportsNativeGame&&wideVoiceWindows(result.stemCache?.fullSamples)));
+ if(stage!=='rhythm'){
+  ort.env.wasm.numThreads=wasmThreadCount(fullModel,options.androidThreads);
+  telemetry.increment?.('wasm.threads',ort.env.wasm.numThreads);
+ }
+ ort.env.wasm.proxy=false;
  const sessionOptions={executionProviders:['wasm'],graphOptimizationLevel:'all',enableCpuMemArena:false,enableMemPattern:false};
  if(stage==='rhythm'){
   report(.01,'Opening music','Reading your music locally');const reader=new LightForgeWavReader(options.analysisUrl||audioUrl,telemetry);await reader.open();
- const n=Math.ceil(reader.duration*50),featureStore=await reusableRhythmFeatures(options,config,telemetry.resource,reader.duration);let featureHit=null;
+ const n=Math.ceil(reader.duration*50),chunk=1500,border=6,stride=chunk-border*2;
+ // Only full 1500-frame transformer batches have been checked at eight
+ // threads. Shorter songs retain the original execution schedule.
+ ort.env.wasm.numThreads=wasmThreadCount(quality==='precision'&&n>=stride&&options.androidThreads!==undefined,options.androidThreads);
+ telemetry.increment?.('wasm.threads',ort.env.wasm.numThreads);
+ const featureStore=await reusableRhythmFeatures(options,config,telemetry.resource,reader.duration);let featureHit=null;
  if(featureStore){
   const featureRead=telemetry.begin('shared-feature.read');
   try{featureHit=await featureStore.readFloat32(RHYTHM_FEATURE);}catch(_){featureHit=null;}
@@ -476,21 +598,28 @@ self.onmessage=async e=>{
    telemetry.end(featureWrite);
   }
  }
- report(.22,'Loading music AI',quality==='precision'?'Beat This! full transformer • entirely on this device':'Beat This! compact transformer • entirely on this device');
+ const beatCache=await studioBeatCache(options,n,telemetry);
+ if(beatCache.beat){
+  data.beat=beatCache.beat;data.down=beatCache.down;
+  report(.39,'Updating beat timing','Reusing verified beat and downbeat measurements');
+ }else{
+  report(.22,'Loading music AI',quality==='precision'?'Beat This! full transformer • entirely on this device':'Beat This! compact transformer • entirely on this device');
 
- const chunk=1500,border=6,stride=chunk-border*2,starts=[];for(let s=-border;s<n-border;s+=stride)starts.push(s);if(n>stride)starts[starts.length-1]=n-(chunk-border);
- let copiedUntil=0;
- for(let k=0;k<starts.length;k++){
-  const first=starts[k],length=Math.min(chunk,n+border-first),lo=Math.max(0,first),hi=Math.min(n,first+length);let peak=0;for(let i=lo;i<hi;i++)peak=Math.max(peak,data.rms[i]);
-  if(peak<=1e-7){copiedUntil=Math.max(copiedUntil,Math.min(n,first+length-border));report(.24+.15*(k+1)/starts.length,'Recognizing a quiet passage','Keeping complete silence clear of invented beats');continue;}
-  if(!session){session=await telemetry.measureAsync('performance.model_initialization',()=>ort.InferenceSession.create(new URL('models/'+selected.file,self.location.href).href,sessionOptions),{scope:'rhythm-transformer-session'});melSession=await telemetry.measureAsync('performance.model_initialization',()=>ort.InferenceSession.create(new URL('models/'+models.frontend.file,self.location.href).href,sessionOptions),{scope:'rhythm-mel-session'});}
-  const features=new Float32Array(length*128),mel=await melForFrames(reader,melSession,lo,hi-lo,config,telemetry);telemetry.allocation?.(features.byteLength,1);features.set(mel,(lo-first)*128);telemetry.copy?.(mel.byteLength,1);
-  const input=new ort.Tensor('float32',features,[1,length,128]);let out;
-  try{out=await telemetry.measureAsync('performance.model_inference',()=>session.run({spectrogram:input}),{scope:'rhythm-transformer-session-run'});telemetry.measure('performance.postprocessing',()=>{const beats=out.beat.data,down=out.downbeat.data;const begin=Math.max(copiedUntil,0,first+border),end=Math.min(n,first+length-border);for(let i=begin;i<end;i++){const b=sigmoid(beats[i-first]),d=sigmoid(down[i-first]);data.beat[i]=Math.max(0,b-d);data.down[i]=d;}copiedUntil=Math.max(copiedUntil,end);},{scope:'rhythm-probability-stitch'});}finally{if(out)dispose(out);input.dispose();}
-  report(.24+.15*(k+1)/starts.length,'Understanding beats and bar accents',`${Math.min(reader.duration,copiedUntil*.02).toFixed(0)} / ${reader.duration.toFixed(0)} seconds • ${quality==='precision'?'Precision':'Balanced'}`);
+  const starts=[];for(let s=-border;s<n-border;s+=stride)starts.push(s);if(n>stride)starts[starts.length-1]=n-(chunk-border);
+  let copiedUntil=0;
+  for(let k=0;k<starts.length;k++){
+   const first=starts[k],length=Math.min(chunk,n+border-first),lo=Math.max(0,first),hi=Math.min(n,first+length);let peak=0;for(let i=lo;i<hi;i++)peak=Math.max(peak,data.rms[i]);
+   if(peak<=1e-7){copiedUntil=Math.max(copiedUntil,Math.min(n,first+length-border));report(.24+.15*(k+1)/starts.length,'Recognizing a quiet passage','Keeping complete silence clear of invented beats');continue;}
+   if(!session){session=await telemetry.measureAsync('performance.model_initialization',()=>ort.InferenceSession.create(new URL('models/'+selected.file,self.location.href).href,sessionOptions),{scope:'rhythm-transformer-session'});melSession=await telemetry.measureAsync('performance.model_initialization',()=>ort.InferenceSession.create(new URL('models/'+models.frontend.file,self.location.href).href,sessionOptions),{scope:'rhythm-mel-session'});}
+   const features=new Float32Array(length*128),mel=await melForFrames(reader,melSession,lo,hi-lo,config,telemetry);telemetry.allocation?.(features.byteLength,1);features.set(mel,(lo-first)*128);telemetry.copy?.(mel.byteLength,1);
+   const input=new ort.Tensor('float32',features,[1,length,128]);let out;
+   try{out=await telemetry.measureAsync('performance.model_inference',()=>session.run({spectrogram:input}),{scope:'rhythm-transformer-session-run'});telemetry.measure('performance.postprocessing',()=>{const beats=out.beat.data,down=out.downbeat.data;const begin=Math.max(copiedUntil,0,first+border),end=Math.min(n,first+length-border);for(let i=begin;i<end;i++){const b=sigmoid(beats[i-first]),d=sigmoid(down[i-first]);data.beat[i]=Math.max(0,b-d);data.down[i]=d;}copiedUntil=Math.max(copiedUntil,end);},{scope:'rhythm-probability-stitch'});}finally{if(out)dispose(out);input.dispose();}
+   report(.24+.15*(k+1)/starts.length,'Understanding beats and bar accents',`${Math.min(reader.duration,copiedUntil*.02).toFixed(0)} / ${reader.duration.toFixed(0)} seconds • ${quality==='precision'?'Precision':'Balanced'}`);
+  }
+  if(copiedUntil!==n)throw new Error('The music analysis did not cover the full track. Please try again.');
+  if(session)await session.release();session=null;if(melSession)await melSession.release();melSession=null;
+  await beatCache.save?.(data);
  }
- if(copiedUntil!==n)throw new Error('The music analysis did not cover the full track. Please try again.');
- if(session)await session.release();session=null;if(melSession)await melSession.release();melSession=null;
  report(.40,'Recognizing musical structure','Finding recurring passages, groove and confident movement moments');
  result=LightForgeDSP.summarize(data,{...options,decoder:'transformer',telemetry});
  if(options.rhythmHierarchy===true){
@@ -516,7 +645,7 @@ self.onmessage=async e=>{
  await LightForgeStemCache.prune(cacheKey,storagePlan.stemBytes);
  await store.reserve({...storagePlan,onProgress:(done,total)=>report(.405,'Checking saved analysis storage','Verified '+done+' / '+total+' passage checkpoints')});
  report(.41,'Separating voice and instruments','Recoverable passages • your music stays on this device');
- cacheWriter=await LightForgeStemCache.create(cacheKey,sourceReader.samples,config,options.projectId||'',telemetry);
+ cacheWriter=await LightForgeStemCache.create(cacheKey,sourceReader.samples,config,sourceId,telemetry);
  const markNativeDeuxFallback=()=>{
   if(nativeDeuxFence)return nativeDeuxFence;
   nativeDeuxFencing=true;
@@ -533,13 +662,20 @@ self.onmessage=async e=>{
   nativeMdxFence=Promise.resolve().then(()=>store.invalidate(['separation','mdx','voice','vocal-semantics','game','bass','recurrence'])).then(()=>{nativeMdxFallback=true;});
   return nativeMdxFence;
  };
- const nativeStudioPredict=quality==='precision'&&options.supportsNativeDeux?(start,onProgress,remainingUseful)=>nativePredict(start,onProgress,markNativeDeuxFallback,remainingUseful):undefined;
+ const nativeStudioPredict=quality==='precision'&&options.supportsNativeDeux?(start,onProgress,remainingUseful,adjacent)=>nativePredict(start,onProgress,markNativeDeuxFallback,remainingUseful,adjacent):undefined;
  const nativeBalancedPredict=quality==='balanced'&&options.supportsNativeMdx?(encoded,onProgress)=>nativeMdxPredict(encoded,onProgress,markNativeMdxFallback):undefined;
- separator=await (quality==='precision'?LightForgeDeux:LightForgeMdxSeparator).create({ort,telemetry,baseUrl:new URL(quality==='precision'?'models/deux/':'models/',self.location.href).href,onProgress:p=>report(.41,'Loading studio vocal separation',p.message),checkpoint:store,nativePredict:nativeStudioPredict||nativeBalancedPredict});
+ if(nativeBalancedPredict&&options.supportsNativeMdxEnsemble===true)
+  nativeBalancedPredict.ensemble=(encoded,onProgress)=>nativeMdxPredict(encoded,onProgress,markNativeMdxFallback,true);
+ separator=await (quality==='precision'?LightForgeDeux:LightForgeMdxSeparator).create({ort,telemetry,desktopWorkers:options.androidThreads===undefined,baseUrl:new URL(quality==='precision'?'models/deux/':'models/',self.location.href).href,onProgress:p=>report(.41,'Loading studio vocal separation',p.message),checkpoint:store,nativePredict:nativeStudioPredict||nativeBalancedPredict});
  const readStudio=(start,count)=>sourceReader.stereo44100(start,count);
  // Android hashes this private project audio into the analysis identity and
  // blocks project imports/changes while its background job is active.
- if(/^[a-f0-9]{64}$/i.test(options.analysisIdentity||'')&&/^https:\/\/appassets\.androidplatform\.net\/project\/[A-Za-z0-9_-]{1,80}\/audio\.wav$/.test(audioUrl))readStudio.immutableSource=true;
+ if(/^[a-f0-9]{64}$/i.test(options.analysisIdentity||'')&&/^https:\/\/appassets\.androidplatform\.net\/project\/[A-Za-z0-9_-]{1,80}\/audio\.wav$/.test(audioUrl)){
+  readStudio.immutableSource=true;
+  if(shared&&nativeStudioPredict)readStudio.studioWindowId=options.studioWindowId;
+  readStudio.hasPcm16Signal44100=(start,count,minPeak)=>sourceReader.hasPcm16Signal44100(start,count,minPeak);
+  readStudio.pcm16WindowProbe=sourceReader.pcm16WindowProbe?.bind(sourceReader);
+ }
  result.separation=await separator.process(readStudio,sourceReader.samples,chunk=>{
   if(nativeMdxFallback||nativeDeuxFallback||nativeMdxFencing||nativeDeuxFencing)return;
   return cacheWriter.append(chunk);
@@ -550,9 +686,17 @@ self.onmessage=async e=>{
  result.stemCache=await cacheWriter.finish();cacheWriter=null;
 
    await store.write(stage,{separation:result.separation,stemCache:result.stemCache});
+   if(voiceRepair&&identicalStudioRepair(voiceRepair,result)){
+    // Reopen the just-committed marker and verify all three files on disk.
+    // Use the original store handle so a concurrent invalidation blocks the
+    // write. A new revision forces each project to rebuild its own bass result.
+    await LightForgeStemCache.fullVoice(result.stemCache,telemetry,options.androidThreads===8);
+    await store.write('voice',{vocals:voiceRepair.vocals,studioRevision:crypto.randomUUID()});
+    telemetry.cache('voice','write',{repaired:true});
+   }
    report(.82,'Separating voice and instruments','Progress saved',{checkpointSaved:true,analysisStage:stage});
   }else if(stage==='voice'){
- const stems=await LightForgeStemCache.readers(result.stemCache,telemetry),fullVoice=await LightForgeStemCache.fullVoice(result.stemCache,telemetry),sourceClock=fullResolutionStemClock(result.stemCache);
+ const stems=await LightForgeStemCache.readers(result.stemCache,telemetry,options.androidThreads===8),fullVoice=await LightForgeStemCache.fullVoice(result.stemCache,telemetry,options.androidThreads===8),sourceClock=fullResolutionStemClock(result.stemCache);
  report(.83,'Recognizing the isolated voice','Distinguishing singing, speech and remaining instrument bleed');
  const classified=await store.read('voice-classifier')||await LightForgeVocals.analyze(stems.vocals,config,{ort,telemetry,includeClassifierScores:true,report:(p,stage,detail)=>report(.83+.075*p,'Recognizing the isolated voice',detail)});
  await store.write('voice-classifier',classified);
@@ -566,19 +710,23 @@ self.onmessage=async e=>{
   if(!nativeGameFence)nativeGameFence=Promise.resolve().then(()=>store.invalidate(['voice','vocal-semantics','game','bass','recurrence']));
   return nativeGameFence;
  };
- const nativeSingingInfer=options.supportsNativeGame?(pcm,language,seed,onProgress)=>nativeGameInfer(pcm,language,seed,onProgress,markNativeGameFallback):undefined;
- if(nativeSingingInfer&&options.supportsNativeGameBatch===true)nativeSingingInfer.batch=(requests,onProgress)=>nativeGameInferBatch(requests,onProgress,markNativeGameFallback);
+ const nativeSingingInfer=options.supportsNativeGame?(pcm,language,seed,onProgress)=>nativeGameInfer(pcm,language,seed,onProgress,markNativeGameFallback,fullVoice.singleUse===true):undefined;
+ if(nativeSingingInfer&&options.supportsNativeGameBatch===true)nativeSingingInfer.batch=(requests,onProgress)=>nativeGameInferBatch(requests,onProgress,markNativeGameFallback,fullVoice.singleUse===true);
+ if(nativeSingingInfer?.batch&&options.supportsNativeGameQuad===true&&options.androidThreads===8){
+  nativeSingingInfer.quad=nativeSingingInfer.batch;
+  nativeSingingInfer.groupTime=()=>performance.now();
+ }
  game=await LightForgeGAME.create({ort,telemetry,baseUrl:new URL('models/game/',self.location.href).href,onProgress:detail=>report(.942,'Loading singing transcription',detail),checkpoint:store,nativeInfer:nativeSingingInfer});
  let transcription;
  try{transcription=await game.process(fullVoice,sourceClock.samples,{onProgress:(p,info)=>report(.945+.04*p,'Transcribing sung notes','GAME Large • '+Math.round(p*100)+'%',info)});}
  catch(error){if(error?.code===NATIVE_GAME_FALLBACK_CODE)await markNativeGameFallback();throw error;}
  result.vocals=telemetry.measure('performance.postprocessing',()=>LightForgeGAME.fuse(detailExtractor.finish({classifier:classified.classifier,model:classified.model,transcription}),transcription),{scope:'vocal-detail-finalization-and-game-fusion'});classified.classifier=null;await game.release();game=null;
- await ensureVocalSemantics(result,options,store,telemetry);
-
-   await store.write(stage,{vocals:result.vocals});
+ if(shared)result.studioRevision=crypto.randomUUID();
+ else await ensureVocalSemantics(result,options,store,telemetry);
+   await store.write(stage,{vocals:result.vocals,...(shared?{studioRevision:result.studioRevision}:{})});
    report(.985,'Recognizing the isolated voice','Progress saved',{checkpointSaved:true,analysisStage:stage});
   }else{
-   const stems=await LightForgeStemCache.readers(result.stemCache,telemetry);
+   const stems=await LightForgeStemCache.readers(result.stemCache,telemetry,options.androidThreads===8);
  report(.985,'Following bass notes','Listening beneath the separated singing');
  const bass=await LightForgeBass.analyze(stems.accompaniment,config,{telemetry,onProgress:p=>report(.985+.014*p,'Following bass notes','Distinguishing sustained low notes from brief drum attacks')});
  const {notes,...bassAnalysis}=bass;result.bassNotes=notes;result.bassAnalysis={...bassAnalysis,source:'accompaniment-mixture-estimate',inputStem:'accompaniment',inputStemSeparated:true,instrumentSeparated:false,sourceSeparated:false,limitations:[...(bassAnalysis.limitations||[]),'Bass notes are estimated from a vocal-separated accompaniment mixture, not an isolated bass stem.']};
@@ -602,6 +750,7 @@ self.onmessage=async e=>{
  result.recommendedAudio={sampleRate:44100,channels:2,format:'PCM16 WAV'};report(1,'Music understood',(result.bpm?result.bpm+' BPM':'No pulse detected')+' • '+result.sections.length+' sections');
 
    await store.write(stage,persistableAnalysis(result));
+   delete result.studioRevision;
    report(1,'Music understood','Progress saved',{checkpointSaved:true,analysisStage:stage});
   }
  const completionTiming=workerClock.measure(started);

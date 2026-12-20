@@ -5,6 +5,12 @@
  */
 (function(root){'use strict';
 const NS='lightforge-analysis-v1',MAX_JSON=24*1024*1024,MAX_FLOATS=16*1024*1024;
+// Binary passages are always little-endian Float32, including old records.
+const LITTLE_ENDIAN=new Uint8Array(Uint32Array.of(1).buffer)[0]===1;
+function finiteSamples(pcm){
+ for(let i=0;i<pcm.length;i++)if(!Number.isFinite(pcm[i]))return false;
+ return true;
+}
 const IDENTITY='identity',CONTROL='cache-control',RECORD_VERSION=3,CONTROL_VERSION=1,FENCE_VERSION=1,FENCE_PREFIX='cache-fence-';
 const validKey=k=>typeof k==='string'&&/^[a-f0-9]{64}$/.test(k);
 const validName=n=>typeof n==='string'&&/^[a-z][a-z0-9-]{0,79}$/.test(n);
@@ -46,7 +52,7 @@ async function contentAddress(domain,identity){
 async function namespace(){if(!navigator.storage?.getDirectory)throw Error('Update Android System WebView to use recoverable analysis.');return(await navigator.storage.getDirectory()).getDirectoryHandle(NS,{create:true});}
 async function discard(key){if(!validKey(key))return;try{await(await namespace()).removeEntry(key,{recursive:true});}catch(e){if(e.name!=='NotFoundError')throw e;}}
 function matchesPrefix(name,prefix){return name===prefix||name.startsWith(prefix+'-');}
-async function open(key,{sourceId='',requiredBytes=0,resourceDiagnostics=null}={}){
+async function open(key,{sourceId='',requiredBytes=0,resourceDiagnostics=null,readOnly=false}={}){
  if(!validKey(key))throw Error('Invalid analysis checkpoint identity.');
  if(typeof sourceId!=='string'||sourceId.length>80||!Number.isSafeInteger(requiredBytes)||requiredBytes<0)throw Error('Invalid analysis checkpoint request.');
  const resource=(direction,bytes)=>{
@@ -58,13 +64,13 @@ async function open(key,{sourceId='',requiredBytes=0,resourceDiagnostics=null}={
  const bytesOf=value=>value instanceof ArrayBuffer||ArrayBuffer.isView(value)?value.byteLength:typeof value==='string'?new TextEncoder().encode(value).byteLength:0;
  const parent=await namespace();
  // Cleanup is best effort: another job's abandoned lock must not prevent work.
- for await(const [name,entry]of parent.entries())if(name!==key&&entry.kind==='directory'&&validKey(name)){
+ if(!readOnly)for await(const [name,entry]of parent.entries())if(name!==key&&entry.kind==='directory'&&validKey(name)){
   try{const marker=await(await entry.getFileHandle('identity.json')).getFile();if(metadataNow()-marker.lastModified>7*86400000)await parent.removeEntry(name,{recursive:true});}catch{}
  }
- const dir=await parent.getDirectoryHandle(key,{create:true});
+ const dir=await parent.getDirectoryHandle(key,{create:!readOnly});
  const nameOf=(name,suffix)=>{if(!validName(name))throw Error('Invalid analysis checkpoint name.');return name+suffix;};
  const recovery={schemaVersion:1,kind:'analysis-cache-recovery',legacyControlMigrated:false,corruptControlDiscarded:false,invalidationFences:0,pendingPhysicalDeletes:0,corruptRecords:0};
- let control,authorizedControl;const authorizedFences=new Set();
+ let control,authorizedControl,windowOutputs;const authorizedFences=new Set();
  async function atomic(name,parts){
   let stream;
   try{stream=await(await dir.getFileHandle(name,{create:true})).createWritable();let bytes=0;for(const part of parts){await stream.write(part);bytes+=bytesOf(part);}await stream.close();resource('write',bytes);}
@@ -110,7 +116,10 @@ async function writeFence(prefixes){const token=newFenceToken(),name=fenceFile(t
  async function clearExceptIdentity(){for await(const [name]of dir.entries())if(name!=='identity.json')try{await dir.removeEntry(name,{recursive:true});}catch(e){if(e.name!=='NotFoundError')throw e;}}
  let identityRecord=await record(IDENTITY);
  if(identityRecord.state==='ok'&&(identityRecord.payload?.version!==1||identityRecord.payload?.key!==key||identityRecord.payload?.sourceId!==sourceId))throw Error('Analysis progress belongs to different audio.');
- if(identityRecord.state!=='ok'){
+ if(readOnly){
+  // Donor lookups must never repair, refresh, create or evict another store.
+  if(identityRecord.state!=='ok')return null;
+ }else if(identityRecord.state!=='ok'){
   // A missing or corrupt identity makes every other record untrusted.
   await clearAll();
   if(requiredBytes){const space=await navigator.storage.estimate().catch(()=>({}));if(space.quota&&space.quota-(space.usage||0)<requiredBytes+64*1024*1024)throw Error('Free device storage before analyzing this song. Recoverable analysis needs temporary space for completed passages.');}
@@ -118,6 +127,7 @@ async function writeFence(prefixes){const token=newFenceToken(),name=fenceFile(t
  }else await writeRecord(IDENTITY,{key,sourceId,version:1,updatedAt:metadataNow()});
  const controlRecord=await record(CONTROL);
  const validControl=value=>value&&value.version===CONTROL_VERSION&&value.key===key&&value.sourceId===sourceId&&value.generations&&Object.getPrototypeOf(value.generations)===Object.prototype&&Object.entries(value.generations).every(([prefix,value])=>validName(prefix)&&Number.isSafeInteger(value)&&value>=0);
+ if(readOnly)return controlRecord.state==='ok'&&validControl(controlRecord.payload)?{read,readFloats}:null;
  async function discardUntrustedCheckpoints(reason){
   try{await clearExceptIdentity();}
   catch(error){throw Error('Analysis checkpoint '+reason+' while old work is still busy. Wait for the previous analysis to stop, then resume this song.');}
@@ -165,31 +175,64 @@ async function writeFence(prefixes){const token=newFenceToken(),name=fenceFile(t
   const fenceIds=await writableFences(name);await writeRecord(name,value,{generationValue:generation(name,current),fences:fenceIds});
   if(!sameFences(fenceIds,await matchingFences(name)))throw staleWorkError('Analysis work was invalidated while saving. Reopen and resume this song.');
  }
- async function readFloats(name){
+ async function readFloats(name,expectedDigest){
   const before=await matchingFences(name);
   const f=await file(nameOf(name,'.bin'),MAX_FLOATS);if(!f||f.size<8)return null;
   const prefix=await f.slice(0,4).arrayBuffer();resource('read',prefix.byteLength);if(prefix.byteLength!==4)return null;
   const headerSize=new DataView(prefix).getUint32(0,true);if(headerSize<1||headerSize>4096||4+headerSize>=f.size)return null;
   try{
-   const headerText=await f.slice(4,4+headerSize).text();resource('read',headerSize);const meta=JSON.parse(headerText),bytes=await f.slice(4+headerSize).arrayBuffer();resource('read',bytes.byteLength);memory('allocation',bytes.byteLength);
+   const headerText=await f.slice(4,4+headerSize).text();resource('read',headerSize);const meta=JSON.parse(headerText);
+   if(expectedDigest!==undefined&&meta.sha256!==expectedDigest)return null;
+   const bytes=await f.slice(4+headerSize).arrayBuffer();resource('read',bytes.byteLength);memory('allocation',bytes.byteLength);
    const metaGeneration=meta.version===1?0:meta.generation,metaFences=meta.version===RECORD_VERSION?meta.fences:[];
    const current=await currentControl(),after=await matchingFences(name);
    if((meta.version!==1&&meta.version!==2&&meta.version!==RECORD_VERSION)||meta.key!==key||meta.name!==name||!Array.isArray(meta.counts)||meta.counts.length<1||meta.counts.length>4||meta.counts.some(n=>!Number.isSafeInteger(n)||n<1)||!Number.isSafeInteger(metaGeneration)||metaGeneration<0||!Array.isArray(metaFences)||metaFences.some(token=>!validFenceToken(token))||new Set(metaFences).size!==metaFences.length||metaFences.some((token,index)=>index&&metaFences[index-1]>=token)||meta.counts.reduce((a,b)=>a+b,0)*4!==bytes.byteLength||await hash(bytes)!==meta.sha256||!sameFences(before,after)||metaGeneration!==generation(name,current)||!sameFences(metaFences,after))return null;
-   const data=new DataView(bytes),arrays=[];let at=0;
-   for(const count of meta.counts){const pcm=new Float32Array(count);memory('allocation',pcm.byteLength);for(let i=0;i<count;i++,at+=4){pcm[i]=data.getFloat32(at,true);if(!Number.isFinite(pcm[i]))return null;}memory('copy',pcm.byteLength);arrays.push(pcm);}return arrays;
+   // Blob.slice().arrayBuffer() owns a fresh, aligned payload for this read.
+   // Channels occupy disjoint ranges. Never transfer one channel's backing
+   // buffer independently: it contains the other channels of this passage.
+   const arrays=[];let at=0;
+   if(LITTLE_ENDIAN){
+    const pcm=new Float32Array(bytes);
+    if(!finiteSamples(pcm))return null;
+    for(const count of meta.counts){arrays.push(pcm.subarray(at,at+count));at+=count;}
+   }else{
+    const data=new DataView(bytes);
+    for(const count of meta.counts){
+     const pcm=new Float32Array(count);memory('allocation',pcm.byteLength);
+     for(let i=0;i<count;i++,at+=4){pcm[i]=data.getFloat32(at,true);if(!Number.isFinite(pcm[i]))return null;}
+     memory('copy',pcm.byteLength);arrays.push(pcm);
+    }
+   }
+   windowOutputs?.set(name,meta.sha256);
+   return arrays;
   }catch(e){if(e instanceof SyntaxError||e instanceof RangeError||e instanceof TypeError)return null;throw e;}
  }
  async function writeFloats(name,arrays){
   nameOf(name,'.bin');
   if(!Array.isArray(arrays)||!arrays.length||arrays.length>4||arrays.some(a=>!(a instanceof Float32Array)||!a.length))throw Error('Invalid passage checkpoint.');
-  const size=arrays.reduce((n,a)=>n+a.byteLength,0);if(size>MAX_FLOATS-4100)throw Error('Passage checkpoint is too large.');
+  const counts=arrays.map(a=>a.length),size=arrays.reduce((n,a)=>n+a.byteLength,0);if(size>MAX_FLOATS-4100)throw Error('Passage checkpoint is too large.');
   const current=await currentControl();if(generation(name,current)!==generation(name,authorizedControl))throw staleWorkError('Analysis work was invalidated by another session. Reopen and resume this song.');
-  const fenceIds=await writableFences(name),bytes=new Uint8Array(size),view=new DataView(bytes.buffer);let at=0;memory('allocation',bytes.byteLength);
-  for(const pcm of arrays)for(const value of pcm){if(!Number.isFinite(value))throw Error('A passage contains invalid audio.');view.setFloat32(at,value,true);at+=4;}
+  const fenceIds=await writableFences(name),bytes=new Uint8Array(size);let at=0;memory('allocation',bytes.byteLength);
+  if(arrays.length!==counts.length||counts.some((count,i)=>!(arrays[i] instanceof Float32Array)||arrays[i].length!==count))throw Error('Invalid passage checkpoint.');
+  // Keep hashing and OPFS writes on the same private snapshot. Typed set
+  // respects each input's bounds even if the channels share a larger buffer.
+  if(LITTLE_ENDIAN){
+   const snapshot=new Float32Array(bytes.buffer);
+   for(const pcm of arrays){snapshot.set(pcm,at);at+=pcm.length;}
+   if(!finiteSamples(snapshot))throw Error('A passage contains invalid audio.');
+  }else{
+   const view=new DataView(bytes.buffer);
+   for(const pcm of arrays)for(let i=0;i<pcm.length;i++){
+    const value=pcm[i];if(!Number.isFinite(value))throw Error('A passage contains invalid audio.');
+    view.setFloat32(at,value,true);at+=4;
+   }
+  }
   memory('copy',bytes.byteLength);
-  const header=new TextEncoder().encode(JSON.stringify({version:RECORD_VERSION,key,name,generation:generation(name,current),fences:fenceIds,counts:arrays.map(a=>a.length),sha256:await hash(bytes)})),prefix=new Uint8Array(4);
+  const sha256=await hash(bytes);
+  const header=new TextEncoder().encode(JSON.stringify({version:RECORD_VERSION,key,name,generation:generation(name,current),fences:fenceIds,counts,sha256})),prefix=new Uint8Array(4);
   new DataView(prefix.buffer).setUint32(0,header.length,true);await atomic(name+'.bin',[prefix,header,bytes]);
   if(!sameFences(fenceIds,await matchingFences(name)))throw staleWorkError('Analysis work was invalidated while saving. Reopen and resume this song.');
+  windowOutputs?.set(name,sha256);
  }
  async function remove(name){if(internalName(name))throw Error('Internal analysis checkpoints cannot be removed.');for(const suffix of ['.json','.bin'])try{await dir.removeEntry(nameOf(name,suffix));}catch(e){if(e.name!=='NotFoundError')throw e;}}
  async function invalidate(prefixes){
@@ -233,8 +276,57 @@ async function writeFence(prefixes){const token=newFenceToken(),name=fenceFile(t
   if(available<required)throw Error('Free at least '+Math.ceil((required-available)/1000000)+' MB of device storage, then resume this song. Completed passages stay saved.');
   return {checked:true,requiredBytes:required,availableBytes:available,creditedPassages:credited};
  }
+ // One small index per Studio source. Reuse the original checkpoints, with
+ // their integrity checks and invalidation fences, instead of storing PCM twice.
+ async function deuxWindowIndex(scope){
+  if(sourceId!==key||!validKey(scope))return null;
+  const name='deux-'+scope,origins=[],donors=new Map(),stride=5*44100,limit=4*3600/5;
+  const optional=async action=>{
+   try{return await action();}catch(error){
+    if(error?.name==='AbortError'||error?.code==='analysis-cache-stale')throw error;
+    return null; // An unavailable hint must not stop normal inference.
+   }
+  };
+  // Bound discovery to four recent indexes. Neither a timestamp nor a
+  // matching filename can authorize reuse. The checksummed record must bind
+  // the source, model scope, padded stereo input and exact Float32 output.
+  for await(const [id,entry]of parent.entries()){
+   if(id===key||entry.kind!=='directory'||!validKey(id))continue;
+   const marker=await optional(async()=> (await entry.getFileHandle(name+'.json')).getFile());
+   if(!marker||marker.size>512*1024)continue;
+   origins.push({id,time:marker.lastModified});
+   origins.sort((a,b)=>b.time-a.time);
+   if(origins.length>4)origins.pop();
+  }
+  for(const {id} of origins)await optional(async()=>{
+   const donor=await open(id,{sourceId:id,resourceDiagnostics,readOnly:true});
+   const record=await donor?.read(name);
+   if(record?.key!==id||record.scope!==scope||!Array.isArray(record.windows)||record.windows.length>limit)return;
+   for(const row of record.windows){
+    if(!Array.isArray(row)||row.length!==3)continue;
+    const [start,input,output]=row;
+    if(!Number.isSafeInteger(start)||start<0||start%stride||start>=limit*stride||!validKey(input)||!validKey(output)||donors.has(input))continue;
+    donors.set(input,()=>optional(()=>donor.readFloats('deux-'+start,output)));
+   }
+  });
+  // Collect digests already checked by readFloats or committed by writeFloats.
+  // This also indexes earlier completed windows on an interrupted job's resume.
+  windowOutputs=new Map();
+  return {
+   lookup:input=>donors.get(input),
+   endLookup:()=>donors.clear(),
+   async commit(inputs){
+    const entries=new Map();
+    for(let i=0;i<inputs.length;i++){
+     const input=inputs[i],start=i*stride,output=windowOutputs.get('deux-'+start);
+     if(validKey(input)&&validKey(output))entries.set(input,[start,input,output]);
+    }
+    if(entries.size)await optional(()=>write(name,{key,scope,windows:[...entries.values()]}));
+   }
+  };
+ }
  const diagnostics=()=>({...recovery,invalidationGenerations:Object.keys(control.generations).length});
- return {key,read,write,readFloats,writeFloats,remove,invalidate,reserve,diagnostics};
+ return {key,read,write,readFloats,writeFloats,remove,invalidate,reserve,deuxWindowIndex,diagnostics};
 }
 root.LightForgeAnalysisStore={open,discard,validKey,hash,contentAddress,canonical};
 })(typeof self!=='undefined'?self:globalThis);

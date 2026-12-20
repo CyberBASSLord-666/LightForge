@@ -32,18 +32,18 @@ test('native GAME preserves cancellation and unretired JNI failures as fatal, no
  }
 });
 
-function workerHarness({duration=1,respond,failFence=false,batch=false}={}){
- const records=new Map(),messages=[],invalidations=[],requests=[];let wasm=0;
+function workerHarness({duration=1,respond,failFence=false,batch=false,quad=false,threads=8,owned=false}={}){
+ const records=new Map(),messages=[],invalidations=[],requests=[],inputs=[];let wasm=0;
  const store={read:async key=>records.get(key),write:async(key,value)=>records.set(key,value),invalidate:async prefixes=>{invalidations.push([...prefixes]);if(failFence)throw Error('GAME fence refused');for(const key of records.keys())if(prefixes.some(prefix=>key===prefix||key.startsWith(prefix+'-')))records.delete(key);}};
  const reader={mono22050:async(_start,count)=>new Float32Array(count)};
  const context=vm.createContext({console,URL,Float32Array,ArrayBuffer,DataView,Map,Number,Math,DOMException,setTimeout,clearTimeout,performance,crypto:webcrypto,navigator:{hardwareConcurrency:2},ort:{env:{wasm:{}},InferenceSession:{create:async()=>{wasm++;throw Error('Unexpected WASM model creation');}}},
   fetch:async url=>({json:async()=>String(url).endsWith('manifest.json')?{id:'game-test'}:String(url).endsWith('model-manifest.json')?{precision:{},balanced:{}}:{}}),
-  LightForgeAnalysisStore:{open:async()=>store},LightForgeStemCache:{readers:async()=>({vocals:reader,accompaniment:reader}),fullVoice:async()=>async(_start,count)=>new Float32Array(count).fill(.1)},
+  LightForgeAnalysisStore:{open:async()=>store},LightForgeStemCache:{readers:async()=>({vocals:reader,accompaniment:reader}),fullVoice:async()=>Object.assign(async(_start,count)=>{const a=new Float32Array(count).fill(.1);inputs.push(a);return a;},{singleUse:owned})},
   LightForgeVocals:{analyze:async()=>({classifier:[],model:'test'})},LightForgeVocalDetail:{Extractor:class{push(){}finish(){return {phrases:[],accents:[],pitchContour:{midi:[]},envelope:[],timing:{},diagnostics:{}};}}}
  });context.self=context;context.location={href:'https://app.test/analysis/worker.js'};context.importScripts=()=>{};
- context.postMessage=(message,transfers)=>{messages.push(message);if(message.type==='native-game'||message.type==='native-game-batch'){requests.push(message);if(message.type==='native-game')assert.equal(transfers[0],message.buffer);else{assert.equal(transfers.length,2);message.passages.forEach((passage,index)=>assert.equal(transfers[index],passage.buffer));}setImmediate(()=>context.onmessage({data:{type:message.type==='native-game'?'native-game-result':'native-game-batch-result',requestId:message.requestId,...(respond?respond(requests.length,message):{notes:message.type==='native-game'?notes:[notes,notes]})}}));}};
+ context.postMessage=(message,transfers)=>{messages.push(message);if(message.type==='native-game'||message.type==='native-game-batch'){if(owned)message=structuredClone(message,{transfer:transfers});requests.push(message);if(!owned){if(message.type==='native-game')assert.equal(transfers[0],message.buffer);else{assert.equal(transfers.length,2);message.passages.forEach((passage,index)=>assert.equal(transfers[index],passage.buffer));}}setImmediate(()=>context.onmessage({data:{type:message.type==='native-game'?'native-game-result':'native-game-batch-result',requestId:message.requestId,...(respond?respond(requests.length,message):{notes:message.type==='native-game'?notes:message.passages.map(()=>notes)})}}));}};
  vm.runInContext(source('game.js'),context);vm.runInContext(source('worker.js'),context);
- return {records,messages,invalidations,requests,get wasm(){return wasm;},run:()=>context.onmessage({data:{stage:'voice',audioUrl:'/song.wav',value:{stemCache:{fullSamples:duration*RATE,duration,samples:duration*22050}},options:{workId:'a'.repeat(64),cacheKey:'test',supportsNativeGame:true,supportsNativeGameBatch:batch}}})};
+ return {records,messages,invalidations,requests,inputs,get wasm(){return wasm;},run:()=>context.onmessage({data:{stage:'voice',audioUrl:'/song.wav',value:{stemCache:{fullSamples:duration*RATE,duration,samples:duration*22050}},options:{workId:'a'.repeat(64),cacheKey:'test',supportsNativeGame:true,supportsNativeGameBatch:batch,supportsNativeGameQuad:quad,androidThreads:threads}}})};
 }
 test('worker transports complete native GAME PCM and commits only validated voice output',async()=>{
  const h=workerHarness();await h.run();assert.equal(h.requests.length,1);assert.equal(h.requests[0].buffer.byteLength,RATE*4);assert.equal(h.requests[0].language,0);assert.equal(h.requests[0].seed,2025);assert.equal(h.messages.at(-1).type,'result');assert.ok(h.records.has('voice'));assert.ok(h.records.has('game-0-0'));assert.equal(h.wasm,0);
@@ -57,13 +57,26 @@ test('native GAME malformed results are fenced, but failed fences and pending re
  const retiring=workerHarness({respond:()=>({code:'native-game-retirement-pending',message:'JNI still active'})});await retiring.run();assert.equal(retiring.messages.at(-1).code,'native-game-retirement-pending');assert.deepEqual(retiring.invalidations,[]);assert.equal(retiring.wasm,0);
 });
 
-function analyzerHarness({batch=false,mutateRequest}={}){
+function analyzerHarness({batch=false,mutateRequest,mdxRequest}={}){
  const starts=[],responses=[],events=[],manifest=JSON.stringify({'analyzer.js':{bytes:1,sha256:'a'.repeat(64)},'worker.js':{bytes:1,sha256:'b'.repeat(64)},'models/features.json':{bytes:1,sha256:'c'.repeat(64)},'models/model-manifest.json':{bytes:1,sha256:'d'.repeat(64)}});
  const context=vm.createContext({URL,ArrayBuffer,Float32Array,crypto:webcrypto,TextEncoder,DOMException,AbortController,performance,setInterval,clearInterval,fetch:async()=>({ok:true,text:async()=>manifest}),LightForgeVersion:{name:'test'},document:{currentScript:{src:'https://app.test/analysis/analyzer.js'}},LightForgeAnalysisStore:{hash:async bytes=>Buffer.from(await webcrypto.subtle.digest('SHA-256',bytes)).toString('hex'),discard:async()=>{}},LightForgeStemCache:{discard:async()=>{}}});context.window=context;
  context.Worker=class{
   constructor(){this.closed=false;}terminate(){this.closed=true;}
-  postMessage(message){structuredClone(message);setImmediate(()=>{if(this.closed)return;
-   if(message.stage){this.request=message;starts.push(message);if(message.stage==='voice'&&message.options.supportsNativeGame){let request=batch?{type:'native-game-batch',requestId:7,passages:[{buffer:new Float32Array(RATE).fill(.1).buffer,language:4,seed:4294967295},{buffer:new Float32Array(RATE/2).fill(.2).buffer,language:0,seed:2025}]}:{type:'native-game',requestId:7,buffer:new Float32Array(RATE).fill(.1).buffer,language:4,seed:4294967295};this.onmessage({data:mutateRequest?mutateRequest(request):request});}else this.finish();}
+  postMessage(payload,transfer=[]){const message=structuredClone(payload,{transfer});setImmediate(()=>{if(this.closed)return;
+   if(message.stage){
+    this.request=message;starts.push(message);
+    if(message.stage==='separation'&&message.options.supportsNativeMdx){
+     this.onmessage({data:{type:'native-mdx',requestId:9,buffer:new Float32Array(4).buffer,...mdxRequest}});
+    }else if(message.stage==='voice'&&message.options.supportsNativeGame){
+     const request=batch?{type:'native-game-batch',requestId:7,passages:[{buffer:new Float32Array(RATE).fill(.1).buffer,language:4,seed:4294967295},{buffer:new Float32Array(RATE/2).fill(.2).buffer,language:0,seed:2025}]}:{type:'native-game',requestId:7,buffer:new Float32Array(RATE).fill(.1).buffer,language:4,seed:4294967295};
+     this.onmessage({data:mutateRequest?mutateRequest(request):request});
+    }else this.finish();
+   }
+   else if(message.type==='native-mdx-result'){
+    responses.push(message);
+    if(message.fallback)this.onmessage({data:{type:'error',message:'native unavailable',code:'native-mdx-fallback'}});
+    else this.finish();
+   }
    else if(message.type==='native-game-result'||message.type==='native-game-batch-result'){responses.push(message);if(message.fallback||message.code)this.onmessage({data:{type:'error',message:'native unavailable',code:message.code||'native-game-fallback'}});else this.finish();}
   });}
   finish(){this.onmessage({data:{type:'result',value:{...this.request.value,engine:{name:'test'}},seconds:0,restored:false}});}
@@ -71,6 +84,48 @@ function analyzerHarness({batch=false,mutateRequest}={}){
  vm.runInContext(source('analyzer.js'),context);return {...context.MusicAnalyzer,starts,responses,events};
 }
 const identityOptions={analysisIdentity:'a'.repeat(64),analysisQuality:'precision'},gameProfile='native-game-onnxruntime-android-1.25.1-v1',deuxProfile='native-deux-onnxruntime-android-1.25.1-v1',mdxProfile='native-mdx-onnxruntime-android-1.25.1-v1';
+test('analyzer transfers complete MDX buffers and copies only the finite samples of shared or offset views',async()=>{
+ const values=[-0,.125,-.25,1],full=Float32Array.from(values);
+ const offset=Float32Array.of(NaN,...values,Infinity).subarray(1,5);
+ const shared=new Float32Array(new SharedArrayBuffer(full.byteLength));shared.set(full);
+ for(const spectrum of [full,offset,shared]){
+  const h=analyzerHarness();
+  const result=await h.analyze('/song.wav',{...identityOptions,analysisQuality:'balanced',nativeMdx:async()=>spectrum,nativeRuntimeProfile:mdxProfile});
+  assert.equal(result.engine.cacheIdentity.execution,'native-mdx-v1');
+  assert.equal(h.responses.length,1);
+  const response=h.responses[0];
+  assert.equal(response.requestId,9);
+  assert.ok(response.buffer instanceof ArrayBuffer);
+  assert.deepEqual([...new Float32Array(response.buffer)],values);
+  if(spectrum===full)assert.equal(full.byteLength,0);
+  else assert.deepEqual([...spectrum],values);
+ }
+});
+test('analyzer rejects malformed or nonfinite MDX results without transferring samples and restarts under WASM',async()=>{
+ for(const spectrum of [new Float64Array(4),new Float32Array(3),new Float32Array(5),Float32Array.of(NaN,0,0,0),Float32Array.of(0,0,Infinity,0),Float32Array.of(0,0,0,-Infinity)]){
+  const h=analyzerHarness(),bytes=spectrum.byteLength;
+  const result=await h.analyze('/song.wav',{...identityOptions,analysisQuality:'balanced',nativeMdx:async()=>spectrum,nativeRuntimeProfile:mdxProfile});
+  assert.deepEqual(h.responses,[{type:'native-mdx-result',requestId:9,fallback:true}]);
+  assert.equal(spectrum.byteLength,bytes);
+  assert.equal(result.engine.cacheIdentity.execution,'wasm-v1');
+  assert.equal(result.engine.nativeFallback.reason,'native-mdx-fallback');
+ }
+});
+test('analyzer checks the last GAME sample of a single request and either paired passage before calling native code',async()=>{
+ for(const index of [null,0,1]){
+  const h=analyzerHarness({batch:index!==null,mutateRequest(request){
+   const pcm=new Float32Array(index===null?request.buffer:request.passages[index].buffer);
+   pcm[pcm.length-1]=index===null?NaN:index===0?Infinity:-Infinity;
+   return request;
+  }});
+  let calls=0;
+  const nativeGame=async()=>{calls++;return notes;};
+  nativeGame.batch=async()=>{calls++;return [notes,notes];};
+  await assert.rejects(h.analyze('/song.wav',{...identityOptions,nativeGame,nativeRuntimeProfile:gameProfile}),/Invalid native singing audio/);
+  assert.equal(calls,0);
+  assert.deepEqual(h.responses,[]);
+ }
+});
 test('analyzer native GAME transfer preserves callback parameters, stays outside structured clone and releases before bass',async()=>{
  const h=analyzerHarness(),events=[],nativeGame=async(pcm,language,seed,signal,onProgress)=>{assert.equal(pcm.length,RATE);assert.equal(language,4);assert.equal(seed,4294967295);assert.equal(signal.aborted,false);onProgress({progress:.5,message:'GAME'});events.push('inferred');return notes;};nativeGame.release=async()=>events.push('released');
  const result=await h.analyze('/song.wav',{...identityOptions,nativeGame,nativeRuntimeProfile:gameProfile});assert.deepEqual(events,['inferred','released']);assert.equal(result.engine.cacheIdentity.execution,'native-game-v1');assert.equal(result.engine.cacheIdentity.persistent,true);assert.equal('nativeGame' in h.starts[0].options,false);assert.equal(h.starts[0].options.supportsNativeGame,true);assert.equal(h.starts.at(-1).stage,'bass');
@@ -129,4 +184,59 @@ test('analyzer pair cancellation and unconfirmed retirement never start fallback
  const controller=new AbortController(),cancelled=analyzerHarness({batch:true}),nativeGame=async()=>assert.fail('no unary request');let released=0,callSignal;nativeGame.batch=async(_requests,signal)=>{callSignal=signal;setImmediate(()=>controller.abort());return new Promise(()=>{});};nativeGame.release=async()=>{released++;};
  await assert.rejects(cancelled.analyze('/song.wav',{...identityOptions,nativeGame,nativeRuntimeProfile:gameProfile,onNativeFallback:async()=>assert.fail('no cancellation fallback')},()=>{},controller.signal),error=>error.name==='AbortError');assert.equal(callSignal.aborted,true);assert.equal(released,1);assert.deepEqual(cancelled.starts.map(start=>start.stage),['rhythm','separation','voice']);
  const pending=analyzerHarness({batch:true}),failure=Object.assign(Error('pending'),{code:'native-game-retirement-pending'});nativeGame.batch=async()=>{throw failure;};nativeGame.release=async()=>{};await assert.rejects(pending.analyze('/song.wav',{...identityOptions,nativeGame,nativeRuntimeProfile:gameProfile,onNativeFallback:async()=>assert.fail('no pending fallback')}),error=>error.code==='native-game-retirement-pending');assert.deepEqual(pending.starts.map(start=>start.stage),['rhythm','separation','voice']);
+});
+test('worker transfers private full-voice buffers once and requires an eight-thread device to group four contexts',async()=>{
+ const group=workerHarness({duration:64,batch:true,quad:true,owned:true});
+ await group.run();
+ assert.deepEqual(group.requests.map(m=>m.passages?.length??1),[1,4,1]);
+ assert.ok(group.inputs.length===6&&group.inputs.every(pcm=>pcm.byteLength===0));
+ assert.equal(group.messages.at(-1).type,'result');
+ assert.equal(group.wasm,0);
+ const normal=workerHarness({duration:64,batch:true,quad:true,threads:4,owned:true});
+ await normal.run();
+ assert.deepEqual(normal.requests.map(m=>m.passages?.length??1),[1,2,2,1]);
+ assert.deepEqual(plain([...group.records]),plain([...normal.records]));
+});
+test('invalid fourth result cannot partially publish a native singing group',async()=>{
+ const h=workerHarness({duration:64,batch:true,quad:true,owned:true,respond:(_,message)=>
+  message.passages?{notes:[notes,notes,notes,[{start:.5,end:17,midi:60}]]}:{notes}});
+ await h.run();
+ assert.equal(h.requests.length,2);assert.equal(h.records.size,0);
+ assert.equal(h.messages.at(-1).code,'native-game-fallback');
+});
+test('analyzer dispatches a full group only through an advertised callback and checks every buffer',async()=>{
+ const make=request=>({...request,passages:Array.from({length:4},(_,index)=>({buffer:new Float32Array(RATE*16).buffer,language:0,seed:index+1}))});
+ const nativeGame=async()=>assert.fail('unexpected unary');
+ nativeGame.batch=async()=>assert.fail('unexpected pair');
+ const opts={...identityOptions,readStudioThreads:()=>8,nativeGame,nativeRuntimeProfile:gameProfile};
+ await assert.rejects(analyzerHarness({batch:true,mutateRequest:make}).analyze('/song.wav',opts),/Invalid native singing/);
+ let calls=0;
+ nativeGame.quad=async requests=>{calls++;return requests.map(()=>notes);};
+ const h=analyzerHarness({batch:true,mutateRequest:make});
+ await h.analyze('/song.wav',opts);
+ assert.equal(calls,1);assert.equal(h.starts[0].options.supportsNativeGameQuad,true);
+ assert.equal(h.responses[0].notes.length,4);
+ for(const mutate of [p=>{delete p[3];},p=>p[2].buffer=p[0].buffer,p=>p[3].buffer=new Float32Array(1).buffer]){
+  const bad=analyzerHarness({batch:true,mutateRequest:request=>{const full=make(request);mutate(full.passages);return full;}});
+  await assert.rejects(bad.analyze('/song.wav',opts),/Invalid native singing/);
+ }
+ assert.equal(calls,1);
+});
+
+test('paired MDX requires a negotiated full-size spectrum and labels its reply',async()=>{
+ const inputs=4*3072*256,bytes=inputs*4;
+ const request={ensemble:true,buffer:new ArrayBuffer(bytes)};
+ const h=analyzerHarness({mdxRequest:request});
+ const nativeMdx=async()=>assert.fail('Single-pass bridge used for a paired prediction');
+ nativeMdx.ensemble=async encoded=>{assert.equal(encoded.length,inputs);encoded[inputs-1]=.625;return encoded;};
+ const options={...identityOptions,analysisQuality:'balanced',nativeMdx,nativeRuntimeProfile:mdxProfile};
+ await h.analyze('/song.wav',options);
+ assert.equal(h.starts.find(x=>x.stage==='separation').options.supportsNativeMdxEnsemble,true);
+ assert.equal(h.responses.length,1);
+ assert.equal(h.responses[0].ensemble,true);
+ assert.equal(new Float32Array(h.responses[0].buffer).at(-1),.625);
+ for(const malformed of [{...request,ensemble:1},{...request,buffer:new ArrayBuffer(bytes-4)}]){
+  await assert.rejects(analyzerHarness({mdxRequest:malformed}).analyze('/song.wav',options),/Invalid native balanced/);
+ }
+ await assert.rejects(analyzerHarness({mdxRequest:request}).analyze('/song.wav',{...options,nativeMdx:async()=>{}}),/Invalid native balanced/);
 });

@@ -54,7 +54,10 @@ public final class AppDiagnostics {
         try {
             Context app = context.getApplicationContext();
             application = app != null ? app : context;
-            journal = new DiagnosticLog(new File(application.getFilesDir(), "diagnostics"));
+            // Static locks are process-local. Keep the bound worker out of the
+            // main journal and never initialize or query WebView in that worker.
+            boolean studio = LightForgeApplication.studioProcess(application.getPackageName());
+            journal = new DiagnosticLog(new File(application.getFilesDir(), studio ? "diagnostics-studio" : "diagnostics"));
             final Thread.UncaughtExceptionHandler prior = Thread.getDefaultUncaughtExceptionHandler();
             Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
                 try {
@@ -84,8 +87,10 @@ public final class AppDiagnostics {
             });
             enqueue(() -> {
                 append("INFO", "session", "Session started; uptimeMs=" + SystemClock.elapsedRealtime(), false);
-                append("INFO", "environment", environment(application), false);
-                append("INFO", "previous-exit", previousExits(application, false), false);
+                if (!studio) {
+                    append("INFO", "environment", environment(application), false);
+                    append("INFO", "previous-exit", previousExits(application, false), false);
+                }
             }, false);
         } catch (Throwable ignored) { writeFailures.incrementAndGet(); }
     }

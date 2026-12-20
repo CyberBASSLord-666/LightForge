@@ -1,0 +1,166 @@
+{
+  "scope": "Host CPU only. Elapsed time includes fresh JVM startup and shutdown.",
+  "host": {
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "machine": "x86_64",
+    "cpuCount": 9,
+    "cpuAffinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+    ],
+    "cpuQuota": null,
+    "memoryLimit": null,
+    "cpuModel": "INTEL(R) XEON(R) PLATINUM 8573C"
+  },
+  "runtimeVersion": "1.25.1",
+  "runtimeSha256": "749793ebed63743fec853d093da7987a86ea5cd592d54fba898cd3233100c381",
+  "nativeDeuxSha256": "869a482938c63eab530cc410d9054a0813eddab3b7d70454b06c57af6a28f771",
+  "audioSha256": "33f07d502ba19832b62b97d8fb4a11354e81310264bd885d7a06438228773650",
+  "modelManifestSha256": "3707d1e8c3e640caf02a1cdf8e616bd801f4687caca782ac0541f62d1e1312a7",
+  "pairs": [
+    {
+      "indices": [
+        1,
+        2
+      ],
+      "runs": [
+        {
+          "mode": "concurrent",
+          "wallNanos": 43202444082,
+          "passages": [
+            {
+              "index": 1,
+              "outputSha256": "8cbf7d47a2bdc77c0d1a5fa5779388c20a80f3a0c52d044e23586245feda624f",
+              "peakRssBytes": 824496128,
+              "inferenceMillis": 36712.0
+            },
+            {
+              "index": 2,
+              "outputSha256": "4588555503628da07ca0dfc001d62a127e8343880f666317f92915dc1da743e2",
+              "peakRssBytes": 833228800,
+              "inferenceMillis": 36485.0
+            }
+          ]
+        },
+        {
+          "mode": "solo",
+          "wallNanos": 79303330723,
+          "passages": [
+            {
+              "index": 1,
+              "outputSha256": "8cbf7d47a2bdc77c0d1a5fa5779388c20a80f3a0c52d044e23586245feda624f",
+              "peakRssBytes": 832974848,
+              "inferenceMillis": 35743.0
+            },
+            {
+              "index": 2,
+              "outputSha256": "4588555503628da07ca0dfc001d62a127e8343880f666317f92915dc1da743e2",
+              "peakRssBytes": 832835584,
+              "inferenceMillis": 31793.0
+            }
+          ]
+        }
+      ],
+      "reductionPercent": 45.52253519728878
+    },
+    {
+      "indices": [
+        3,
+        4
+      ],
+      "runs": [
+        {
+          "mode": "solo",
+          "wallNanos": 80397101642,
+          "passages": [
+            {
+              "index": 3,
+              "outputSha256": "cbcad93260f2f7f65ee77e5d8d89c480e259a21836ccb629fac62a17079931dc",
+              "peakRssBytes": 840785920,
+              "inferenceMillis": 34503.0
+            },
+            {
+              "index": 4,
+              "outputSha256": "b3dfc32ccb1bce5b7e9a8df5e9be3056c28db03ffac8db6e4911c7788513f6ac",
+              "peakRssBytes": 817766400,
+              "inferenceMillis": 32685.0
+            }
+          ]
+        },
+        {
+          "mode": "concurrent",
+          "wallNanos": 43517954347,
+          "passages": [
+            {
+              "index": 3,
+              "outputSha256": "cbcad93260f2f7f65ee77e5d8d89c480e259a21836ccb629fac62a17079931dc",
+              "peakRssBytes": 864825344,
+              "inferenceMillis": 37294.0
+            },
+            {
+              "index": 4,
+              "outputSha256": "b3dfc32ccb1bce5b7e9a8df5e9be3056c28db03ffac8db6e4911c7788513f6ac",
+              "peakRssBytes": 828444672,
+              "inferenceMillis": 36252.0
+            }
+          ]
+        }
+      ],
+      "reductionPercent": 45.87123981063277
+    },
+    {
+      "indices": [
+        5,
+        6
+      ],
+      "runs": [
+        {
+          "mode": "concurrent",
+          "wallNanos": 45190963968,
+          "passages": [
+            {
+              "index": 5,
+              "outputSha256": "72fcd1ffb8b0bbb8153e0bf3cbf8426749f212dc522e1a5f1b225ab181243cc1",
+              "peakRssBytes": 826200064,
+              "inferenceMillis": 38236.0
+            },
+            {
+              "index": 6,
+              "outputSha256": "7fba2281388954182255252ddbc63876d1116e440c9075cb462874e90fb39d71",
+              "peakRssBytes": 827543552,
+              "inferenceMillis": 37338.0
+            }
+          ]
+        },
+        {
+          "mode": "solo",
+          "wallNanos": 73699857587,
+          "passages": [
+            {
+              "index": 5,
+              "outputSha256": "72fcd1ffb8b0bbb8153e0bf3cbf8426749f212dc522e1a5f1b225ab181243cc1",
+              "peakRssBytes": 843485184,
+              "inferenceMillis": 30983.0
+            },
+            {
+              "index": 6,
+              "outputSha256": "7fba2281388954182255252ddbc63876d1116e440c9075cb462874e90fb39d71",
+              "peakRssBytes": 837971968,
+              "inferenceMillis": 30667.0
+            }
+          ]
+        }
+      ],
+      "reductionPercent": 38.682427011946785
+    }
+  ],
+  "allFiniteAndByteIdentical": true,
+  "medianPairedReductionPercent": 45.52253519728878
+}

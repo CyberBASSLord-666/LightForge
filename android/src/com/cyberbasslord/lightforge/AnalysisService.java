@@ -106,7 +106,7 @@ public final class AnalysisService extends Service {
         }
         nativePassage=passage;
         NativeMdxTask mdx=null;
-        if(balanced&&!forceWasm)try{mdx=new NativeMdxTask(this,jobId);}catch(Exception error){
+        if(balanced&&!forceWasm)try{mdx=new NativeMdxTask(this,jobId,()->NativeGame.deviceThreads(AnalysisService.this));}catch(Exception error){
             // Balanced analysis remains fully functional on devices where the
             // optional native MDX graph cannot be prepared; the worker falls
             // back to its quality-checked WebAssembly path. Precision Studio
@@ -128,6 +128,8 @@ public final class AnalysisService extends Service {
             if(mdx!=null){mdx.close();mdx=null;}
         }
         nativePassage=passage;
+        if(passage!=null&&Build.VERSION.SDK_INT>=29)
+            passage.lookahead(new StudioLookahead(this,jobId));
         final NativePassageTask ownedPassage=passage;
         nativeMdx=mdx;
         final NativeMdxTask ownedMdx=mdx;
@@ -135,6 +137,20 @@ public final class AnalysisService extends Service {
         final NativeGameTask ownedGame=game;
         final String ownedJobId=jobId;
         engine=new WebView(getApplicationContext());
+        final WebView ownerView=engine;
+        final String runnerUrl="https://appassets.androidplatform.net/background/runner.html?job="+Uri.encode(ownedJobId);
+        if(ownedPassage!=null)ownedPassage.onCompletion(token->main.post(()->{
+            if(ownsEngine(ownedJobId,ownedGeneration)&&nativePassage==ownedPassage&&ownedPassage.ownsToken(token))
+                wakeStatus(ownerView,runnerUrl,token,"window.LightForgeNativeDeux");
+        }));
+        if(ownedMdx!=null)ownedMdx.onCompletion(token->main.post(()->{
+            if(ownsEngine(ownedJobId,ownedGeneration)&&nativeMdx==ownedMdx&&ownedMdx.ownsToken(token))
+                wakeStatus(ownerView,runnerUrl,token,"window.LightForgeNativeMdx");
+        }));
+        if(ownedGame!=null)ownedGame.onCompletion(token->main.post(()->{
+            if(ownsEngine(ownedJobId,ownedGeneration)&&nativeGame==ownedGame&&ownedGame.ownsToken(token))
+                wakeStatus(ownerView,runnerUrl,token,"window.LightForgeNativeGame");
+        }));
         WebSettings settings=engine.getSettings();settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setSupportMultipleWindows(false);settings.setMediaPlaybackRequiresUserGesture(true);
@@ -193,8 +209,17 @@ public final class AnalysisService extends Service {
                 if(view==engine&&request.isForMainFrame())finish("failed","The background analysis engine could not load.");
             }
         });
-        engine.loadUrl("https://appassets.androidplatform.net/background/runner.html?job="+Uri.encode(jobId));
+        engine.loadUrl(runnerUrl);
         signal();
+    }
+    // This only wakes the owning document's timer. Results and errors still
+    // travel through the owner-checked status bridge, even on early wake.
+    private void wakeStatus(WebView view,String runnerUrl,String token,String adapter){
+        if(engine!=view||!token.matches("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"))return;
+        try{
+            if(!runnerUrl.equals(view.getUrl()))return;
+            view.evaluateJavascript(adapter+"?.wake?.("+JSONObject.quote(token)+")",null);
+        }catch(RuntimeException ignored){/* Missing or retired renderer. The normal poll remains armed. */}
     }
     private boolean ownsEngine(String id,long generation){return !stopped&&id!=null&&id.equals(jobId)&&generation==engineGeneration;}
     private void handleRendererGone(WebView view,boolean crashed){
@@ -272,6 +297,11 @@ public final class AnalysisService extends Service {
         JobBridge(String ownerJobId,long ownerGeneration,NativePassageTask ownerTask,NativeMdxTask ownerMdx,NativeGameTask ownerGame){this.ownerJobId=ownerJobId;this.ownerGeneration=ownerGeneration;this.ownerTask=ownerTask;this.ownerMdx=ownerMdx;this.ownerGame=ownerGame;}
         private boolean owns(String id){return ownerJobId.equals(id)&&ownsEngine(ownerJobId,ownerGeneration);}
         @JavascriptInterface public void logDiagnostic(String level,String source,String message){if(owns(ownerJobId))AppDiagnostics.log(AnalysisService.this,level,source,message);}
+        // Only the live service document may request a fresh stage budget.
+        // Never expose memory, battery or thermal readings to project data.
+        @JavascriptInterface public int studioThreads(String id){
+            return owns(id)?NativeGame.deviceThreads(AnalysisService.this):1;
+        }
         @JavascriptInterface public String nativeDeuxAvailability(String id){
             try{if(ownerTask==null||!owns(id))throw new IOException("Native analysis is unavailable.");return ownerTask.availability();}
             catch(Exception error){AppDiagnostics.record(AnalysisService.this,"native-compatibility",error);return bridgeError(error);}
@@ -282,6 +312,10 @@ public final class AnalysisService extends Service {
         }
         @JavascriptInterface public String nativeDeuxStartWithBudget(String id,long startSample,int remainingUseful){
             try{if(ownerTask==null||!owns(id))throw new IOException("Native analysis is unavailable.");return ownerTask.start(startSample,remainingUseful);}
+            catch(Exception error){AppDiagnostics.record(AnalysisService.this,"native-start",error);return bridgeError(error);}
+        }
+        @JavascriptInterface public String nativeDeuxStartAdjacent(String id,long startSample,int remainingUseful){
+            try{if(ownerTask==null||!owns(id))throw new IOException("Native analysis is unavailable.");return ownerTask.start(startSample,remainingUseful,true);}
             catch(Exception error){AppDiagnostics.record(AnalysisService.this,"native-start",error);return bridgeError(error);}
         }
         @JavascriptInterface public String nativeDeuxStatus(String id,String token){
@@ -308,6 +342,10 @@ public final class AnalysisService extends Service {
         @JavascriptInterface public String nativeMdxRun(String id,String token){
             try{if(ownerMdx==null||!owns(id))throw new IOException("Native balanced analysis is unavailable.");return ownerMdx.run(id,token);}
             catch(Exception error){AppDiagnostics.record(AnalysisService.this,"native-mdx-run",error);return bridgeError(error);}
+        }
+        @JavascriptInterface public String nativeMdxRunEnsemble(String id,String token){
+            try{if(ownerMdx==null||!owns(id))throw new IOException("Native balanced analysis is unavailable.");return ownerMdx.runEnsemble(id,token);}
+            catch(Exception error){AppDiagnostics.record(AnalysisService.this,"native-mdx-ensemble",error);return bridgeError(error);}
         }
         @JavascriptInterface public String nativeMdxStatus(String id,String token){
             try{if(ownerMdx==null||!owns(id))throw new IOException("Native balanced analysis is unavailable.");return ownerMdx.status(id,token);}

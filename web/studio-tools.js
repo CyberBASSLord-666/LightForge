@@ -68,6 +68,7 @@
     $('setLoopEnd').textContent = loop.b === null ? 'Set B' : `B ${stamp(loop.b)}`;
     $('toggleLoop').disabled = !loopValid() || unavailable();
     $('toggleLoop').classList.toggle('selected', loop.enabled);
+    $('loopTag').hidden = !loop.enabled;
     $('toggleLoop').setAttribute('aria-pressed', String(loop.enabled));
     $('toggleLoop').textContent = loop.enabled ? 'Loop on' : 'Loop';
     $('clearLoop').disabled = loop.a === null && loop.b === null;
@@ -130,7 +131,7 @@
   });
   $('anchorDownbeat').onclick = () => commit({ downbeatAnchor: audio.currentTime || 0 }, 'Bar start aligned to the nearest musical beat.');
   $('resetRhythm').onclick = () => commit({ tempoScale: 1, meterOverride: null, downbeatAnchor: null }, 'Detected rhythm restored.');
-  $('analysisQuality').onchange = () => commit({ analysisQuality: $('analysisQuality').value }, 'Analysis mode saved. Create or re-analyze to apply it.');
+  $('analysisQuality').onchange = () => commit({ analysisQuality: $('analysisQuality').value }, app.state.music ? 'Recreate to apply the new analysis mode.' : null);
   $('movementDensity').oninput = () => {
     const value = Number($('movementDensity').value);
     $('movementDensityValue').textContent = `${Math.round(value * 100)}%`;
@@ -361,6 +362,7 @@
   $('openCalibrationEditor').onclick = () => {
     app.nav('studio');
     if (!app.state.project) { app.toast('Import music or open a project to use the preview inspector.'); return; }
+    document.dispatchEvent(new CustomEvent('lightforge:reveal', {detail: $('channelStudio')}));
     $('channelStudio').open = true;
     window.ChannelStudio?.select('left-outer');
     $('channelStudio').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
@@ -389,7 +391,11 @@
     $('rhythmConfidence').textContent = `${Number(corrected.bpm || state.music?.bpm || 0).toFixed(1)} BPM · ${corrected.meter || state.music?.meter || 4} beats per bar. ${Number.isFinite(confidence) ? `Meter estimate: ${confidence >= .75 ? 'strong' : confidence >= .45 ? 'moderate' : 'uncertain'}. ` : ''}Listen for the bar’s first beat; automatic grouping can need correction.`;
     $('downbeatAnchorStatus').textContent = settings.downbeatAnchor != null ? `Your bar anchor: ${stamp(settings.downbeatAnchor)}${Number.isFinite(correction.snappedAnchor) ? ` · snapped to beat ${stamp(correction.snappedAnchor)}` : ''}.` : 'Pause on the first beat of any bar to align the arrangement.';
     $('analysisQuality').value = settings.analysisQuality || 'precision'; $('analysisQuality').disabled = !state.project || unavailable();
-    $('analysisQualityNote').textContent = state.needAnalysis ? 'Music analysis has changed. Create or re-analyze to apply it; your edits are preserved.' : 'Studio uses Deux separation, GAME Large singing transcription and the full rhythm transformer. Balanced uses MDX separation and compact rhythm analysis. Both run offline; Studio needs more memory and time.';
+    $('analysisQualityNote').textContent = state.music && state.needAnalysis
+      ? 'Recreate to apply the new analysis settings. Your edits stay saved.'
+      : settings.analysisQuality === 'balanced'
+        ? 'Uses less memory. Still follows vocals, bass and beats.'
+        : 'Studio uses extra CPU power when available. A new song can still take several minutes.';
     if (!state.composing) $('movementDensity').value = settings.movementDensity ?? .7;
     $('movementDensity').disabled = !state.project || unavailable() || settings.dance === 'off';
     $('movementDensityValue').textContent = `${Math.round(Number($('movementDensity').value) * 100)}%`;

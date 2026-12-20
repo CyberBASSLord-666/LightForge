@@ -78,6 +78,12 @@ original-signature and payload checks still run. CI supplies its scoped
 replay also needs authenticated access and a fresh evidence session. A copied
 receipt or downloaded artifact alone is not admission.
 
+During verification, the replay client retries an individual read on GitHub
+HTTP 502, 503 or 504. It waits one second and then two seconds, with at most
+four retries across a replay. Each download retry starts from the original
+artifact ID. Authorization errors, missing proof, failed checks and exhausted
+retries stop verification. These retries never repeat a timing experiment.
+
 The original 2.4.2 campaign and its historical producer commands are described
 below. Run them only with their matching source, not as a replacement for the
 current consumer.
@@ -164,8 +170,15 @@ diagnostic applies only to its observed machine, not blanket eligibility for
 the pool. The original passing result is indexed in [VALIDATION.md](VALIDATION.md).
 Ordinary verification
 retains its existing runner routing: only protected-main pushes may select the
-already-authorized `vars.LIGHTFORGE_INFERENCE_RUNNER` label, with `ubuntu-latest`
-as the unconfigured default. The existing `inference_runner` dispatch input
+already-authorized `vars.LIGHTFORGE_INFERENCE_RUNNER` label. The default
+`ubuntu-24.04` runner uses `tools/prepare_consumer_decoder.py` for the official
+fixture decoder. It recognizes the exact us-east-2 mirror list from
+[GitHub's Ubuntu image](https://github.com/actions/runner-images/blob/869a8c5bac4db14fb1aa56a3a3aa28db5b23e253/images/ubuntu/scripts/build/configure-apt-sources.sh)
+and its us-east-1 counterpart alongside the original Azure configuration.
+The first mirror is never used. All three yield the same signed Ubuntu
+archives over HTTPS. The original installer and historical proof remain frozen.
+
+The existing `inference_runner` dispatch input
 selects only a diagnostic proof consumer. Do not use a
 privileged persistent host for untrusted code. No runner is provisioned, paid
 for or granted access by this workflow, and billing restrictions still require

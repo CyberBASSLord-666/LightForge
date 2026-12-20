@@ -14,6 +14,7 @@ on:
       - 'tools/model-requirements.txt'
       - 'tools/verify_analysis_assets.py'
       - 'tools/prepare_fixture_decoder.py'
+      - 'tools/prepare_consumer_decoder.py'
       - 'tests/test_fixture_decoder.py'
       - 'tests/test_model_browser_workflow.py'
       - 'qa/release-*/analysis-browser.cjs'
@@ -39,7 +40,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   actual-model-browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -108,7 +109,7 @@ jobs:
           python3 tools/prepare_fixture_decoder.py --check-files | tee "$RUNNER_TEMP/lightforge-model-browser/decoder-files.json"
       - name: Ensure official fixture decoder is available
         timeout-minutes: 15
-        run: python3 tools/prepare_fixture_decoder.py
+        run: python3 tools/prepare_consumer_decoder.py
       - name: Reproduce unchanged original model assets
         id: model_assets
         timeout-minutes: 15

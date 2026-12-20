@@ -13,11 +13,16 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 
 
 class NativeGamePassageCleanupTest(unittest.TestCase):
-    def test_application_hook_precedes_single_process_components(self):
+    def test_only_the_private_studio_worker_has_a_separate_process(self):
         manifest = ET.parse(ROOT / "android/AndroidManifest.xml").getroot()
         application = manifest.find("application")
         self.assertEqual(application.get(ANDROID + "name"), ".LightForgeApplication")
-        self.assertTrue(all(ANDROID + "process" not in element.attrib for element in manifest.iter()))
+        services = application.findall("service")
+        self.assertEqual([s.get(ANDROID + "name") for s in services], [".AnalysisService", ".StudioLookaheadService"])
+        self.assertEqual([e for e in manifest.iter() if ANDROID + "process" in e.attrib], [services[1]])
+        self.assertEqual(services[1].get(ANDROID + "process"), ":studio")
+        self.assertEqual(services[1].get(ANDROID + "exported"), "false")
+        self.assertEqual(list(services[1]), [])
         self.assertEqual(application.findall("provider"), [])
         self.assertEqual(application.find("service").get(ANDROID + "name"), ".AnalysisService")
         self.assertEqual(application.find("activity").get(ANDROID + "name"), ".MainActivity")

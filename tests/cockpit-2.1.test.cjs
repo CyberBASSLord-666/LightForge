@@ -16,6 +16,16 @@ test('cockpit navigation preserves real transactional cue editing and project ch
  try{
   w.eval(fs.readFileSync(path.join(root,'web/app.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'web/precision-studio.js'),'utf8'));w.eval(fs.readFileSync(path.join(root,'web/cockpit.js'),'utf8'));
   const app=w.LightForgeApp;await app.selectProject({id:'a',name:'Cue fixture',duration:12,audioUrl:'song.wav',projectUrl:'project.json'});
+  const starter=d.getElementById('startStyle'),playShow=d.getElementById('playShow');
+  const styles=d.querySelector('.style-options');
+  assert.equal(starter.hidden,true);assert.equal(playShow.hidden,false);
+  assert.equal(styles.closest('#panel-compose')!==null,true);
+  assert.equal(d.getElementById('displayOptions').open,false);
+  assert.equal(d.getElementById('playbackOptions').open,false);
+  assert.equal(d.getElementById('quickAction').textContent,'Export');
+  const player=d.getElementById('play'),originalPlay=player.onclick;
+  let toggles=0;player.onclick=()=>{toggles++};playShow.click();player.onclick=originalPlay;
+  assert.equal(toggles,1);
   d.getElementById('workspace-review').click();assert.equal(d.getElementById('panel-review').hidden,false);assert.equal(d.getElementById('panel-compose').hidden,true);
   const audio=d.querySelector('audio');Object.defineProperty(audio,'duration',{value:Infinity,configurable:true});audio.onloadedmetadata();assert.equal(d.getElementById('totalTime').textContent,'0:12');assert.equal(d.getElementById('seek').max,'12');
   assert.equal(app.state.show.version,require('../web/version.js').name);assert.equal(d.getElementById('precisionStudio').hidden,false);
@@ -29,6 +39,27 @@ test('cockpit navigation preserves real transactional cue editing and project ch
   val('vocalOffset',-125);val('bassOffset',210);await d.getElementById('roleTimingForm').onsubmit({preventDefault(){}});assert.equal(app.state.settings.vocalOffsetMs,-125);assert.equal(app.state.settings.musicCues[0].start,3.137);
   await app.saveProject();assert.equal(writes.at(-1).provenance.app,require('../web/version.js').name);assert.equal(writes.at(-1).settings.musicCues[0].label,'Final note');assert.ok(writes.at(-1).compiled.sha256);
   d.getElementById('listenMusicCue').onclick();assert.equal(loops.length,1);
+  // An unfinished draft belongs to this song, even when it has no saved cue ID.
+  const workspace=d.getElementById('cueWorkspace');
+  workspace.open=true;
+  val('cueRole','bass');d.getElementById('cueRole').onchange();
+  val('musicCueLabel','First song only');val('musicCueStrength',57);val('musicCuePitch',41);
+  d.dispatchEvent(new w.Event('lightforge:changed'));
+  assert.equal(workspace.open,true);assert.equal(d.getElementById('musicCueLabel').value,'First song only');
   await app.selectProject({id:'b',name:'New song',duration:12,audioUrl:'new.wav'},true);assert.equal(app.state.settings.musicCues.length,0);assert.equal(app.state.settings.vocalOffsetMs,0);assert.equal(app.state.settings.bassOffsetMs,0);
+  assert.equal(workspace.open,false);
+  const defaults={cueRole:'vocals',musicCueLabel:'',musicCueStart:'0',musicCueEnd:'0.3',musicCueAction:'accent',musicCueStrength:'80',musicCuePitch:''};
+  for(const [id,value] of Object.entries(defaults))assert.equal(d.getElementById(id).value,value,id);
+  assert.equal(starter.hidden,false);assert.equal(playShow.hidden,true);
+  assert.equal(starter.querySelector('.style-options'),styles);
+  assert.equal(d.querySelectorAll('.style-options').length,1);
+  starter.querySelector('[data-style="pulse"]').click();
+  assert.equal(app.state.settings.style,'pulse');
+  assert.match(starter.textContent,/Sharp hits that follow/);
+  assert.equal(starter.querySelector('[aria-checked="true"]').dataset.style,'pulse');
+  await app.selectProject({id:'a',name:'Reopen',duration:12,audioUrl:'song.wav',projectUrl:'project.json'});
+  assert.equal(starter.hidden,true);assert.equal(playShow.hidden,false);
+  assert.equal(d.querySelector('#panel-compose .style-options'),styles);
+  assert.equal(d.querySelectorAll('[data-style]').length,3);
  }finally{w.close();}
 });

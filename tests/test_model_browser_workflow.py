@@ -53,7 +53,7 @@ class ModelBrowserWorkflowTest(unittest.TestCase):
     def test_isolated_readonly_job_and_source_only_triggers(self):
         self.assertIn('permissions:\n  contents: read\n', WORKFLOW)
         self.assertEqual(WORKFLOW.count('runs-on:'), 1)
-        self.assertIn('runs-on: ubuntu-latest', WORKFLOW)
+        self.assertIn('runs-on: ubuntu-24.04', WORKFLOW)
         self.assertIn('timeout-minutes: 60', WORKFLOW)
         self.assertIn('group: model-browser-regression-${{ github.ref }}', WORKFLOW)
         self.assertIn('cancel-in-progress: true', WORKFLOW)
@@ -170,8 +170,8 @@ class ModelBrowserWorkflowTest(unittest.TestCase):
                         WORKFLOW.index('Reproduce unchanged original model assets'))
         decoder = step('Ensure official fixture decoder is available')
         self.assertIn('timeout-minutes: 15', decoder)
-        self.assertIn('run: python3 tools/prepare_fixture_decoder.py', decoder)
-        self.assertEqual(WORKFLOW.count('run: python3 tools/prepare_fixture_decoder.py\n'), 1)
+        self.assertIn('run: python3 tools/prepare_consumer_decoder.py', decoder)
+        self.assertEqual(WORKFLOW.count('run: python3 tools/prepare_consumer_decoder.py\n'), 1)
         self.assertLess(WORKFLOW.index('Check official decoder file identities before model setup'),
                         WORKFLOW.index('Ensure official fixture decoder is available'))
         self.assertLess(WORKFLOW.index('Ensure official fixture decoder is available'),
@@ -179,6 +179,7 @@ class ModelBrowserWorkflowTest(unittest.TestCase):
         self.assertLess(WORKFLOW.index('Reproduce unchanged original model assets'),
                         WORKFLOW.index('Reproduce original licensed public reference fixture'))
         self.assertTrue(triggers_for('tools/prepare_fixture_decoder.py'))
+        self.assertTrue(triggers_for('tools/prepare_consumer_decoder.py'))
         self.assertTrue(triggers_for('tests/test_fixture_decoder.py'))
         fixture = step('Reproduce original licensed public reference fixture')
         self.assertIn('timeout-minutes: 5', fixture)

@@ -47,7 +47,7 @@ public final class NativeGameProfileTest {
         Map<String,String> absentRecord=fields(absent.finish("private file path / song title").summary());
         require("unknown".equals(absentRecord.get("outcome")),"arbitrary outcome text is not retained");
         require("unavailable".equals(absentRecord.get("inferenceProcessCpuMs")),"missing CPU clock is not fabricated");
-        require("4".equals(absentRecord.get("intraOpThreads")),"production thread limit");
+        require("4".equals(absentRecord.get("intraOpThreads")),"baseline thread count");
         require("unavailable".equals(absentRecord.get("cacheModelHits")),"unobserved cache is not a hit");
         Clock regressing=new Clock();regressing.cpu=10000000;NativeGameProfile rollback=new NativeGameProfile(1,regressing);
         start=rollback.started();regressing.cpu=0;regressing.wall=1000000;rollback.addInference("encoder",start);
@@ -57,13 +57,20 @@ public final class NativeGameProfileTest {
         catch(IllegalArgumentException expected){checks++;}
         try{bounded.addInference("private path",bounded.started());throw new AssertionError("unbounded graph accepted");}
         catch(IllegalArgumentException expected){checks++;}
-        for(int count:new int[]{0,3})try{bounded.batchPassages(count);throw new AssertionError("unbounded passage count accepted");}
+        for(int count:new int[]{0,3,5})try{bounded.batchPassages(count);throw new AssertionError("unbounded passage count accepted");}
         catch(IllegalArgumentException expected){checks++;}
-        NativeGameProfile pair=new NativeGameProfile(4,new Clock());pair.batchPassages(2);
-        for(String graph:new String[]{"encoder","dur2bd","segmenter","bd2dur","estimator"})pair.addSessionInit(graph,pair.started());
-        for(int passage=0;passage<2;passage++)for(String graph:new String[]{"encoder","dur2bd","segmenter","segmenter","segmenter","segmenter","segmenter","segmenter","segmenter","segmenter","bd2dur","estimator"})pair.addInference(graph,pair.started());
-        Map<String,String> pairRecord=fields(pair.finish("completed").summary());
-        require("2".equals(pairRecord.get("batchPassages"))&&"5".equals(pairRecord.get("sessionInitCount"))&&"24".equals(pairRecord.get("inferenceCount")),"pair profiles distinguish shared setup from all original graph calls");
+        for(int count:new int[]{2,4}){
+            NativeGameProfile batch=new NativeGameProfile(4,new Clock());batch.batchPassages(count);
+            batch.sessionThreads(8);
+            for(String graph:new String[]{"encoder","dur2bd","segmenter","bd2dur","estimator"})batch.addSessionInit(graph,batch.started());
+            batch.sessionThreads(4);
+            for(int passage=0;passage<count;passage++)for(String graph:new String[]{"encoder","dur2bd","segmenter","segmenter","segmenter","segmenter","segmenter","segmenter","segmenter","segmenter","bd2dur","estimator"})batch.addInference(graph,batch.started());
+            Map<String,String> batchRecord=fields(batch.finish("completed").summary());
+            require("8".equals(batchRecord.get("intraOpThreads")),"report the selected thread count for the entire batch");
+            require(Integer.toString(count).equals(batchRecord.get("batchPassages"))&&"5".equals(batchRecord.get("sessionInitCount"))&&
+                    Integer.toString(12*count).equals(batchRecord.get("inferenceCount"))&&Integer.toString(8*count).equals(batchRecord.get("segmenterRunCount")),
+                    "batch profiles distinguish shared setup from all original graph calls");
+        }
         System.out.println("PASS: "+checks+" bounded GAME profile checks");
     }
 }

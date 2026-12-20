@@ -115,7 +115,8 @@ test('actual rhythm consumer uses typed identity and restores exact DSP values a
 test('feature payload budget and measured Float32 transfers stay bounded and observational',async()=>{
  const h=load(),events=[],resource={allocation:(bytes,count)=>events.push(['allocation',bytes,count]),copy:(bytes,count)=>events.push(['copy',bytes,count])},store=await h.features.open(identity,{resourceDiagnostics:resource});
  await store.writeFloat32('mel',[Float32Array.of(1,2,3)]);assert.deepEqual(events,[['allocation',12,1],['copy',12,1]]);events.length=0;
- await store.readFloat32('mel');assert.deepEqual(events,[['allocation',12,1],['allocation',12,1],['copy',12,1]]);
+ const littleEndian=new Uint8Array(Uint32Array.of(1).buffer)[0]===1;
+ await store.readFloat32('mel');assert.deepEqual(events,littleEndian?[['allocation',12,1]]:[['allocation',12,1],['allocation',12,1],['copy',12,1]]);
  await assert.rejects(store.writeFloat32('mel',[new Float32Array(Math.floor(h.features.maxFloatBytes/4)+1)]),/budget/);
  assert.deepEqual(Array.from((await store.readFloat32('mel')).arrays[0]),[1,2,3]);
  const broken=await h.features.open(identity,{resourceDiagnostics:{allocation(){throw Error('observer');},copy(){throw Error('observer');}}});assert.ok(await broken.readFloat32('mel'));
@@ -129,4 +130,22 @@ test('interrupted typed publication cannot revive stale metadata and can resume 
  directory.getFileHandle=original;
  const resumed=await load(h.disk).features.open(typedIdentity(worker));assert.equal(await resumed.readFloat32('rhythm-dsp-v2'),null);
  await resumed.writeFloat32('rhythm-dsp-v2',bundle.arrays,bundle.metadata);assert.deepEqual(bytes((await resumed.readFloat32('rhythm-dsp-v2')).arrays[0]),bytes(bundle.arrays[0]));
+});
+
+test('Beat This! cache preserves both Float32 channels and rejects invalid probabilities and clocks',async()=>{
+ const worker=workerContext(),h=load(),events=[];
+ worker.LightForgeAnalysisStore=h.context.LightForgeAnalysisStore;
+ const options={studioWorkId:'a'.repeat(64),studioRhythmId:'b'.repeat(64)},telemetry={cache:(stage,kind)=>events.push([stage,kind])};
+ const get=(n=3,extra={})=>worker.studioBeatCache({...options,...extra},n,telemetry);
+ const fresh=await get();
+ const beat=Float32Array.of(0,.013,1),down=Float32Array.of(1,.037,0);
+ await fresh.save({beat,down});
+ const hit=await get();
+ assert.deepEqual(bytes(hit.beat),bytes(beat));assert.deepEqual(bytes(hit.down),bytes(down));
+ assert.equal((await get(4)).beat,undefined);
+ assert.equal((await get(3,{studioRhythmId:'e'.repeat(64)})).beat,undefined);
+ assert.equal((await get(3,{analysisQuality:'balanced'})).beat,undefined);
+ const store=await h.context.LightForgeAnalysisStore.open(options.studioRhythmId,{sourceId:options.studioRhythmId});
+ await store.writeFloats('beat-this',[beat,Float32Array.of(-1,1,0)]);
+ assert.equal((await get()).beat,undefined);assert.deepEqual(events.at(-1),['beat-this','corrupt']);
 });

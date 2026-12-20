@@ -159,19 +159,30 @@ public final class AnalysisJobStoreTest {
         check(!new File(AnalysisJobStore.directory(files),"checkpoint.json").exists(),"Completed checkpoint leaked");
         // Version, analysis settings and actual audio invalidate completed checkpoints;
         // cosmetic/choreography-only saves preserve them.
-        JSONObject retryBase=read(saved).put("needAnalysis",true);
+        JSONObject retryBase=read(saved).put("needAnalysis",true).put("provenance",new JSONObject().put("frameSHA256","previous-show"));
         ProjectStore.save(projects,projectId,retryBase);
         JSONObject identityJob=AnalysisJobStore.prepare(files,projectId,"2.2.1");String identity=identityJob.getString("analysisIdentity");
+        JSONObject frozen=AnalysisJobStore.request(files,identityJob.getString("id"));
+        String studioDigest=AnalysisJobStore.hash(new File(AnalysisJobStore.project(files,projectId),"audio.wav"));
+        File rhythmFile=new File(AnalysisJobStore.project(files,projectId),"analysis.wav");
+        String rhythmDigest=AnalysisJobStore.hash(rhythmFile);
+        check(studioDigest.equals(identityJob.getString("studioPcmSha256"))&&studioDigest.equals(frozen.getString("studioPcmSha256")),"Studio audio digest was not bound to the original WAV");
+        check(rhythmDigest.equals(identityJob.getString("studioRhythmSha256"))&&rhythmDigest.equals(frozen.getString("studioRhythmSha256")),"Studio rhythm digest was not bound to the analysis WAV");
+        check(!frozen.has("compiled")&&!frozen.has("provenance")&&!frozen.has("music"),"The new analysis request copied obsolete output or stale music");
+        check(read(saved).has("compiled")&&read(saved).has("music")&&AnalysisJobStore.hash(saved).equals(identityJob.getString("sourceSHA256")),"Preparing analysis altered the saved arrangement or its integrity binding");
         AnalysisJobStore.checkpoint(files,identityJob.getString("id"),music.toString());AnalysisJobStore.finish(files,identityJob.getString("id"),"failed","Interrupted");
         JSONObject settings=read(saved).optJSONObject("settings");if(settings==null)settings=new JSONObject();
         settings.put("style","cinematic").put("vocalFocus",.99);
         ProjectStore.save(projects,projectId,read(saved).put("settings",settings).put("updatedAt",1));
         JSONObject cosmetic=AnalysisJobStore.prepare(files,projectId,"2.2.1");
         check(cosmetic.getBoolean("hasCheckpoint")&&identity.equals(cosmetic.getString("analysisIdentity")),"Choreography edits discarded valid analysis");
+        frozen=AnalysisJobStore.request(files,cosmetic.getString("id"));
+        check(!frozen.has("compiled")&&!frozen.getBoolean("needAnalysis")&&frozen.getJSONObject("music").getInt("analysisVersion")==6,"A verified checkpoint must provide music without copying old lighting frames");
         AnalysisJobStore.finish(files,cosmetic.getString("id"),"cancelled","Cancelled");
         settings.put("sensitivity",.61);ProjectStore.save(projects,projectId,read(saved).put("settings",settings));
         JSONObject changed=AnalysisJobStore.prepare(files,projectId,"2.2.1");
         check(!changed.getBoolean("hasCheckpoint")&&!identity.equals(changed.getString("analysisIdentity")),"Analysis setting change reused stale work");
+        check(studioDigest.equals(changed.getString("studioPcmSha256"))&&rhythmDigest.equals(changed.getString("studioRhythmSha256")),"Sensitivity changed a Studio audio digest");
         AnalysisJobStore.checkpoint(files,changed.getString("id"),music.toString());AnalysisJobStore.finish(files,changed.getString("id"),"failed","Interrupted");
         JSONObject upgraded=AnalysisJobStore.prepare(files,projectId,"2.2.2");
         check(!upgraded.getBoolean("hasCheckpoint"),"App upgrade reused old completed analysis");
@@ -200,6 +211,7 @@ public final class AnalysisJobStoreTest {
         try(RandomAccessFile edit=new RandomAccessFile(originalAudio,"rw")){edit.seek(edit.length()-1);int sample=edit.read();edit.seek(edit.length()-1);edit.write(sample^1);}
         JSONObject audioChanged=AnalysisJobStore.prepare(files,projectId,"2.2.2");
         check(!beforeAudio.equals(audioChanged.getString("analysisIdentity")),"Changed audio reused prior passage identity");
+        check(!studioDigest.equals(audioChanged.getString("studioPcmSha256"))&&AnalysisJobStore.hash(originalAudio).equals(audioChanged.getString("studioPcmSha256")),"Changed audio reused a Studio digest");
         AnalysisJobStore.finish(files,audioChanged.getString("id"),"cancelled","Finished tests");
         // App-run observations are supplementary: they do not affect analysis
         // identity, and a fresh run removes any prior one before doing work.
@@ -237,13 +249,15 @@ public final class AnalysisJobStoreTest {
         // Fresh analysis is a distinct cache lineage and its exact epoch must
         // survive an interrupted native-to-WASM recovery without trusting
         // project.json-provided execution fields.
-        ProjectStore.save(projects,projectId,read(saved).put("needAnalysis","false").put("analysisExecutionMode","fresh")
+        ProjectStore.save(projects,projectId,read(saved).put("needAnalysis","false").put("analysisExecutionMode","fresh").put("studioPcmSha256",studioDigest).put("studioRhythmSha256",studioDigest)
             .put("analysisRefreshEpoch","aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").put("analysisEffectiveExecution","native-deux-v1"));
         JSONObject strictFresh=AnalysisJobStore.prepare(files,projectId,"2.2.5",true);
         JSONObject strictRequest=AnalysisJobStore.request(files,strictFresh.getString("id"));
         check(strictRequest.optBoolean("needAnalysis"),"Only a boolean false may skip analysis");
         check("fresh".equals(strictRequest.optString("analysisExecutionMode"))&&strictRequest.optString("analysisRefreshEpoch").matches("[a-f0-9-]{36}"),"Fresh request did not receive a trusted epoch");
         check(!strictRequest.has("analysisEffectiveExecution")&&!strictRequest.has("analysisNativeFallbackReason"),"Project data selected an untrusted native execution path");
+        check(AnalysisJobStore.hash(originalAudio).equals(strictRequest.getString("studioPcmSha256"))&&rhythmDigest.equals(strictRequest.getString("studioRhythmSha256")),"Project selected a stale Studio digest");
+        for(String key:new String[]{"studioPcmSha256","studioRhythmSha256"})studioDigestBinding(files,projectId,strictFresh,strictRequest,key,studioDigest);
         String strictEpoch=strictRequest.getString("analysisRefreshEpoch");
         check(AnalysisJobStore.markAnalysisWasmFallback(files,strictFresh.getString("id"),"native-deux-fallback"),"Native fallback marker was not persisted");
         JSONObject strictMarked=AnalysisJobStore.request(files,strictFresh.getString("id"));
@@ -258,7 +272,35 @@ public final class AnalysisJobStoreTest {
         reject(()->AnalysisJobStore.request(files,strictResume.getString("id")));
         AnalysisJobStore.finish(files,strictResume.getString("id"),"cancelled","Finished execution-lineage tests");
         nativeGameFallbackLineage(files,projects,projectId,saved);
+        Files.delete(rhythmFile.toPath());
+        JSONObject missing=AnalysisJobStore.prepare(files,projectId,"2.2.5"),missingRequest=AnalysisJobStore.request(files,missing.getString("id"));
+        check(!missing.has("studioRhythmSha256")&&!missingRequest.has("studioRhythmSha256")&&missingRequest.has("studioPcmSha256"),"Missing rhythm WAV retained a digest or disabled the original audio digest");
+        AnalysisJobStore.finish(files,missing.getString("id"),"cancelled","Finished optional rhythm tests");
         System.out.println("PASS: job ownership, monotonic progress, checkpoint reuse, cancellation, conflict preservation, durable completion, damaged checkpoint recovery, version/audio/settings identity, structured progress, crash recovery and stale observation cleanup");
+    }
+
+    static void studioDigestBinding(File files,String projectId,JSONObject job,JSONObject request,String key,String stale)throws Exception{
+        String id=job.getString("id");
+        File frozen=new File(AnalysisJobStore.directory(files),"request.json"),dir=AnalysisJobStore.project(files,projectId);
+        JSONObject edited=new JSONObject(request.toString()).put(key,stale);
+        AnalysisJobStore.write(frozen,edited,ProjectStore.MAX_PROJECT_BYTES);
+        reject(()->AnalysisJobStore.request(files,id));
+        reject(()->AnalysisJobStore.analysisIdentity(dir,projectId,edited));
+        edited.remove(key);
+        AnalysisJobStore.write(frozen,edited,ProjectStore.MAX_PROJECT_BYTES);
+        reject(()->AnalysisJobStore.request(files,id));
+        JSONObject legacy=new JSONObject(job.toString());legacy.remove(key);
+        AnalysisJobStore.persist(files,legacy);
+        check(!AnalysisJobStore.request(files,id).has(key)&&job.getString("analysisIdentity").equals(AnalysisJobStore.analysisIdentity(dir,projectId,edited)),"Legacy jobs must preserve their analysis identity without Studio reuse");
+        AnalysisJobStore.write(frozen,request,ProjectStore.MAX_PROJECT_BYTES);
+        reject(()->AnalysisJobStore.request(files,id));
+        for(Object invalid:new Object[]{stale.toUpperCase(java.util.Locale.ROOT),stale.substring(1),JSONObject.NULL,42}){
+            AnalysisJobStore.persist(files,legacy.put(key,invalid));
+            AnalysisJobStore.write(frozen,edited.put(key,invalid),ProjectStore.MAX_PROJECT_BYTES);
+            reject(()->AnalysisJobStore.request(files,id));
+        }
+        AnalysisJobStore.persist(files,job);
+        AnalysisJobStore.write(frozen,request,ProjectStore.MAX_PROJECT_BYTES);
     }
 
     static void nativeGameFallbackLineage(File files,File projects,String projectId,File saved)throws Exception{

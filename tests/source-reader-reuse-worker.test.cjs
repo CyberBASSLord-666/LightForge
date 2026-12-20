@@ -10,8 +10,8 @@ const sourceClock={samples:132300,duration:3};
 function stemCache(){return {version:2,key:'stem-12345678-1234-1234-1234-123456789abc',samples:66150,fullSamples:sourceClock.samples,duration:sourceClock.duration};}
 function baseValue(){return {duration:2.99,bpm:120,sections:[],warnings:[],stemCache:stemCache(),separation:{limitations:[],nativeModelPasses:0,runtime:'onnxruntime-web-wasm'},vocals:{warnings:[],model:{id:'classifier'},transcription:{model:'game-large'}}};}
 
-async function run(stage,value){
- const state={readerConstructions:0,detailDurations:[],gameSamples:[],writes:[],order:[]},messages=[];
+async function run(stage,value,{options={},cached=null}={}){
+ const state={opened:[],invalidations:[],readerConstructions:0,detailDurations:[],gameSamples:[],writes:[],order:[]},messages=[];
  class ForbiddenOriginalReader{
   constructor(){state.readerConstructions++;throw Error('unexpected original WAV reader in '+stage);}
  }
@@ -25,7 +25,7 @@ async function run(stage,value){
   finish(){return {detail:true};}
  }
  const context={
-  URL,
+  URL,crypto:require("node:crypto").webcrypto,
   performance:{now:()=>0},
   navigator:{hardwareConcurrency:1},
   location:{href:'https://worker.invalid/worker.js'},
@@ -34,7 +34,11 @@ async function run(stage,value){
   fetch:async url=>({json:async()=>String(url).endsWith('features.json')?{resampleHalfFIR:new Float32Array(63)}:{precision:{file:'beat.onnx',model:'Beat',id:'beat',sha256:'a'},balanced:{file:'beat-small.onnx',model:'Beat small',id:'beat-small',sha256:'b'},frontend:{file:'frontend.onnx',sha256:'c'}}}),
   ort:{env:{wasm:{}},InferenceSession:{create:async()=>{throw Error('unexpected rhythm inference');}}},
   LightForgeWavReader:ForbiddenOriginalReader,
-  LightForgeAnalysisStore:{open:async()=>({read:async()=>null,write:async(name,record)=>{state.writes.push({name,record});},invalidate:async()=>{}})},
+  LightForgeAnalysisStore:{open:async(id,{sourceId})=>{
+   state.opened.push([id,sourceId]);
+   return {read:async name=>name===stage?cached:null,write:async(name,record)=>{state.writes.push({name,record});},
+    invalidate:async keys=>state.invalidations.push(Array.from(keys))};
+  }},
   LightForgeStemCache:{
    readers:async()=>stems,
    fullVoice:async meta=>{state.order.push('fullVoice');if(!Number.isSafeInteger(meta.fullSamples)||!Number.isFinite(meta.duration)||Math.abs(meta.fullSamples/44100-meta.duration)>1/44100)throw Error('Re-analyze to recover full-resolution voice audio.');return async(start,count)=>new Float32Array(count);}
@@ -52,12 +56,12 @@ async function run(stage,value){
  };
  context.self=context;
  vm.runInNewContext(workerSource,context,{filename:'worker.js'});
- await context.self.onmessage({data:{audioUrl:'memory://original.wav',options:{analysisQuality:'precision',workId:'reader-reuse-test',cacheKey:'stem-12345678-1234-1234-1234-123456789abc'},stage,value}});
+ await context.self.onmessage({data:{audioUrl:'memory://original.wav',options:{analysisQuality:'precision',workId:'reader-reuse-test',cacheKey:'stem-12345678-1234-1234-1234-123456789abc',...options},stage,value}});
  const error=messages.find(message=>message.type==='error');
  if(error){const failure=Error(error.message);failure.state=state;throw failure;}
  const result=messages.find(message=>message.type==='result');
  if(!result)throw Error('Worker returned no result.');
- return {state,result:result.value};
+ return {state,result:result.value,restored:result.restored};
 }
 
 test('voice reuses the verified full-resolution stem sample clock without reopening the original WAV',async()=>{
@@ -94,4 +98,27 @@ test('voice rejects an invalid full-resolution stem clock instead of falling bac
  await rejectsInvalidClock(missing);
  const durationMismatch=baseValue();durationMismatch.stemCache.duration=sourceClock.duration+.1;
  await rejectsInvalidClock(durationMismatch);
+});
+
+test('a shared voice rebuild fences stale full-project bass results, even when the stem key is unchanged',async()=>{
+ const studioWorkId='d'.repeat(64),options={studioWorkId,projectId:'mine'};
+ const fresh=await run('voice',baseValue(),{options});
+ assert.deepEqual(fresh.state.opened,[[studioWorkId,studioWorkId]]);
+ const voice=fresh.state.writes.find(w=>w.name==='voice').record;
+ assert.ok(voice.studioRevision);assert.equal(voice.bpm,undefined);
+ const other=await run('voice',{...baseValue(),bpm:144},{options,cached:voice});
+ assert.equal(other.restored,true);assert.equal(other.result.bpm,144);
+ assert.deepEqual(other.state.gameSamples,[]);
+ const first=await run('bass',structuredClone(other.result),{options});
+ assert.deepEqual(first.state.opened,[['reader-reuse-test','mine']]);
+ const cached=structuredClone(first.state.writes.find(w=>w.name==='bass').record);
+ assert.equal(cached.studioRevision,voice.studioRevision);
+ assert.equal(Object.hasOwn(first.result,'studioRevision'),false);
+ const hit=await run('bass',structuredClone(other.result),{options,cached});
+ assert.equal(hit.restored,true);assert.equal(Object.hasOwn(hit.result,'studioRevision'),false);
+ for(const stale of [{...cached,studioRevision:'expired'},{...cached,stemCache:{...cached.stemCache,createdAt:1}}]){
+  const rebuilt=await run('bass',structuredClone(other.result),{options,cached:{...stale,bpm:1}});
+  assert.equal(rebuilt.restored,false);assert.equal(rebuilt.result.bpm,144);
+  assert.deepEqual(rebuilt.state.invalidations,[['bass','vocal-semantics','recurrence']]);
+ }
 });

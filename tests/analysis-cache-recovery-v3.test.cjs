@@ -22,8 +22,8 @@ function opfs(){
  const directory=new Directory();
  return {directory,control,async file(...names){let entry=directory;for(const name of names.slice(0,-1))entry=await entry.getDirectoryHandle(name);return entry.getFileHandle(names.at(-1));},storage:{getDirectory:async()=>directory,estimate:async()=>({quota:8*1024**3,usage:0})}};
 }
-function load(disk=opfs(),wallClock=Date){
- const context=vm.createContext({crypto:webcrypto,TextEncoder,TextDecoder,ArrayBuffer,DataView,Uint8Array,Uint32Array,Float32Array,Blob,DOMException,setTimeout,clearTimeout,Date:wallClock,navigator:{storage:disk.storage}});context.self=context;
+function load(disk=opfs(),wallClock=Date,wordArray=Uint32Array){
+ const context=vm.createContext({crypto:webcrypto,TextEncoder,TextDecoder,ArrayBuffer,DataView,Uint8Array,Uint32Array:wordArray,Float32Array,Blob,DOMException,setTimeout,clearTimeout,Date:wallClock,navigator:{storage:disk.storage}});context.self=context;
  vm.runInContext(source('work-store.js'),context);vm.runInContext(source('stem-cache.js'),context);
  return {disk,context,store:context.LightForgeAnalysisStore,stems:context.LightForgeStemCache};
 }
@@ -73,6 +73,62 @@ test('independent immutable fences keep stale handles from reviving locked JSON 
  assert.equal(await resumed.read('voice'),null);assert.equal(await resumed.read('bass'),null);assert.equal(await resumed.readFloats('deux-0'),null);
  await resumed.write('voice',{revision:3});await resumed.writeFloats('deux-0',[Float32Array.of(-0,.75)]);
  assert.equal((await resumed.read('voice')).revision,3);assert.equal(Object.is((await resumed.readFloats('deux-0'))[0][0],-0),true);
+});
+// Force only the byte-order probe. The portable path must read and write
+// identical little-endian records using explicit DataView operations.
+class BigEndianProbe extends Uint32Array{
+ static of(value){const word=new Uint32Array(1);new DataView(word.buffer).setUint32(0,value,false);return word;}
+}
+for(const words of [Uint32Array,BigEndianProbe]){
+ test('Float32 checkpoints preserve exact bytes, offsets and sample isolation with '+words.name,async()=>{
+  const {disk,store}=load(opfs(),Date,words),allocations=[],copies=[];
+  const work=await store.open(key,{resourceDiagnostics:{allocation:n=>allocations.push(n),copy:n=>copies.push(n)}});
+  const input=Float32Array.of(NaN,.25,-0,2**-149,Infinity,-.5,1,NaN);
+  const channels=[input.subarray(1,4),input.subarray(5,7)];
+  await work.writeFloats('deux-0',channels);
+  assert.deepEqual(allocations,[20]);assert.deepEqual(copies,[20]);
+  const file=await disk.file('lightforge-analysis-v1',key,'deux-0.bin');
+  const expected=Buffer.alloc(20);
+  [.25,-0,2**-149,-.5,1].forEach((sample,i)=>expected.writeFloatLE(sample,i*4));
+  const header=Buffer.from(JSON.stringify({version:3,key,name:'deux-0',generation:0,fences:[],counts:[3,2],sha256:await store.hash(expected)}));
+  const prefix=Buffer.alloc(4);prefix.writeUInt32LE(header.length);
+  assert.deepEqual(file.data,Buffer.concat([prefix,header,expected]));
+  input.fill(0);allocations.length=copies.length=0;
+  const [vocals,other]=await work.readFloats('deux-0');
+  assert.deepEqual([...vocals],[.25,-0,2**-149]);assert.deepEqual([...other],[-.5,1]);
+  if(new Uint8Array(words.of(1).buffer)[0]===1){
+   assert.equal(vocals.buffer,other.buffer);assert.equal(other.byteOffset,vocals.byteLength);
+   assert.deepEqual(allocations,[20]);assert.deepEqual(copies,[]);
+  }else{
+   assert.deepEqual(allocations,[20,12,8]);assert.deepEqual(copies,[12,8]);
+  }
+  vocals.fill(9);assert.deepEqual([...other],[-.5,1]);
+  const [again]=await work.readFloats('deux-0');
+  assert.notEqual(again.buffer,vocals.buffer);assert.deepEqual([...again],[.25,-0,2**-149]);
+ });
+ test('Float32 checkpoints reject nonfinite writes and even checksummed invalid reads with '+words.name,async()=>{
+  const {disk,store}=load(opfs(),Date,words),work=await store.open(key);
+  await work.writeFloats('deux-0',[Float32Array.of(.25),Float32Array.of(-0,.5)]);
+  const file=await disk.file('lightforge-analysis-v1',key,'deux-0.bin'),valid=Buffer.from(file.data);
+  const offset=4+valid.readUInt32LE(0),header=JSON.parse(valid.subarray(4,offset));
+  for(const invalid of [NaN,Infinity,-Infinity]){
+   file.data=Buffer.from(valid);
+   await assert.rejects(work.writeFloats('deux-0',[Float32Array.of(.5),Float32Array.of(1,invalid)]),/invalid audio/);
+   assert.deepEqual(file.data,valid);
+   file.data.writeFloatLE(invalid,offset+8);
+   header.sha256=await store.hash(file.data.subarray(offset));
+   Buffer.from(JSON.stringify(header)).copy(file.data,4);
+   assert.equal(await work.readFloats('deux-0'),null);
+  }
+ });
+}
+test('a detached Float32 channel cannot replace a completed checkpoint while the write waits for its fence',async()=>{
+ const {store}=load(),work=await store.open(key);
+ await work.writeFloats('mdx-0',[Float32Array.of(.25)]);
+ const next=Float32Array.of(.5),saving=work.writeFloats('mdx-0',[next]);
+ structuredClone(next,{transfer:[next.buffer]});
+ await assert.rejects(saving,/Invalid passage checkpoint/);
+ assert.deepEqual([...(await work.readFloats('mdx-0'))[0]],[.25]);
 });
 test('an empty invalidation is a safe no-op and does not create a corrupt fence',async()=>{
  const {store}=load(),work=await store.open(key,{sourceId:'track'});await work.write('voice',{revision:1});

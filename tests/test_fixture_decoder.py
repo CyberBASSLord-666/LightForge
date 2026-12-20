@@ -15,6 +15,8 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
+from tools import prepare_consumer_decoder as consumer
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('fixture_decoder', ROOT / 'tools/prepare_fixture_decoder.py')
 D = importlib.util.module_from_spec(SPEC)
@@ -47,6 +49,34 @@ class FixtureDecoderTests(unittest.TestCase):
         self.assertEqual(output, expected)
         self.assertEqual(suites, ['noble', 'noble-backports', 'noble-security', 'noble-updates'])
         self.assertEqual(components, ['main', 'multiverse', 'restricted', 'universe'])
+
+    def test_consumer_aws_runner_uses_identical_authenticated_archive_sources(self):
+        expected = D.canonical_source(SOURCE, OS, 'amd64', MIRRORS)
+        self.assertEqual(consumer.canonical_source(SOURCE, OS, 'amd64', MIRRORS), expected)
+        for region, digest in (
+                (b'us-east-1', 'a2bb2df22268b8c38a7f8654324d15a598d4e20fac9f3ee733b68cae85c460cd'),
+                (b'us-east-2', 'af9816b59bc904eaf28838ae673ac2b625b6628bebfc67a7cbeae78ba06e226a')):
+            with self.subTest(region=region):
+                aws = MIRRORS.replace(b'azure.archive', region + b'.ec2.archive')
+                self.assertEqual(hashlib.sha256(aws).hexdigest(), digest)
+                self.assertEqual(consumer.canonical_source(SOURCE, OS, 'amd64', aws), expected)
+                with self.assertRaises(ValueError):
+                    D.canonical_source(SOURCE, OS, 'amd64', aws)
+                with mock.patch.object(D, 'canonical_source', consumer.canonical_source):
+                    self.assertIsNone(self.exercise(mirrors=aws)[2])
+                    self.assertIsInstance(self.exercise(mirrors=aws, mirror_drift=True)[2], ValueError)
+
+    def test_consumer_rejects_altered_aws_mirrors_or_source_fields(self):
+        aws = MIRRORS.replace(b'azure.archive', b'us-east-2.ec2.archive')
+        for mirrors in (aws.replace(b'us-east-2', b'us-east-3'), aws + b'# extra\n',
+                        aws.replace(b'priority:2', b'priority:1'), aws.replace(b'https:', b'http:'),
+                        aws.replace(b'.com/', b'.com.invalid/'), None):
+            with self.subTest(mirrors=mirrors), self.assertRaises(ValueError):
+                consumer.canonical_source(SOURCE, OS, 'amd64', mirrors)
+        for raw in (SOURCE.replace(b'noble-updates', b'jammy'), SOURCE.replace(b'keyrings', b'tmp'),
+                    SOURCE.replace(b'URIs:', b'Trusted: yes\nURIs:'), SOURCE.replace(b'apt-mirrors', b'other')):
+            with self.subTest(source=raw), self.assertRaises(ValueError):
+                consumer.canonical_source(raw, OS, 'amd64', aws)
 
     def test_official_direct_uri_does_not_require_mirror_configuration(self):
         for uri in sorted(D.OFFICIAL_URIS):
@@ -226,7 +256,8 @@ class FixtureDecoderTests(unittest.TestCase):
             authenticated.assert_called_once_with(D.KEYRING, 0)
             self.assertEqual(result, (raw, b'keyring', MIRRORS if len(expected) == 2 else None))
 
-    def exercise(self, failure=None, foreign='', drift=False, copy_drift=None, private_comment=False, comment_separator=None):
+    def exercise(self, failure=None, foreign='', drift=False, copy_drift=None, private_comment=False,
+                 comment_separator=None, mirrors=MIRRORS, mirror_drift=False):
         temporary = tempfile.TemporaryDirectory(prefix='decoder-fixture-')
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -247,7 +278,7 @@ class FixtureDecoderTests(unittest.TestCase):
             reads[path] += 1
             if path == D.SOURCE:
                 return source_fixture if not drift or reads[path] == 1 else source_fixture + b'# changed\n'
-            return MIRRORS
+            return mirrors if not mirror_drift or reads[path] == 1 else MIRRORS
         def run(command, **options):
             calls.append((command, options))
             if command[:3] == ['sudo', '-u', '_apt']:
@@ -259,6 +290,7 @@ class FixtureDecoderTests(unittest.TestCase):
                     self.assertEqual(stat.S_IMODE((source.parent / name).stat().st_mode), 0o755)
                 if source.suffix == '.sources':
                     self.assertNotIn(b'azure.archive', source.read_bytes())
+                    self.assertNotIn(b'ec2.archive', source.read_bytes())
                     self.assertIn(str(source.parent / 'ubuntu-archive-keyring.gpg').encode(), source.read_bytes())
                     self.assertNotIn(str(D.KEYRING).encode(), source.read_bytes())
                 else:

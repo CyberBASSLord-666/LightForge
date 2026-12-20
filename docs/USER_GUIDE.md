@@ -7,8 +7,15 @@ uninstalling or changing phones.
 
 ## Create a show
 
-Select **Choose music**, choose an unprotected local audio file, choose a style
-and analysis mode, then select **Create my light show**. WAV, MP3, M4A/AAC, FLAC
+1. Tap **Choose a song** and select an unprotected local audio file. You can also use **Try the demo**.
+2. Pick a style and tap **Create my light show**. Keep **Studio** for full detail or choose **Balanced** under **On this phone** to use less memory. Both run offline for free. **Customize** opens the full editor.
+3. Tap **Play show** to watch the result in 3D. Drag the car to change your view. **Edit show** lets you change the style or fine-tune individual moments.
+4. When you like the result, tap **Export** to save your USB-ready ZIP.
+
+Open **Audio layers and looping** below the player to practice a passage. Open
+**Lighting and display** to change the scene or rendering quality.
+
+WAV, MP3, M4A/AAC, FLAC
 and OGG/Opus support depends on Android's installed decoders. Protected streaming
 downloads are not ordinary importable files.
 
@@ -23,7 +30,23 @@ analysis. These modes have different resource costs; they are explicit user
 choices, not interchangeable quality settings. Analysis can take much longer
 than the song and requires substantial memory and temporary storage.
 
-Festival, Cinematic and Pulse supply different visual styles. Fine tune offers
+Studio automatically uses more CPU power on capable Android phones. Leave
+Battery Saver off if speed is your priority. A warm phone, limited memory,
+or a short final passage can keep the usual CPU limit. Your show still uses
+the full Studio models. No performance setting needs to be changed.
+
+When you change tempo or sensitivity, choose **Analyze & recreate**. Studio
+checks the saved audio and model versions, reuses matching beat measurements,
+separated parts and sung notes, then updates the timing and lights. A second
+project made from identical decoded audio can reuse that work too. The settings
+and light cues stay independent. You can keep the default Studio quality.
+
+Use **Re-analyze music** when you want a fresh pass. That takes longer.
+Missing or damaged files, app updates and a change of analysis engine can
+also require new processing. Saved analysis files stay on the device and can
+remain in its temporary storage after a project is removed.
+
+After the first analysis, switch between Festival, Cinematic and Pulse without analyzing the song again. Fine tune offers
 light intensity, movement frequency, timing offsets, rhythm interpretation,
 interior palettes, voice/bass emphasis and individual section edits. The export
 frame interval is 15 or 20 ms. Finer command placement does not imply equally
@@ -73,6 +96,12 @@ coexist. Undo/Redo includes these changes.
 corrections move them earlier; explicit cue times are not shifted. Individual
 output switches and cues keep final ownership.
 
+Open **Review → Show feedback** to listen around a missed voice or bass
+accent or a sampled dark passage. Tap a suggestion to set a rehearsal loop,
+then press Play. This replaces the previous loop and leaves your lighting
+and saved cues unchanged. A pause can be intentional. Feedback uses the
+current arrangement on your device and sends no audio or project data.
+
 **Review synchronization** compares selected targets against final lamp commands,
 including output edits, and reports seekable exceptions. It does not measure
 vocal-detection accuracy, human preference or physical Tesla latency. Its report
@@ -105,6 +134,12 @@ on its behavior; do not operate a light show while driving.
 delete them in the collection. Duplicate a project to keep a permanent alternative;
 A/B comparison arrangements are session-scoped.
 
+If a saved arrangement fails verification, the studio pauses editing and
+autosave for that show. Tap **Retry opening show** to read and verify the saved
+frames again. You can also open a different project from **My shows**. If the
+same show keeps failing, use **Restore previous save** in its options when
+available, or restore an exported backup.
+
 Exported LightForge ZIPs contain the matching soundtrack and editable project.
 Use **Restore backup** to create a new project from one. A usable checked frame
 snapshot reopens its saved arrangement; a backup without one requires recreation.
@@ -118,7 +153,7 @@ only copy of the saved show.
 
 ## Export to USB
 
-Select **Export USB-ready show** and choose a location in Android's Save dialog.
+Select **Export** beside the player or **Export USB-ready show** in the editor and choose a location in Android's Save dialog.
 The exporter validates FSEQ bytes against the soundtrack, checks movement budgets,
 and verifies ZIP-entry sizes and CRCs before presenting the completed archive.
 

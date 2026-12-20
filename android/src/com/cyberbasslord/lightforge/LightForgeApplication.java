@@ -1,15 +1,21 @@
 package com.cyberbasslord.lightforge;
 
 import android.app.Application;
+import android.os.Build;
 import java.io.File;
 
-/** Process-scoped recovery runs before either UI or background-service tasks exist. */
+/** Only the default process owns WebView, GAME and its startup recovery. */
 public final class LightForgeApplication extends Application {
     private static boolean passageRecoveryAttempted;
+
+    static boolean studioProcess(String packageName) {
+        return Build.VERSION.SDK_INT>=28&&(packageName+":studio").equals(Application.getProcessName());
+    }
 
     @Override public void onCreate() {
         super.onCreate();
         AppDiagnostics.initialize(this);
+        if(studioProcess(getPackageName()))return;
         recoverPassagesAtProcessStart(this,getCacheDir());
     }
 

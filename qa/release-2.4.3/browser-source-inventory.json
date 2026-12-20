@@ -51,6 +51,7 @@
     "qa/release-2.4.3/browser.cjs",
     "qa/release-1.6.0/actual-music-user-glass-prefix64-analysis.json",
     "version.json",
+    "web/model-3-stage.webp",
     "web/demo/glass-castle.wav"
   ],
   "background": [
@@ -79,6 +80,7 @@
     "web/analysis/feature-store.js",
     "web/analysis/separator-mdx.js",
     "web/analysis/separator-deux.js",
+    "web/analysis/deux-batches.js",
     "web/analysis/game.js",
     "web/analysis/vendor/ort.wasm.min.js",
     "web/analysis/models/features.json",

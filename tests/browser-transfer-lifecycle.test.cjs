@@ -107,7 +107,7 @@ function selectionHarness(overrides={}){
  const context={state,$:element,diagnostics:null,saveProject:async()=>true,stopInspection(){},abandonAudition(){},clearTimeout,setTimeout,AbortController,DOMException,saveTimer:0,regenTimer:0,lastSection:-1,audio:{pause(){},src:''},URL,location:{href:'https://test.local/'},
  document:{querySelector:()=>({inert:false})},text:(el,value)=>el.textContent=value,formatTime:String,nav(){},resizeCanvases(){},updateButtons(){},syncControls(){},renderFrame(){},drawWave(){},recommendedExpression:{},
  mergeSettings:value=>({...value}),scheduleSave:()=>calls.scheduled++,refreshAuditionAvailability:async()=>{},toast:msg=>calls.messages.push(msg),
- regenerate:async options=>{calls.regenerated.push(options);},fetch:async()=>({ok:true,json:async()=>({settings:{style:'festival'},music:{duration:1},compiled:{frameData:'saved-bytes'}})}),...overrides};
+ regenerate:async options=>{calls.regenerated.push(options);return {duration:1};},fetch:async()=>({ok:true,json:async()=>({settings:{style:'festival'},music:{duration:1},compiled:{frameData:'saved-bytes'}})}),...overrides};
  vm.createContext(context);vm.runInContext(savedReadSource+'\n'+selectSource,context);return {context,state,calls,elements,open:(p={id:'a',name:'Saved',projectUrl:'project.json'})=>context.selectProject(p)};
 }
 test('failed saved-project HTTP read is fail-closed and never schedules an empty replacement',async()=>{
@@ -128,6 +128,110 @@ test('retry after an HTTP failure restores original compiled bytes without gener
 test('newest project-open intent wins when earlier save promises finish last',async()=>{
  const first=deferred(),second=deferred();let save=0;const t=selectionHarness({saveProject:()=>++save===1?first.promise:second.promise});t.state.project={id:'old'};
  const older=t.open({id:'a'}),newer=t.open({id:'b'});second.resolve(true);await newer;first.resolve(true);assert.equal(await older,false);assert.equal(t.state.project.id,'b');assert.equal(t.state.selection,1);
+});
+test('switching shows during frame verification preserves the first saved arrangement',async()=>{
+ const entered=deferred(),frames=deferred(),writes=[];
+ const t=selectionHarness({regenerate:()=>{entered.resolve();return frames.promise;},saveProject:async()=>{writes.push(t.state.project.id);return true;}});
+ const old=t.open();await entered.promise;
+ assert.equal(await t.open({id:'next'}),true);
+ frames.resolve({duration:1});assert.equal(await old,false);
+ assert.deepEqual(writes,[],'The partially restored show must never be written back on navigation');
+ assert.equal(t.calls.scheduled,1);assert.equal(t.state.loadingProject,false);assert.equal(t.state.project.id,'next');
+});
+test('a saved show that cannot be reconstructed stays protected on the next open',async()=>{
+ for(const saved of [{compiled:{frameData:'saved-bytes'}},{music:{duration:1},compiled:{frameData:'saved-bytes'}}]){
+  const t=selectionHarness({fetch:async()=>({ok:true,json:async()=>saved}),regenerate:async()=>null});
+  assert.equal(await t.open(),false);assert.equal(t.state.saveBlocked,true);
+  assert.equal(t.state.loadingProject,false);assert.equal(t.calls.scheduled,0);
+ }
+});
+
+// Exercise the shipped event bindings, debounced regeneration and real save
+// path together. A blocked save by itself doesn't prevent later frame adoption.
+function restoreEditor(){
+ const {JSDOM}=require('jsdom');
+ const dom=new JSDOM(fs.readFileSync(path.join(__dirname,'../web/index.html'),'utf8'),{url:'https://app.test/',runScripts:'outside-only'});
+ const w=dom.window,d=w.document,writes=[],restores=[],timers=new Map();
+ const project={id:'a',name:'Saved',duration:2,audioUrl:'audio.wav',projectUrl:'project.json'};
+ const saved={projectId:'a',settings:{style:'festival'},music:{duration:2,analysisVersion:8},compiled:{frameData:'original'}};
+ let fail=true,generated=0,started=0,nextTimer=0;
+ Object.defineProperty(d,'hidden',{value:false});
+ w.scrollTo=()=>{};w.requestAnimationFrame=()=>1;w.cancelAnimationFrame=()=>{};w.setInterval=()=>1;
+ w.HTMLMediaElement.prototype.pause=w.HTMLMediaElement.prototype.load=()=>{};
+ w.setTimeout=(callback,delay)=>{const id=++nextTimer;timers.set(id,{callback,delay});return id;};
+ w.clearTimeout=id=>timers.delete(id);
+ w.VehiclePreview=class{render(){}setPaused(){}};
+ w.LightForgeVersion=require('../web/version.js');w.VehicleProfile=require('../web/engine/vehicle-profile.js');
+ w.Android={pickAudio(){},getBootstrap:()=>JSON.stringify({projects:[project]}),
+   saveProject(id,body){writes.push(JSON.parse(body));return true;},
+   startAnalysis(){started++;return '{}';}};
+ w.fetch=async()=>({ok:true,json:async()=>structuredClone(saved)});
+ const result=compiled=>({compiled,show:{duration:2,stepMs:20,frameCount:100,frames:new w.Uint8Array(20000),validation:{valid:true}}});
+ w.ShowEngine={stateAt:()=>null};w.MusicAnalyzer={};
+ w.ShowCompiler={restore:async compiled=>{restores.push(compiled.frameData);if(fail)throw Error('Frame verification failed');return result(compiled);},
+   generate:async()=>{generated++;return result({frameData:'replacement'});}};
+ w.eval(source);
+ return {w,d,project,app:w.LightForgeApp,writes,restores,get generated(){return generated;},get started(){return started;},
+  recover(){fail=false;},close:()=>w.close(),async flush(){
+   // Run editor timers deterministically, leaving toast and transport timers alone.
+   await new Promise(setImmediate);
+   for(const delay of [220,450])for(const [id,item] of timers)if(item.delay===delay){timers.delete(id);await item.callback();}
+  }};
+}
+test('failed frame verification survives style changes, queued edits and generation until Retry restores original frames',async()=>{
+ const t=restoreEditor(),{app,d,project}=t;
+ try{
+  assert.equal(await app.selectProject(project),false);
+  // Programmatic clicks also exercise the handlers in environments without inert support.
+  const previous=JSON.stringify(app.state.settings);
+  d.querySelector('[data-style]:not([data-style="festival"])').click();
+  const intensity=d.getElementById('intensity');
+  intensity.value='0.4';intensity.dispatchEvent(new t.w.Event('input',{bubbles:true}));
+  await t.flush();
+  assert.equal(JSON.stringify(app.state.settings),previous);assert.equal(app.state.history.length,0);
+  assert.deepEqual(t.writes,[]);assert.equal(t.generated,0);assert.equal(app.state.saveBlocked,true);
+  assert.equal(d.querySelector('.controls-column').inert,true);assert.equal(d.getElementById('generate').disabled,true);
+  await assert.rejects(app.commitChannelSettings({seed:42}),/reopen|retry/i);
+  await app.generate();await app.regenerate();await app.saveProject();await t.flush();
+  assert.equal(t.started,0);assert.equal(t.generated,0);assert.deepEqual(t.writes,[]);
+  const retry=d.getElementById('quickAction');assert.match(retry.textContent,/retry/i);assert.equal(retry.disabled,false);
+  t.recover();retry.click();await t.flush();
+  assert.deepEqual(t.restores,['original','original']);assert.equal(app.state.saveBlocked,false);
+  assert.equal(d.getElementById('toast').textContent,'Your saved show is open.');
+  assert.equal(d.getElementById('toast').classList.contains('error'),false);
+  assert.equal(d.querySelector('.controls-column').inert,false);assert.equal(d.getElementById('generate').disabled,false);
+  assert.equal(t.writes.length,1);assert.equal(t.writes[0].compiled.frameData,'original');assert.equal(t.writes[0].settings.style,'festival');
+  await app.commitChannelSettings({seed:42});await t.flush();
+  assert.equal(t.generated,1);assert.equal(t.writes.at(-1).settings.seed,42);
+ }finally{t.close();}
+});
+test('native ready events announce success only after verification and leave a new import usable after failure',async()=>{
+ const t=restoreEditor(),{app,d,project,w}=t;
+ try{
+  const toast=d.getElementById('toast');
+  w.onNativeEvent('projectReady',project);const earlyMessage=toast.textContent;
+  await t.flush();assert.doesNotMatch(earlyMessage,/Project ready/);
+  assert.match(toast.textContent,/Frame verification failed/);assert.deepEqual(t.writes,[]);
+  w.onNativeEvent('imported',{id:'new',name:'New',duration:1,audioUrl:'new.wav'});await t.flush();
+  assert.equal(app.state.project.id,'new');assert.equal(app.state.saveBlocked,false);assert.match(toast.textContent,/Music imported/);
+  assert.deepEqual(t.writes.map(record=>record.projectId),['new']);
+  t.recover();w.onNativeEvent('projectReady',project);await t.flush();
+  assert.match(toast.textContent,/Project ready/);assert.equal(t.writes.at(-1).compiled.frameData,'original');
+ }finally{t.close();}
+});
+test('Retry for a pending background completion cannot bypass native restore verification',async()=>{
+ const t=restoreEditor(),{app,d,project,w}=t;
+ try{
+  assert.equal(await app.selectProject(project),false);
+  const job={id:'completed-job',state:'completed',projectId:project.id},attempts=[];
+  app.state.backgroundJob=job;app.state.backgroundSyncPending=true;
+  w.Android.getAnalysisStatus=()=>JSON.stringify(job);
+  w.Android.beginCompletedRestore=id=>{attempts.push(id);return false;};
+  t.recover();d.getElementById('quickAction').click();await t.flush();
+  assert.deepEqual(attempts,[job.id]);assert.deepEqual(t.restores,['original']);
+  assert.equal(app.state.saveBlocked,true);assert.equal(app.state.backgroundSyncPending,true);
+  assert.equal(w.localStorage.getItem('lightforge-background-ack'),null);assert.deepEqual(t.writes,[]);
+ }finally{t.close();}
 });
 test('project opening cannot adopt after an unrelated operation starts during save',async()=>{
  const saved=deferred(),t=selectionHarness({saveProject:()=>saved.promise});t.state.project={id:'old'};
@@ -236,4 +340,45 @@ test('deletion retires pending load and composition before storage yields and re
  assert.equal(t.state.deletingProjectId,'original');assert.equal(t.state.loadingProject,false);assert.equal(t.state.saveBlocked,true);assert.equal(t.state.composing,false);assert.equal(t.state.selection,4);assert.equal(t.state.compileId,3);assert.deepEqual(aborted,['read','compile']);
  deletion.reject(Error('Delete interrupted'));await pending;
  assert.equal(t.state.deletingProjectId,null);assert.equal(t.state.projects.length,1);assert.equal(t.state.project.id,'original');assert.equal(t.state.busy,false);
+});
+
+test('browser Studio fingerprints only the Blob bound to the selected URL, and honors cancellation',async()=>{
+ let reads=0;
+ const security=require('node:crypto'),hash=async value=>security.createHash('sha256').update(new Uint8Array(value)).digest('hex');
+ const {context,run,state}=harness({encodeWav:()=>({size:2,arrayBuffer:async()=>{reads++;return Uint8Array.of(1,2).buffer;}}),DOMException});
+ context.window.LightForgeAnalysisStore={hash,contentAddress:async(domain,value)=>hash(Buffer.from(JSON.stringify([domain,value])))};
+ await run();
+ const project=state.project,controller=new AbortController();
+ const binding=await context.browserAnalysisBinding(project,controller.signal);
+ assert.equal(binding.studioPcmSha256,await hash(Uint8Array.of(1,2)));
+ assert.equal((await context.browserAnalysisBinding(project,controller.signal)).analysisIdentity,binding.analysisIdentity);
+ assert.equal(reads,1);
+ assert.equal(JSON.stringify(project).includes(binding.studioPcmSha256),false);
+ assert.deepEqual(Object.keys(await context.browserAnalysisBinding({...project,...binding},controller.signal)),[]);
+ controller.abort();
+ await assert.rejects(context.browserAnalysisBinding(project,controller.signal),{name:'AbortError'});
+ project.audioUrl='blob:replacement';
+ assert.deepEqual(Object.keys(await context.browserAnalysisBinding(project,new AbortController().signal)),[]);
+});
+
+test('explicit browser re-analysis bypasses shared work and leaves no unreachable persistent namespace',async()=>{
+ const calls=[],state={project:{id:'p',audioUrl:'blob:p'},settings:{},music:{analysisVersion:8},job:0,compileId:0,needAnalysis:true,analysisExecutionMode:'fresh'};
+ const api={analyze:async(url,options)=>{calls.push(options);return {analysisVersion:8};}};
+ const context={state,crypto:require('node:crypto').webcrypto,MusicAnalyzer:api,window:{MusicAnalyzer:api,ShowCompiler:{}},stopInspection(){},clearTimeout(){},regenTimer:0,
+  backgroundSupported:()=>false,captureSnapshot:()=>({}),beginBusy:()=>{state.busy=true;return ++state.job;},AbortController,setAudition:async()=>{},clone:value=>({...value}),
+  browserAnalysisBinding:async()=>{throw Error('unexpected shared identity');},alignedMusic:value=>value,setProgress(){},ShowCompiler:{generate:async()=>({})},adoptShow(){},saveProject:async()=>true,
+  endBusy:()=>state.busy=false,refreshAuditionAvailability:async()=>{},toast(){},$:()=>({focus(){}}),updateButtons(){},diagnostics:null,analysisFallback:null};
+ vm.createContext(context);vm.runInContext(extract('generate','function alignedMusic('),context);
+ await context.generate();assert.equal(calls.length,1);assert.match(calls[0].analysisRefreshEpoch,/^[a-f0-9-]{36}$/);
+ assert.equal(calls[0].analysisIdentity,undefined);assert.equal(calls[0].studioPcmSha256,undefined);assert.equal(state.analysisExecutionMode,'resume');
+});
+
+test('reopening a browser project never assigns an expired catalog URL to the player',async()=>{
+ const seen=[],audio={pause(){},removeAttribute(){},set src(url){seen.push(url);}};
+ const blob=new Blob(['test']);
+ const h=selectionHarness({audio,dbGet:async store=>store==='audio'?blob:undefined});
+ const project={id:'reloaded',browser:true,audioUrl:'blob:https://test.local/expired',duration:1};
+ assert.equal(await h.open(project),true);
+ assert.deepEqual(seen,[project.audioUrl]);assert.notEqual(project.audioUrl,'blob:https://test.local/expired');
+ URL.revokeObjectURL(project.audioUrl);
 });

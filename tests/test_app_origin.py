@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = json.loads((ROOT / 'version.json').read_text())['name']
@@ -14,6 +15,12 @@ JAVA = Path(os.environ.get('LIGHTFORGE_JAVA_HOME', TOOLS / 'jdk17')) / 'bin'
 
 
 class AppOriginTest(unittest.TestCase):
+    def test_installed_app_has_no_internet_permission(self):
+        manifest = ET.parse(ROOT / 'android/AndroidManifest.xml').getroot()
+        name = '{http://schemas.android.com/apk/res/android}name'
+        permissions = {node.get(name) for node in manifest if node.tag.startswith('uses-permission')}
+        self.assertNotIn('android.permission.INTERNET', permissions)
+
     def test_all_interceptors_and_navigation_share_policy(self):
         resources = (SOURCE / 'AppResources.java').read_text()
         self.assertIn('AppOrigin.trusted(uri.getScheme(),uri.getEncodedAuthority())', resources)

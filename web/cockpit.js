@@ -18,18 +18,62 @@ panels.outputs.append($('channelStudio'));$('channelStudio').open=true;
 panels.music.append($('musicIntelligence'));panels.review.append($('precisionStudio'));
 const sections=document.querySelector('.sections-card');panels.compose.append(sections);
 const unavailable=document.createElement('p');unavailable.className='cockpit-unavailable';unavailable.textContent='Analyze your track to inspect its musical detail.';panels.music.prepend(unavailable);
+const reviewPrompt=unavailable.cloneNode(false);
+reviewPrompt.textContent='Create your show to review the timing and practice individual moments.';
+panels.review.prepend(reviewPrompt);
 controls.replaceChildren(workspace,action);
 function select(id){for(const b of tabs.children){const yes=b.dataset.workspace===id;b.setAttribute('aria-selected',String(yes));b.tabIndex=yes?0:-1;panels[b.dataset.workspace].hidden=!yes;}document.dispatchEvent(new CustomEvent('lightforge:workspace',{detail:id}));}
 select('compose');
 // Keep deep links and contextual editing discoverable after reorganization.
 document.addEventListener('lightforge:reveal',e=>{for(const [id,p]of Object.entries(panels))if(p.contains(e.detail))select(id);});
 $('quickTune').onclick=()=>{select('compose');controls.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});};
-const header=document.createElement('div');header.className='vehicle-identity';header.innerHTML='<div><span class="eyebrow">YOUR VEHICLE</span><h2>Model 3</h2><p>Long Range RWD <span>2025 · North America</span></p></div><span class="vehicle-ready">LOCAL STUDIO</span>';
-preview.prepend(header);
+// Reuse the real style controls while a new track waits for its first show.
+// Reattach them before a project switch so the editor's read-only guard applies.
+const starter=$('startStyle'),styles=feel.querySelector('.style-options'),styleHeading=feel.querySelector('h3');
+const analysisMode=$('analysisMode'),advancedControls=analysisMode.parentElement;
+function updateStudio(){
+ const {project,show,loadingProject,saveBlocked,busy,composing,needAnalysis}=app.state;
+ const choosing=!!project&&!show&&!loadingProject&&!saveBlocked;
+ const ready=!!show&&!loadingProject&&app.currentShowMatches()&&show.validation?.valid===true;
+ document.body.classList.toggle('has-project',!!project);
+ if(choosing&&styles.parentElement!==starter)starter.append(styles);
+ else if(!choosing&&styles.parentElement===starter)feel.querySelector('.section-heading').after(styles);
+ if(choosing&&analysisMode.parentElement!==starter)starter.append(analysisMode);
+ else if(!choosing&&analysisMode.parentElement===starter)advancedControls.prepend(analysisMode);
+ reviewPrompt.hidden=!!app.state.music;
+ starter.hidden=!choosing;
+ starter.inert=busy;
+ if(choosing){
+  const descriptions={festival:'Bold flashes on big beats.',cinematic:'Smooth fades for long phrases.',pulse:'Sharp hits that follow the rhythm.'};
+  starter.querySelector('p').textContent=(descriptions[app.state.settings.style]||descriptions.festival)+' Switch styles anytime.';
+ }
+ styleHeading.textContent=choosing?'Brightness':'Show style';
+ $('playShow').hidden=!ready;
+ $('playShow').disabled=!ready||busy||composing||app.state.auditionLoading;
+ $('quickAction').setAttribute('aria-label',ready?'Export USB-ready show':$('quickAction').textContent);
+ $('trackPhase').textContent=saveBlocked?'Reopen saved show':loadingProject?'Opening show':composing?'Updating lights':ready?'Ready to play':needAnalysis&&app.state.music?'Analysis needed':'Your song';
+ $('quickTune').textContent=ready?'Edit show ↓':'Customize ↓';
+}
+document.addEventListener('lightforge:changed',updateStudio);
+updateStudio();
 const timeline=document.createElement('section');timeline.id='scoreTimeline';timeline.className='score-timeline';timeline.setAttribute('aria-labelledby','scoreTitle');
 timeline.innerHTML='<div class="score-heading"><div><span class="eyebrow">SOURCE CLOCK</span><h3 id="scoreTitle">The musical score</h3></div><div class="score-zoom"><button id="scoreZoomOut" type="button" aria-label="Zoom out timeline">−</button><output id="scoreScale">Full track</output><button id="scoreZoomIn" type="button" aria-label="Zoom in timeline">+</button></div></div><div class="score-track"><canvas id="scoreCanvas" aria-hidden="true"></canvas><input id="scoreSeek" type="range" min="0" max="1" step="0.001" value="0" aria-label="Seek musical score"></div><div class="score-footer"><span>Voice · bass · musical cues</span><output id="scorePosition">0:00.000</output></div>';
 document.querySelector('.preview-card').after(timeline);
 const canvas=$('scoreCanvas'),ctx=canvas.getContext('2d'),audio=$('audio');let visible=true;let zoom=1,lastMusic=null,lastSettings=null,lastWidth=0,from=0,span=1,pending=false;
+// Keep both playback controls on the same transport, including native pause.
+function playbackLabel(){
+ const playing=!audio.paused&&!audio.ended;
+ $('playShow').querySelector('span').textContent=playing?'Pause':'Play show';
+ $('playShow').querySelector('path').setAttribute('d',playing?'M6 4h4v16H6zM14 4h4v16h-4z':'M7 4v16l13-8Z');
+}
+for(const event of ['play','pause','ended','emptied'])audio.addEventListener(event,playbackLabel);
+$('playShow').onclick=()=>{
+ if($('playShow').hidden||$('playShow').disabled||!app.currentShowMatches())return;
+ $('play').click();
+ if(!matchMedia('(min-width: 761px)').matches){
+  document.querySelector('.preview-card').scrollIntoView?.({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});
+ }
+};
 function draw(){pending=false;const music=app.state.music;timeline.hidden=!music;if(!music||!ctx)return;
  const duration=app.state.project?.duration||music.duration||1,time=Math.min(duration,audio.currentTime||0),width=Math.max(1,canvas.clientWidth),height=154,dpr=Math.min(2,devicePixelRatio||1);
  if(canvas.width!==Math.round(width*dpr)){canvas.width=Math.round(width*dpr);canvas.height=height*dpr;}
@@ -42,7 +86,7 @@ function draw(){pending=false;const music=app.state.music;timeline.hidden=!music
  for(const p of music.vocals?.phrases||[])band(p.start+(app.state.settings.vocalOffsetMs||0)/1000,p.end+(app.state.settings.vocalOffsetMs||0)/1000,39,28,'#33373e');
  for(const n of music.vocals?.notes||[])band(n.start+(app.state.settings.vocalOffsetMs||0)/1000,n.end+(app.state.settings.vocalOffsetMs||0)/1000,60-Math.max(0,Math.min(24,(n.midi-45)*.55)),5,'#eceef1');
  for(const n of music.bassNotes||[])band(n.start+(app.state.settings.bassOffsetMs||0)/1000,n.end+(app.state.settings.bassOffsetMs||0)/1000,91-Math.max(0,Math.min(15,(n.midi-28)*.45)),8,'#b89b74');
- for(const c of app.state.settings.musicCues||[])band(c.start,c.end,113,16,c.action==='mute'?'#71434a':'#e84049');
+ for(const c of app.state.settings.musicCues||[])band(c.start,c.end,113,16,c.action==='mute'?'#71434a':'#a487ff');
  ctx.fillStyle='#a3a6ac';ctx.font='9px Inter, sans-serif';ctx.fillText('VOICE',5,29);ctx.fillText('BASS',5,75);ctx.fillText('EDITS',5,108);
  ctx.fillStyle='#ef414a';ctx.fillRect(x(time)-.5,20,1.5,124);ctx.beginPath();ctx.moveTo(x(time)-4,20);ctx.lineTo(x(time)+4,20);ctx.lineTo(x(time),25);ctx.fill();
  $('scoreSeek').min=from;$('scoreSeek').max=Math.min(duration,from+span);$('scoreSeek').value=time;$('scorePosition').textContent=Math.floor(time/60)+':'+(time%60).toFixed(3).padStart(6,'0');$('scoreScale').textContent=zoom===1?'Full track':Math.round(span)+' seconds';$('scoreZoomOut').disabled=zoom===1;$('scoreZoomIn').disabled=span<=2;
@@ -54,6 +98,6 @@ $('scoreZoomIn').onclick=()=>{zoom=Math.min(256,zoom*2);schedule();};$('scoreZoo
 if(typeof IntersectionObserver==='function')new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;if(visible)schedule();}).observe(timeline);
  audio.addEventListener('play',schedule);audio.addEventListener('timeupdate',schedule);audio.addEventListener('seeked',schedule);window.addEventListener('resize',schedule);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule();});
-document.addEventListener('lightforge:changed',()=>{unavailable.hidden=!!app.state.music;sections.hidden=!app.state.show;document.body.classList.toggle('has-project',!!app.state.project);if(lastMusic!==app.state.music||lastSettings!==app.state.settings||lastWidth!==canvas.clientWidth)schedule();});
+document.addEventListener('lightforge:changed',()=>{unavailable.hidden=!!app.state.music;sections.hidden=!app.state.show;if(lastMusic!==app.state.music||lastSettings!==app.state.settings||lastWidth!==canvas.clientWidth)schedule();});
 window.LightForgeCockpit={select,draw};schedule();
 })();

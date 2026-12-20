@@ -4,15 +4,35 @@ import hashlib
 import io
 import json
 from pathlib import Path
-import runpy
 import struct
 import subprocess
+import types
 import unittest
 import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / 'research/hardware-1.2.0'
+# teslamotors/light-show@9f949512146d881b6eb66d042b22ee3f9e115afb
+REFERENCE_DIGESTS = {
+    'commands-official-validator.py': '458b5141256c7abc8d3002fd66ab195131d317d384cc42819b75db444c5da027',
+    'commands-official-xlights_rgbeffects.xml': '30760295adba5b859a86fd749eb6269ad6057b48ea92d623e5fdb69512995841',
+}
+
+
+def checked_reference(name, data):
+    if hashlib.sha256(data).hexdigest() != REFERENCE_DIGESTS[name]:
+        raise ValueError('Tesla reference digest changed: ' + name)
+    return data
+
+
+def official_validator():
+    # Execute the checked snapshot itself, without reopening a mutable path.
+    path = REFERENCE / 'commands-official-validator.py'
+    data = checked_reference(path.name, path.read_bytes())
+    module = types.ModuleType('tesla_fseq_reference')
+    exec(compile(data, str(path), 'exec'), vars(module))
+    return module.validate
 
 
 class XLightsInteroperability(unittest.TestCase):
@@ -22,26 +42,29 @@ class XLightsInteroperability(unittest.TestCase):
 const E=require('./web/engine/show-engine.js');
 const input={duration:2.0399773243,bpm:120,beatConfidence:.95,beats:[0,.5,1,1.5,2],
   downbeats:[0,2],sections:[{start:0,end:2.0399773243,energy:.7}],waveform:[.7,.8,.6]};
-const exports=[15,20].map(stepMs=>{
-  const show=E.generate(input,{stepMs,dance:'off'});
+const dense={...input,duration:8,beats:Array.from({length:16},(_,i)=>i*.5),downbeats:[0,2,4,6],
+  sections:[{start:0,end:8,energy:.7}],vocals:{available:true,presence:'detected',source:'mixture-estimate',
+    phrases:[3.163,3.363].map(start=>({start,end:start+.15,confidence:.96,strength:.9,kind:'singing'}))},
+  bassNotes:[1.221,1.771,2.321,2.871,3.421].map(start=>({start,end:start+1.9,confidence:.95,strength:.95,midi:36}))};
+const exports=[15,20].flatMap(stepMs=>[input,dense].map(music=>{
+  const show=E.generate(music,{stepMs,dance:'off',offsetMs:music===dense?173:0});
+  if(music===dense && (show.synchronization.roles.vocals.matched!==2 || show.synchronization.roles.bass.matched!==5))
+    throw Error('Missing adjacent lighting attack before FSEQ export');
   return {stepMs,frameCount:show.frameCount,bytes:Buffer.from(E.fseq(show,'contract.wav')).toString('base64'),
     payloadSha256:require('node:crypto').createHash('sha256').update(show.frames).digest('hex')};
-});
+}));
 process.stdout.write(JSON.stringify({outputs:E.getCapabilities().outputs,exports}));
 """
         cls.data = json.loads(subprocess.check_output(['node', '-e', source], cwd=ROOT, text=True))
-        cls.validate = staticmethod(runpy.run_path(str(REFERENCE / 'commands-official-validator.py'))['validate'])
-        cls.models = {m.attrib['name']: m for m in ET.parse(REFERENCE / 'commands-official-xlights_rgbeffects.xml').findall('./models/model')}
+        cls.validate = staticmethod(official_validator())
+        path = REFERENCE / 'commands-official-xlights_rgbeffects.xml'
+        models = ET.fromstring(checked_reference(path.name, path.read_bytes()))
+        cls.models = {m.attrib['name']: m for m in models.findall('./models/model')}
 
-    def test_official_reference_snapshots_are_pinned(self):
-        # Confirmed against teslamotors/light-show commit
-        # 9f949512146d881b6eb66d042b22ee3f9e115afb on 2026-09-27.
-        expected = {
-            'commands-official-validator.py': '458b5141256c7abc8d3002fd66ab195131d317d384cc42819b75db444c5da027',
-            'commands-official-xlights_rgbeffects.xml': '30760295adba5b859a86fd749eb6269ad6057b48ea92d623e5fdb69512995841',
-        }
-        for name, digest in expected.items():
-            self.assertEqual(hashlib.sha256((REFERENCE / name).read_bytes()).hexdigest(), digest, name)
+    def test_reject_modified_reference_before_loading(self):
+        for name in REFERENCE_DIGESTS:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                checked_reference(name, (REFERENCE / name).read_bytes() + b' ')
 
     def test_every_physical_output_maps_to_named_official_xlights_models(self):
         named = {
@@ -74,7 +97,7 @@ process.stdout.write(JSON.stringify({outputs:E.getCapabilities().outputs,exports
 
     def test_production_fseq_passes_teslas_validator_and_payload_contract(self):
         for sample in self.data['exports']:
-            with self.subTest(stepMs=sample['stepMs']):
+            with self.subTest(stepMs=sample['stepMs'], frames=sample['frameCount']):
                 binary = base64.b64decode(sample['bytes'])
                 validated = self.validate(io.BytesIO(binary))
                 self.assertEqual(validated.frame_count, sample['frameCount'])
@@ -87,6 +110,7 @@ process.stdout.write(JSON.stringify({outputs:E.getCapabilities().outputs,exports
                 self.assertEqual(binary[19:32], bytes(13), 'no compression, sparse ranges, flags or UUID')
                 self.assertEqual(len(binary), offset + 200 * sample['frameCount'])
                 self.assertEqual(hashlib.sha256(binary[offset:]).hexdigest(), sample['payloadSha256'])
+                self.assertEqual(binary[-200:], bytes(200), 'last frame must turn all outputs off')
                 fields = {}
                 cursor = 32
                 while cursor + 4 <= offset:

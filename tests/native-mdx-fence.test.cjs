@@ -25,3 +25,11 @@ test('native MDX reverse-pass failure also fences the whole passage before a WAS
  let calls=0;const first=new Float32Array(4*3072*256),h=await separator(async()=>{calls++;if(calls===1)return first;throw Error('native gone during reverse pass');});
  await assert.rejects(h.run(),error=>error.code==='native-mdx-fallback');assert.equal(calls,2);assert.deepEqual(h.stats,{wasm:0,writes:0,chunks:0});
 });
+
+test('an invalid paired Android result cannot leak into single-pass processing or storage',async()=>{
+ const native=async()=>assert.fail('Unexpected single-pass inference');
+ native.ensemble=async()=>{const output=new Float32Array(4*3072*256);output[output.length-1]=Infinity;return output;};
+ const h=await separator(native);
+ await assert.rejects(h.run(),error=>error.code==='native-mdx-fallback');
+ assert.deepEqual(h.stats,{wasm:0,writes:0,chunks:0});
+});
