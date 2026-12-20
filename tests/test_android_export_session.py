@@ -28,6 +28,15 @@ class AndroidExportSessionTests(unittest.TestCase):
         cleanup = source.split("private void cleanupPartialDestination(", 1)[1].split("private void releaseExportDestinationPermission(", 1)[0]
         self.assertIn("releaseExportDestinationPermission(uri)", cleanup)
 
+    def test_recovery_never_deletes_external_documents_and_success_follows_readback(self):
+        source = (ROOT / "android/src/com/cyberbasslord/lightforge/MainActivity.java").read_text()
+        export = source.split("private void openSavePicker()", 1)[1].split("private void startImport(", 1)[0]
+        self.assertNotIn("deleteDocument(", export)
+        self.assertNotIn("getContentResolver().delete(", export)
+        self.assertIn("getContentResolver().openInputStream(uri)", export)
+        self.assertLess(export.index("PendingExportStore.save("), export.index('event("exported"'))
+        self.assertIn("PendingExportStore.prepare(exports,zip,name,digest.digest())", source)
+
     def test_bridge_rejects_stale_append_without_aborting_current_owner(self):
         source = (ROOT / "android/src/com/cyberbasslord/lightforge/MainActivity.java").read_text()
         append = source.split("public boolean appendExport(", 1)[1].split("public void finishExport(", 1)[0]

@@ -62,6 +62,48 @@ async function captureVisibleScore(page,width){
  await page.locator('#scoreTimeline').screenshot({path:path.join(out,'score-'+width+'.png'),animations:'disabled'});
  return {viewportWidth:width,...dimensions};
 }
+async function checkPlaybackLayout(page){
+ const original=page.viewportSize();
+ await page.emulateMedia({reducedMotion:'reduce'});
+ try{
+  for(const [width,height] of [[915,412],[568,320],[412,915],[320,568]]){
+   await page.setViewportSize({width,height});
+   await page.evaluate(()=>{
+    window.scrollTo({top:0,behavior:'instant'});
+    document.getElementById('audio').currentTime=0;
+    document.getElementById('playShow').click();
+   });
+   for(const expanded of [false,true]){
+    const failures=await page.evaluate(async expanded=>{
+     const audio=document.getElementById('audio');
+     if(expanded)document.getElementById('previewMode').click();
+     await new Promise(requestAnimationFrame);
+     const nav=document.querySelector('.bottom-nav').getBoundingClientRect();
+     const failed=['#carCanvas','#play','#seek','#previewMode'].filter(selector=>{
+      const el=document.querySelector(selector),r=el.getBoundingClientRect();
+      const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+      return !r.width||!r.height||r.top<0||r.bottom>nav.top||r.left<0||r.right>innerWidth||!el.contains(hit);
+     });
+     if(document.querySelector('.preview-card').classList.contains('expanded')!==expanded)failed.push('size');
+     // Check pause in this same frame so a slow software GPU cannot play
+     // through the end of the 64-second recording between driver actions.
+     if(!expanded){
+      if(audio.paused)failed.push('play');
+      document.getElementById('play').click();
+      if(!audio.paused)failed.push('pause');
+     }
+     return failed;
+    },expanded);
+    assert.deepEqual(failures,[],JSON.stringify({width,height,expanded,failures}));
+   }
+   await page.evaluate(()=>document.getElementById('previewMode').click());
+  }
+ }finally{
+  await page.evaluate(()=>{const audio=document.getElementById('audio');audio.pause();audio.currentTime=0;});
+  await page.setViewportSize(original);
+  await page.emulateMedia({reducedMotion:null});
+ }
+}
 function listen(server){
  return new Promise((resolve,reject)=>{
   const failed=error=>{server.off('listening',ready);reject(error);};
@@ -122,6 +164,8 @@ const hashes=()=>Object.fromEntries(sourceNames().map(f=>[f,crypto.createHash('s
   });
   await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>window.LightForgeApp?.state.show&&!LightForgeApp.state.composing,{},{timeout:60000});
   assert.equal(await page.evaluate(()=>LightForgeApp.vehiclePreview.ready),true);
+  await checkPlaybackLayout(page);
+  receipt.checks.push('Play reveals the complete stage, seek bar, pause and size controls in portrait and landscape, including expanded mode.');
   await page.locator('#workspace-review').click();await page.locator('#cueWorkspace').evaluate(e=>e.open=true);
   await page.locator('#musicCueStart').fill('24.137');await page.locator('#musicCueEnd').fill('25.719');await page.locator('#musicCueAction').selectOption('hold');await page.locator('#musicCueLabel').fill('Final voice hold');await page.locator('#saveMusicCue').click();
   await page.waitForFunction(()=>LightForgeApp.state.settings.musicCues.length===1&&!LightForgeApp.state.composing);

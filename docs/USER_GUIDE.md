@@ -91,6 +91,11 @@ completed checkpoints. Matching work can be reused; a damaged or interrupted
 passage is recomputed. The last saved show remains available after cancellation
 or failure. Import/export document pickers still require returning to the app.
 
+**Retrying vocal analysis** means LightForge is switching to its offline
+fallback for singing. During the same run it checks the separated audio and
+reuses it when possible. Leave the analysis running. A damaged file or an
+interrupted process can require separation to run again.
+
 ## Review and correct synchronization
 
 Use the Compose, Music, Outputs and Review workspaces to inspect an arrangement.
@@ -168,6 +173,12 @@ only copy of the saved show.
 Select **Export** beside the player or **Export USB-ready show** in the editor and choose a location in Android's Save dialog.
 The exporter validates FSEQ bytes against the soundtrack, checks movement budgets,
 and verifies ZIP-entry sizes and CRCs before presenting the completed archive.
+
+Wait for confirmation after **Checking the saved ZIP**. LightForge reopens the
+copy and checks it against the prepared archive. If the location blocks
+verification or a save stops early, tap **Save prepared ZIP** and choose a new
+file in **Downloads**. Use the confirmed copy for your car. The earlier
+destination may still contain an incomplete file.
 
 | Path in the exported ZIP | Purpose |
 | --- | --- |

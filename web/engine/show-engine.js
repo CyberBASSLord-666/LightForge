@@ -134,9 +134,20 @@
   }
   function nearestSalienceEvent(events,time,role,windowSeconds){
     if(!finite(time))return null;
+    // The timeline validator guarantees chronological order. Compare deltas
+    // directly so rounding time - radius cannot drop an event on the edge.
+    const radius=windowSeconds+1e-9;
+    let lo=0,hi=events.length;
+    while(lo<hi){
+      const mid=lo+Math.floor((hi-lo)/2);
+      if(time-events[mid].time>radius)lo=mid+1;else hi=mid;
+    }
     const preferred=role==='vocals'?'vocals':role==='bass'?'bass':null;let best=null;
-    for(const event of events){
-      const distance=Math.abs(event.time-time);if(distance>windowSeconds+1e-9||preferred&&event.source!==preferred)continue;
+    for(let i=lo;i<events.length;i++){
+      const event=events[i],delta=event.time-time;
+      if(delta>radius)break;
+      if(preferred&&event.source!==preferred)continue;
+      const distance=Math.abs(delta);
       const candidate={event,distance,preferred:preferred&&event.source===preferred?0:1};
       if(!best||candidate.distance<best.distance-1e-9||Math.abs(candidate.distance-best.distance)<=1e-9&&(candidate.preferred<best.preferred||candidate.preferred===best.preferred&&(candidate.event.score>best.event.score+1e-9||Math.abs(candidate.event.score-best.event.score)<=1e-9&&(candidate.event.time<best.event.time-1e-9||Math.abs(candidate.event.time-best.event.time)<=1e-9&&candidate.event.id<best.event.id))))best=candidate;
     }
@@ -428,7 +439,9 @@
       const seed=finite(o.seed)?o.seed>>>0:sceneSeed(s.seed,key),variant=Math.floor(random(seed)()*6);
       return {style:['festival','cinematic','pulse'].includes(o.style)?o.style:s.style,intensity:finite(o.intensity)?clamp(o.intensity,0,1):s.intensity,variant,seed,locked:finite(o.seed),motifGroup:key};
     });
-    const semantic=matchingSemanticSalience(music);
+    // Only the opt-in planner needs this early validation. Annotation below
+    // obtains its own validated copy, isolated from optional planner callbacks.
+    const semantic=s.semanticChoreography?matchingSemanticSalience(music):null;
     let semanticStrategy=null;
     if(s.semanticChoreography&&semantic&&SEMANTIC_CHOREOGRAPHY&&typeof SEMANTIC_CHOREOGRAPHY.create==='function'){
       // A module defect must not turn optional semantic planning into a

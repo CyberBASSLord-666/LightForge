@@ -67,13 +67,31 @@ function playbackLabel(){
  $('playShow').querySelector('path').setAttribute('d',playing?'M6 4h4v16H6zM14 4h4v16h-4z':'M7 4v16l13-8Z');
 }
 for(const event of ['play','pause','ended','emptied'])audio.addEventListener(event,playbackLabel);
+const card=document.querySelector('.preview-card'),player=card.querySelector('.player-controls');
+const navigation=document.querySelector('.bottom-nav');
+function revealPlayback(animate){
+ if(!card.getClientRects().length)return;
+ const bounds=card.getBoundingClientRect(),nav=navigation.getBoundingClientRect();
+ // On wide screens the same navigation bar sits above the preview.
+ const bottom=nav.top>innerHeight/2?nav.top:innerHeight;
+ const top=nav.top>innerHeight/2?0:nav.bottom;
+ if(bounds.top>=top&&player.getBoundingClientRect().bottom<=bottom)return;
+ card.scrollIntoView?.({block:'start',behavior:animate&&!matchMedia('(prefers-reduced-motion: reduce)').matches?'smooth':'instant'});
+}
 $('playShow').onclick=()=>{
  if($('playShow').hidden||$('playShow').disabled||!app.currentShowMatches())return;
+ const starting=audio.paused;
  $('play').click();
- if(!matchMedia('(min-width: 761px)').matches){
-  document.querySelector('.preview-card').scrollIntoView?.({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});
- }
+ if(starting)revealPlayback(true);
 };
+$('previewMode').addEventListener('click',()=>revealPlayback(false));
+// Keep the transport reachable on rotation without pulling a user out of an editor.
+const landscape=matchMedia('(orientation: landscape)');
+landscape.addEventListener?.('change',()=>{
+ if(audio.paused||!card.getClientRects().length)return;
+ const stage=card.querySelector('.car-stage').getBoundingClientRect();
+ if(stage.bottom>0&&stage.top<innerHeight)revealPlayback(false);
+});
 function draw(){pending=false;const music=app.state.music;timeline.hidden=!music;if(!music||!ctx)return;
  const duration=app.state.project?.duration||music.duration||1,time=Math.min(duration,audio.currentTime||0),width=Math.max(1,canvas.clientWidth),height=154,dpr=Math.min(2,devicePixelRatio||1);
  if(canvas.width!==Math.round(width*dpr)){canvas.width=Math.round(width*dpr);canvas.height=height*dpr;}

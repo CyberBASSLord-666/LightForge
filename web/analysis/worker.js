@@ -53,6 +53,33 @@ function identicalStudioRepair({meta,model},{stemCache,separation}){
    return before&&after&&before.bytes===after.bytes&&before.sha256===after.sha256;
   });
 }
+// The retry is allowed to consume a completed separator, never a native
+// classifier, note passage or whole-result checkpoint. Check the donor before
+// opening the retry store, even on a downstream cache hit. fullVoice verifies
+// both half-rate stems and the full-rate voice in this new worker.
+async function verifyVoiceRetry(options,result,telemetry,quality){
+ const source=options.voiceRetrySource,meta=result?.stemCache,model=result?.separation;
+ report(.82,'Retrying vocal analysis','Checking the saved separation before retrying singing');
+ try{
+  if(meta?.version!==2||meta.key!==options.cacheKey||meta.sourceId!==source.sourceId||
+     meta.sampleRate!==22050||!Number.isSafeInteger(meta.fullSamples)||meta.fullSamples<44100||
+     meta.duration!==meta.fullSamples/44100||meta.samples!==Math.ceil(meta.fullSamples/2)||
+     options.supportsNativeGame||!model?.sourceSeparated||model.sampleRate!==44100)throw Error('Invalid separated audio.');
+  const studio=quality==='precision';
+  const manifest=await(await fetch(studio?'models/deux/manifest.json':'models/separator-mdx-model.json')).json();
+  if(model.modelId!==manifest.id||model.modelSha256!==(studio?manifest.checkpointSHA256:manifest.sha256))
+   throw Error('Separation model changed.');
+  const donor=await LightForgeAnalysisStore.open(source.workId,{sourceId:source.sourceId,readOnly:true,resourceDiagnostics:telemetry.resource});
+  await LightForgeStemCache.fullVoice(meta,telemetry,options.androidThreads===8);
+  const saved=await donor?.read('separation');
+  if(!saved||JSON.stringify(saved.stemCache)!==JSON.stringify(meta)||JSON.stringify(saved.separation)!==JSON.stringify(model))
+   throw Error('Separation checkpoint changed.');
+ }catch(error){
+  if(error?.name==='AbortError'||error?.code==='analysis-cache-stale')throw error;
+  throw Object.assign(Error('Rebuilding unverified separation for the vocal retry.'),{code:'voice-retry-unavailable'});
+ }
+ report(.82,'Retrying vocal analysis','Reusing '+model.chunks+' separated '+(model.chunks===1?'passage':'passages')+' and retrying singing on this device');
+}
 function safeValidation(api,value,context){
  // Checkpoints are persisted independently from the worker script. Treat a
  // validator exception as corrupt/stale evidence so analysis can rebuild.
@@ -469,6 +496,7 @@ self.onmessage=async e=>{
  if(!['rhythm','separation','voice','bass','recurrence'].includes(stage))throw Error('Invalid music analysis stage.');
  const cacheKey=options.cacheKey,quality=options.analysisQuality==='balanced'?'balanced':'precision';
  const telemetry=createTelemetry(stage,{quality});
+ if(stage==='voice'&&options.voiceRetrySource)await verifyVoiceRetry(options,e.data.value,telemetry,quality);
  const storeOpen=telemetry.begin('store.open');
  const studio=quality==='precision'&&typeof options.studioWorkId==='string'&&/^[a-f0-9]{64}$/.test(options.studioWorkId)?options.studioWorkId:null;
  const shared=studio&&(stage==='separation'||stage==='voice');

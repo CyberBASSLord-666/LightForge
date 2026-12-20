@@ -26,6 +26,37 @@ test('cockpit navigation preserves real transactional cue editing and project ch
   const player=d.getElementById('play'),originalPlay=player.onclick;
   let toggles=0;player.onclick=()=>{toggles++};playShow.click();player.onclick=originalPlay;
   assert.equal(toggles,1);
+  // A closed lamp grid shouldn't churn DOM nodes. Its visible summary clock
+  // still moves, and opening it while paused must show the last rendered state.
+  const grid=d.getElementById('lampMonitor'),monitor=grid.closest('details');
+  const observer=new w.MutationObserver(()=>{});
+  observer.observe(grid,{subtree:true,attributes:true,childList:true,characterData:true});
+  assert.equal(monitor.open,false);
+  for(let i=0;i<100;i++)app.renderFrame(i/50);
+  assert.equal(observer.takeRecords().length,0);
+  const readAt=t=>{
+   const data=w.ShowEngine.stateAt(app.state.show,t);
+   assert.match(d.getElementById('frameCounter').textContent,new RegExp('Frame '+data.frame+' '));
+   monitor.open=true;monitor.dispatchEvent(new w.Event('toggle'));
+   for(const cell of grid.children){
+    const rgb=cell.dataset.rgb;
+    const bytes=rgb===undefined?null:data.interior[Number(rgb)];
+    const level=bytes?Math.max(...bytes)/255:Math.max(...cell.dataset.channels.split(',').map(c=>data.lights[Number(c)-1]||0));
+    assert.equal(Number(cell.dataset.level),level);
+    assert.equal(cell.classList.contains('lit'),level>.005);
+    const value=bytes?'#'+bytes.map(x=>x.toString(16).padStart(2,'0')).join('').toUpperCase():Math.round(level*100)+'%';
+    assert.equal(cell.querySelector('b').textContent,value);
+   }
+  };
+  readAt(99/50);
+  assert.ok(observer.takeRecords().length>0);
+  app.renderFrame(99/50);
+  assert.equal(observer.takeRecords().length,0);
+  monitor.open=false;
+  app.renderFrame(5.17);
+  assert.equal(observer.takeRecords().length,0);
+  readAt(5.17);
+  observer.disconnect();monitor.open=false;
   d.getElementById('workspace-review').click();assert.equal(d.getElementById('panel-review').hidden,false);assert.equal(d.getElementById('panel-compose').hidden,true);
   const audio=d.querySelector('audio');Object.defineProperty(audio,'duration',{value:Infinity,configurable:true});audio.onloadedmetadata();assert.equal(d.getElementById('totalTime').textContent,'0:12');assert.equal(d.getElementById('seek').max,'12');
   assert.equal(app.state.show.version,require('../web/version.js').name);assert.equal(d.getElementById('precisionStudio').hidden,false);

@@ -176,18 +176,19 @@ test('aborting native acceleration cancels its operation and retains all complet
  await assert.rejects(h.analyze('/song.wav',{analysisIdentity:key,nativeRuntimeProfile:'native-deux-test-v1',nativePredict:(start,signal)=>{nativeSignal=signal;setImmediate(()=>controller.abort());return new Promise(()=>{});}},()=>{},controller.signal),e=>e.name==='AbortError');assert.equal(nativeSignal.aborted,true);assert.deepEqual(h.discarded,[]);assert.deepEqual(h.stageStarts,['rhythm','separation']);
 });
 function gameHarness(){
- const records=new Map(),runs={encoder:0,loaded:0},manifest={id:'game-large-test'};
+ const records=new Map(),runs={encoder:0,loaded:0,graphs:[]},manifest={id:'game-large-test'};
  class Tensor{constructor(type,data,dims){Object.assign(this,{type,data,dims});}dispose(){}}
  const f=(...v)=>new Tensor('float32',Float32Array.from(v),[1,v.length]),mask=()=>new Tensor('bool',Uint8Array.of(1),[1,1]);
- const ort={Tensor,InferenceSession:{create:async url=>{runs.loaded++;const name=path.basename(new URL(url).pathname,'.onnx');return {release:async()=>{},run:async feed=>{
-  if(name==='encoder'){runs.encoder++;return {maskT:mask(),x_seg:f(1),x_est:f(1)};}
+ const ort={Tensor,InferenceSession:{create:async(url,options)=>{assert.deepEqual(Array.from(options.executionProviders),['wasm']);runs.loaded++;const name=path.basename(new URL(url).pathname,'.onnx');return {release:async()=>{},run:async feed=>{
+  runs.graphs.push(name);
+  if(name==='encoder'){runs.encoder++;runs.waveform=feed.waveform.data;return {maskT:mask(),x_seg:f(1),x_est:f(1)};}
   if(name==='dur2bd'||name==='segmenter')return {boundaries:f(1)};
   if(name==='bd2dur')return {durations:f(.5),maskN:mask()};
   if(name==='estimator')return {scores:f(60),presence:mask()};throw Error(name);
  }}}}};
  const context=vm.createContext({URL,Float32Array,BigInt64Array,console,fetch:async()=>({json:async()=>manifest})});context.self=context;vm.runInContext(source('game.js'),context);
  const checkpoint={read:async key=>records.get(key)||null,write:async(key,value)=>records.set(key,structuredClone(value))};
- return {records,runs,checkpoint,create:()=>context.LightForgeGAME.create({ort,baseUrl:'https://app.test/',checkpoint})};
+ return {ort,records,runs,checkpoint,create:()=>context.LightForgeGAME.create({ort,baseUrl:'https://app.test/',checkpoint})};
 }
 test('GAME resumes completed passages with identical note boundaries and without rereading or reloading cached inference',async()=>{
  const h=gameHarness(),rate=44100,total=rate*25+1,reads=[];const read=async(first,count)=>{reads.push(first);return new Float32Array(count).fill(.1);};
@@ -374,6 +375,123 @@ test('shared Studio restores only checksummed stems with the correct opaque sour
   assert.equal(h.messages.at(-1).restored,match);
   assert.equal(h.created,match?0:1);
  }
+});
+
+// Run the replacement voice worker with real OPFS records and WAV integrity
+// checks. Supply a mock GAME runtime to exercise inference on a non-silent stem.
+async function lateVoiceFailure({balanced=false,epoch=null,damage,controller,game}={}){
+ const {disk,store,stems}=loadStore(),events=[],progress=[],samples=44101;
+ const vocals=new Float32Array(samples);
+ if(game)for(let i=0;i<samples;i++)vocals[i]=.25*Math.sin(2*Math.PI*261.63*i/44100);
+ const manifest=require('../web/analysis/models/'+(balanced?'separator-mdx-model.json':'deux/manifest.json'));
+ const config=require('../web/analysis/models/features.json');
+ const separatorProfile=balanced?'native-mdx-test':'native-deux-test';
+ const separator=async()=>assert.fail('second native separation request');
+ separator.release=async()=>events.push('separator released');
+ const nativeGame=async()=>assert.fail('native singing was already fenced');
+ nativeGame.release=async()=>events.push('singing released');
+ let donor,record;
+ async function run(worker,message){
+  const {stage,options:o,value}=message;
+  if(stage==='separation'&&o.supportsNativeGame){
+   const sourceId=o.studioWorkId||o.projectId;
+   donor=await store.open(o.studioWorkId||o.workId,{sourceId});
+   const writer=await stems.create(o.cacheKey,samples,config,sourceId);
+   await writer.append({sampleRate:44100,startSample:0,vocals,accompaniment:new Float32Array(samples)});
+   const separation={modelId:manifest.id,modelSha256:manifest.sha256||manifest.checkpointSHA256,sampleRate:44100,
+    chunks:1,sourceSeparated:true,runtime:'onnxruntime-android-cpu',nativeModelPasses:2};
+   record={separation,stemCache:await writer.finish()};
+   await donor.write('separation',record);
+   return worker.emit({type:'result',value:{...value,...record},seconds:12});
+  }
+  if(stage==='voice'&&o.supportsNativeGame){
+   await donor.invalidate(['voice','game','bass','vocal-semantics','recurrence']);
+   worker.emit({type:'progress',value:{progress:.96}});
+   return worker.emit({type:'error',code:'native-game-fallback'});
+  }
+  if(stage==='voice'&&o.voiceRetrySource){
+   events.push('retry');
+   const {context}=loadStore(disk);
+   Object.assign(context,{URL,performance,location:{href:'https://app.test/analysis/worker.js'},importScripts(){},
+    fetch:async path=>({json:async()=>JSON.parse(source(String(path).replace('https://app.test/analysis/','')))}),
+    LightForgeVocals:{analyze:async()=>({classifier:[],model:{id:'test'}})},
+    LightForgeVocalDetail:{Extractor:class{push(){}finish(){return {phrases:game?[{kind:'singing',start:0,end:1,confidence:.9}]:[],envelope:[.8],accents:[],pitchContour:{midi:[]}};}}},
+    ort:{env:{wasm:{}},...game?.ort},postMessage:data=>worker.emit(structuredClone(data))});
+   for(const name of ['wav-reader.js','game.js','worker.js'])vm.runInContext(source(name),context);
+   return context.onmessage({data:message});
+  }
+  worker.finish();
+ }
+ const h=analyzerHarness({behavior:(worker,m)=>run(worker,m).catch(error=>worker.emit({type:'error',message:error.stack}))});
+ h.context.LightForgeAnalysisStore=store;
+ const options={analysisIdentity:key,studioPcmSha256:other,projectId:'song',analysisQuality:balanced?'balanced':'precision',
+  nativeGame,[balanced?'nativeMdx':'nativePredict']:separator,nativeRuntimeProfile:separatorProfile+'+native-game-test',
+  analysisRefreshEpoch:epoch,recurrenceAnalysis:true,voiceRetrySource:{workId:'forged'},
+  onNativeFallback:async()=>{events.push('persist');await damage?.({record,donor,disk});return true;}};
+ const music=await h.analyze('/song.wav',options,p=>progress.push(p),controller?.signal);
+ return {h,music,record,events,progress,separatorProfile,store,vocals};
+}
+test('late native singing fallback reuses verified separation with a distinct retry namespace in Studio and Balanced',async()=>{
+ for(const mode of [{},{balanced:true},{epoch:'47e111a1-b82b-4229-b337-c9abb2ad69bc'}]){
+  const {h,music,record,events,progress,separatorProfile}=await lateVoiceFailure(mode);
+  assert.deepEqual(h.stageStarts,['rhythm','separation','voice','voice','bass','recurrence']);
+  assert.deepEqual(events,['separator released','singing released','persist','retry']);
+  assert.equal(h.maxActive,1);
+  const original=h.workers[1].request.options,retry=h.workers[3].request.options;
+  assert.equal(original.voiceRetrySource,undefined);
+  assert.equal(retry.voiceRetrySource.workId,original.studioWorkId||original.workId);
+  assert.equal(retry.voiceRetrySource.sourceId,original.studioWorkId||'song');
+  assert.notEqual(retry.workId,original.workId);
+  assert.notEqual(retry.workId,music.engine.cacheIdentity.workId);
+  for(const worker of h.workers.slice(3)){
+   const o=worker.request.options;
+   assert.equal(o.workId,retry.workId);
+   assert.ok(!o.supportsNativeGame&&!o.supportsNativeDeux&&!o.supportsNativeMdx&&!o.studioWorkId);
+  }
+  assert.ok(progress.some(p=>p.detail?.includes('Reusing 1 separated passage')));
+  assert.ok(progress.some(p=>p.detail?.includes('Vocal retry')&&p.progress>.96&&p.progress<.985));
+  assert.ok(progress.every((p,i)=>!i||progress[i-1].progress<=p.progress));
+  assert.equal(music.engine.stages.separation.seconds,12);
+  assert.equal(music.engine.nativeFallback.reusedSeparation,true);
+  assert.equal(music.engine.nativeFallback.voiceExecution,'wasm-v1');
+  assert.equal(music.engine.cacheIdentity.execution,mode.balanced?'native-mdx-v1':'native-deux-v1');
+  assert.equal(music.engine.cacheIdentity.nativeRuntimeProfile,separatorProfile);
+  assert.equal(music.engine.cacheIdentity.refreshEpoch,mode.epoch||null);
+  assert.deepEqual(music.stemCache,structuredClone(record.stemCache));
+  assert.equal(music.vocals.transcription.runtime,undefined);
+ }
+});
+test('non-silent vocal retry runs all WASM graphs on the separated stem and saves its notes without separating twice',async()=>{
+ const game=gameHarness(),{h,music,store,vocals}=await lateVoiceFailure({game});
+ assert.deepEqual(h.stageStarts,['rhythm','separation','voice','voice','bass','recurrence']);
+ assert.equal(game.runs.loaded,5);
+ assert.deepEqual(game.runs.graphs,['encoder','dur2bd',...Array(8).fill('segmenter'),'bd2dur','estimator']);
+ assert.deepEqual(game.runs.waveform,vocals);
+ const {workId,projectId}=h.workers[3].request.options;
+ const retry=await store.open(workId,{sourceId:projectId});
+ const passage=await retry.read('game-0-0'),saved=await retry.read('voice');
+ assert.deepEqual(structuredClone(passage.notes),[{start:0,end:.5,midi:60}]);
+ assert.equal(passage.execution,undefined);
+ assert.deepEqual(structuredClone(saved.vocals),music.vocals);
+ assert.deepEqual(music.vocals.notes.map(({start,end,midi})=>({start,end,midi})),[{start:0,end:.5,midi:60}]);
+ assert.equal(music.vocals.transcription.runtime,undefined);
+});
+test('damaged, replaced or fenced separation falls back once without using old native work',async()=>{
+ for(const damage of [
+  async({disk,record})=>{(await disk.file('lightforge-stems-v1',record.stemCache.key,'voice-full.wav')).data[50]^=1;},
+  async({donor})=>donor.invalidate(['separation']),
+  async({donor,record})=>donor.write('separation',{...record,stemCache:{...record.stemCache,createdAt:0}})
+ ]){
+  const {h,music,events}=await lateVoiceFailure({damage});
+  assert.deepEqual(h.stageStarts,['rhythm','separation','voice','voice','rhythm','separation','voice','bass','recurrence']);
+  assert.equal(events.filter(s=>s==='persist').length,1);
+  assert.equal(music.engine.cacheIdentity.execution,'wasm-v1');
+  assert.equal(music.engine.nativeFallback.reusedSeparation,undefined);
+ }
+});
+test('cancellation during singing fallback persistence prevents opening another worker',async()=>{
+ const controller=new AbortController();
+ await assert.rejects(lateVoiceFailure({controller,damage:()=>controller.abort()}),error=>error.name==='AbortError');
 });
 
 async function repairStudio({edit=()=>{},corruptVoice=false,afterCommit,interrupt=false,native=true}={}){

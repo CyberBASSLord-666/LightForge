@@ -6,6 +6,21 @@ A source version or an entry here does not itself establish publication. The
 [pre-cleanup changelog](https://github.com/CyberBASSLord-666/LightForge/blob/07511f5544b688c657773dce8a29d8d31ba68cb1/CHANGELOG.md)
 retains detailed historical development notes and their original limitations.
 
+## Unreleased
+
+- When Android's singing model fails after separation, the same analysis can
+  reuse the separated audio after checking the source, model, active checkpoint
+  and all three audio files. Damaged results trigger a full retry.
+- Android reopens each saved ZIP and compares its size and SHA-256 checksum
+  before confirming the export. If verification fails, the prepared ZIP stays
+  available. Recovery leaves files in the selected destination untouched.
+- Play show brings the car and transport controls into view. Short landscape
+  screens place the controls beside the car. The closed lamp grid stops
+  updating until reopened, while its frame counter continues to advance.
+- Musical accent matching searches a bounded interval of the ordered event
+  timeline. The [comparison script](research/benchmark-salience-lookup.cjs)
+  checks individual matches and the resulting FSEQ bytes against 2.4.4.
+
 ## 2.4.4 — separation, timing and guided setup
 
 **One-time fresh install required.** The Android package name stays the same

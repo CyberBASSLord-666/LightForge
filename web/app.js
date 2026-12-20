@@ -821,13 +821,64 @@ vehiclePreview.setStateSource?.(()=>{
  try{data=state.show?ShowEngine.stateAt(state.show,time):null;}catch(error){text($('previewBadge'),'PREVIEW UNAVAILABLE');}
  return {data,time,clock:'media-current-time'};
 });
-const monitorGroups=VehicleProfile.outputs.filter(o=>o.available&&o.kind==='light').map(o=>[o.name,o.channels]);
-for(const [name,channels] of monitorGroups){const cell=document.createElement('span');cell.className='lamp-cell';cell.dataset.channels=channels.join(',');const dot=document.createElement('i'),label=document.createElement('span'),value=document.createElement('b');text(label,name);text(value,'0%');cell.append(dot,label,value);$('lampMonitor').appendChild(cell);}
-const rgbLabels=['Display','R rear cabin','R front cabin','Dashboard','L front cabin','L rear cabin'];for(let i=0;i<rgbLabels.length;i++){const cell=document.createElement('span');cell.className='lamp-cell';cell.dataset.rgb=i;const dot=document.createElement('i'),label=document.createElement('span'),value=document.createElement('b');text(label,rgbLabels[i]);text(value,'#000000');cell.append(dot,label,value);$('lampMonitor').appendChild(cell);}
-let renderedTime=NaN,renderedShow=null;
-function updateOutputMonitor(data){text($('frameCounter'),data?`Frame ${data.frame.toLocaleString()} · ${state.soloPreview?.show.stepMs||state.show?.stepMs||20} ms`:'Frame —');const lights=data?.lights||[];for(const el of $('lampMonitor').children){if(el.dataset.rgb!==undefined){const rgb=data?.interior?.[Number(el.dataset.rgb)]||[0,0,0],level=Math.max(...rgb)/255,hex='#'+rgb.map(x=>Math.round(x).toString(16).padStart(2,'0')).join('');el.style.setProperty('--level',level);el.classList.toggle('lit',level>.005);el.querySelector('i').style.background=hex;text(el.querySelector('b'),hex.toUpperCase());el.dataset.level=String(level);continue;}const channels=el.dataset.channels.split(',').map(Number),level=Math.max(...channels.map(ch=>lights[ch-1]||0));el.style.setProperty('--level',level);el.classList.toggle('lit',level>.005);text(el.querySelector('b'),Math.round(level*100)+'%');el.dataset.level=String(level);}}
-function renderFrame(time){if(state.soloPreview){const solo=state.soloPreview,t=solo.offset+(performance.now()-solo.started)/1000;if(t>=solo.duration){stopInspection();return;}const data=ShowEngine.stateAt(solo.show,t);vehiclePreview.render(data,t);updateOutputMonitor(data);updateMovementLabels(data.closures||[]);text($('sectionLabel'),'Inspecting · '+solo.name);text($('previewBadge'),'INSPECTION · PREVIEW ONLY');return;}renderedTime=time;renderedShow=state.show;let data=null;try{data=state.show?ShowEngine.stateAt(state.show,time):null;}catch(e){text($('previewBadge'),'PREVIEW UNAVAILABLE');}vehiclePreview.render(data,time);updateOutputMonitor(data);if(data){const sections=state.show.sections||[],si=sections.findIndex(s=>time>=s.start&&time<s.end);if(si!==lastSection){lastSection=si;document.querySelectorAll('.section-item').forEach(el=>el.classList.toggle('current',Number(el.dataset.section)===si));}text($('sectionLabel'),data.section?.label||'Your light show');updateMovementLabels(data.closures||[]);}else{text($('sectionLabel'),'Ready when you are');document.querySelectorAll('#movementStrip b').forEach(b=>{text(b,'—');b.classList.remove('active');});}text($('currentTime'),formatTime(time));$('seek').value=time;}
-function updateMovementLabels(closures){const groups=[[37,38,39,40],[35,36],[41],[46]];document.querySelectorAll('#movementStrip b').forEach((b,i)=>{const items=closures.filter(c=>groups[i].includes(c.channel)),moving=items.filter(c=>c.moving),dancing=items.filter(c=>c.dancing);let label=items.some(c=>c.rainbow)?'Rainbow':dancing.length?(i===0?dancing.length+' dancing':'Dancing'):moving.some(c=>c.motion==='opening')?(i===1?'Unfolding':'Opening'):moving.some(c=>c.motion==='closing')?(i===1?'Folding':'Closing'):items.some(c=>c.motion==='stopped')?'Stopped':items.length?items.every(c=>(c.openFraction??c.estimatedPosition)<.02)?(i===1?'Folded':'Closed'):items.every(c=>(c.openFraction??c.estimatedPosition)>.98)?(i===1?'Unfolded':'Open'):'Part open':'—';text(b,label);b.classList.toggle('active',moving.length>0||dancing.length>0);});}
+const lampMonitor=$('lampMonitor'),monitorPanel=lampMonitor.closest('details'),frameCounter=$('frameCounter');
+const monitorCells=[];
+function addMonitorCell(name,channels,rgb){
+ const cell=document.createElement('span'),dot=document.createElement('i'),label=document.createElement('span'),value=document.createElement('b');
+ cell.className='lamp-cell';
+ if(channels)cell.dataset.channels=channels.join(',');
+ else cell.dataset.rgb=rgb;
+ text(label,name);text(value,channels?'0%':'#000000');
+ cell.append(dot,label,value);lampMonitor.appendChild(cell);
+ monitorCells.push({cell,dot,value,channels,rgb,level:null,color:null});
+}
+for(const output of VehicleProfile.outputs){
+ if(output.available&&output.kind==='light')addMonitorCell(output.name,output.channels);
+}
+['Display','R rear cabin','R front cabin','Dashboard','L front cabin','L rear cabin']
+ .forEach((name,index)=>addMonitorCell(name,null,index));
+let renderedTime=NaN,renderedShow=null,monitorData=null,monitorFrame=null,monitorStep=null;
+function paintMonitorCells(){
+ if(!monitorPanel.open)return;
+ const lights=monitorData?.lights;
+ for(const item of monitorCells){
+  const {cell,dot,value,channels,rgb}=item;
+  let level=0;
+  if(channels){
+   for(const ch of channels)level=Math.max(level,lights?.[ch-1]||0);
+   if(level===item.level)continue;
+   const label=Math.round(level*100)+'%';
+   if(value.textContent!==label)text(value,label);
+  }else{
+   const [r,g,b]=monitorData?.interior?.[rgb]||[0,0,0];
+   const color=(r<<16)|(g<<8)|b;
+   if(color===item.color)continue;
+   item.color=color;
+   const hex='#'+color.toString(16).padStart(6,'0').toUpperCase();
+   dot.style.background=hex;text(value,hex);
+   level=Math.max(r,g,b)/255;
+   if(level===item.level)continue;
+  }
+  item.level=level;
+  cell.style.setProperty('--level',level);
+  cell.classList.toggle('lit',level>.005);
+  cell.dataset.level=String(level);
+ }
+}
+// Keep the summary clock live. Reopening must also work after a paused seek
+// or project switch, when the renderer may have no more frames to deliver.
+monitorPanel.addEventListener('toggle',paintMonitorCells);
+function updateOutputMonitor(data){
+ monitorData=data;
+ const frame=data?.frame,step=state.soloPreview?.show.stepMs||state.show?.stepMs||20;
+ if(frame!==monitorFrame||step!==monitorStep){
+  monitorFrame=frame;monitorStep=step;
+  text(frameCounter,data?`Frame ${frame.toLocaleString()} · ${step} ms`:'Frame —');
+ }
+ paintMonitorCells();
+}
+function renderFrame(time){if(state.soloPreview){const solo=state.soloPreview,t=solo.offset+(performance.now()-solo.started)/1000;if(t>=solo.duration){stopInspection();return;}const data=ShowEngine.stateAt(solo.show,t);vehiclePreview.render(data,t);updateOutputMonitor(data);updateMovementLabels(data.closures||[]);text($('sectionLabel'),'Inspecting · '+solo.name);text($('previewBadge'),'INSPECTION · PREVIEW ONLY');return;}renderedTime=time;renderedShow=state.show;let data=null;try{data=state.show?ShowEngine.stateAt(state.show,time):null;}catch(e){text($('previewBadge'),'PREVIEW UNAVAILABLE');}vehiclePreview.render(data,time);updateOutputMonitor(data);if(data){const sections=state.show.sections||[],si=sections.findIndex(s=>time>=s.start&&time<s.end);if(si!==lastSection){lastSection=si;document.querySelectorAll('.section-item').forEach(el=>el.classList.toggle('current',Number(el.dataset.section)===si));}const sectionLabel=data.section?.label||'Your light show';if($('sectionLabel').textContent!==sectionLabel)text($('sectionLabel'),sectionLabel);updateMovementLabels(data.closures||[]);}else{text($('sectionLabel'),'Ready when you are');document.querySelectorAll('#movementStrip b').forEach(b=>{text(b,'—');b.classList.remove('active');});}const currentTime=formatTime(time);if($('currentTime').textContent!==currentTime)text($('currentTime'),currentTime);$('seek').value=time;}
+function updateMovementLabels(closures){const groups=[[37,38,39,40],[35,36],[41],[46]];document.querySelectorAll('#movementStrip b').forEach((b,i)=>{const items=closures.filter(c=>groups[i].includes(c.channel)),moving=items.filter(c=>c.moving),dancing=items.filter(c=>c.dancing);let label=items.some(c=>c.rainbow)?'Rainbow':dancing.length?(i===0?dancing.length+' dancing':'Dancing'):moving.some(c=>c.motion==='opening')?(i===1?'Unfolding':'Opening'):moving.some(c=>c.motion==='closing')?(i===1?'Folding':'Closing'):items.some(c=>c.motion==='stopped')?'Stopped':items.length?items.every(c=>(c.openFraction??c.estimatedPosition)<.02)?(i===1?'Folded':'Closed'):items.every(c=>(c.openFraction??c.estimatedPosition)>.98)?(i===1?'Unfolded':'Open'):'Part open':'—';if(b.textContent!==label)text(b,label);b.classList.toggle('active',moving.length>0||dancing.length>0);});}
 function drawWave(){const can=canvasSize($('waveCanvas'));if(!can)return;const {ctx,w,h,ratio}=can;ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,w,h);const waveform=state.music?.waveform||[],duration=state.project?.duration||1,time=audio.currentTime||0,playX=w*Math.min(1,time/duration);const sections=state.music?.sections||[];for(let i=0;i<sections.length;i++){const s=sections[i];ctx.fillStyle=i%2?'#192d3c66':'#0a192822';ctx.fillRect(w*s.start/duration,0,w*(s.end-s.start)/duration,h);}const bars=Math.floor(w/3);for(let i=0;i<bars;i++){let amp=waveform.length?(waveform[Math.floor(i/bars*waveform.length)]||0):.13;const height=Math.max(2,Math.pow(Math.abs(amp),.7)*(h-6));ctx.fillStyle=i/bars*w<=playX?'#70e6ff':'#8374ce';rounded(ctx,i*3,(h-height)/2,1.7,height,.8);ctx.fill();}ctx.fillStyle='#f4f8ff';ctx.fillRect(Math.max(0,playX-1),0,1.5,h);}
 function tick(ts){frameRequest=0;if(previewPaused||document.hidden)return;if(ts-lastDraw>=15&&state.view==='studio'&&state.project){const time=audio.currentTime||0;if(state.soloPreview||time!==renderedTime||state.show!==renderedShow){lastDraw=ts;renderFrame(time);drawWave();}}frameRequest=requestAnimationFrame(tick);}
 function togglePlay(){stopInspection();if(!state.project)return;if(audio.paused)audio.play().catch(e=>toast('Audio playback could not start: '+e.message,true));else audio.pause();}

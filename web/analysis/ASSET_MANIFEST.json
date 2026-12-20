@@ -4,8 +4,8 @@
     "sha256": "eadf8ab99ca8f0e37d2f575f0dbef4bafe09f0b5b4fd8d242687b66b5276b9ba"
   },
   "analyzer.js": {
-    "bytes": 31490,
-    "sha256": "02cc4a1752e6aa4fc02b471ff767dbd917e47d00170baa0d7b820186bfb962c5"
+    "bytes": 35081,
+    "sha256": "33065d5e9b0b18fed47d44cd78492cc7c0a42571aafb9a061c142c826f387305"
   },
   "bass-notes.js": {
     "bytes": 20479,
@@ -340,7 +340,7 @@
     "sha256": "7952754fede620a2ed200f4ceac26bd725af46ceeaf7edd678dd33a041af0b58"
   },
   "worker.js": {
-    "bytes": 66072,
-    "sha256": "a8d03425572d98c9e4c1ee9ca0bdddbff8c463ff0d3f908d515513f83bb42430"
+    "bytes": 68272,
+    "sha256": "837a501f0c5a5920c96f31825a85c732bdd7d9140fa964cdb2305ad4b94f7888"
   }
 }

@@ -104,6 +104,34 @@ async function studioWorkIdentity(options,identity,windowScope=false){
   return null;
  }
 }
+// A GAME failure happens after separation has committed. Only this live
+// invocation may hand its upstream result to a replacement voice worker.
+// The completed analysis describes the separator actually used, while the
+// downstream checkpoint namespace also binds the precise stem generation.
+async function voiceRetryPlan(options,producer,studioWorkId,cacheKey,value,signal){
+ const store=scope.LightForgeAnalysisStore,meta=value?.stemCache,model=value?.separation;
+ const sourceId=studioWorkId||options.projectId||'';
+ if(!producer.persistent||!producer.verified||typeof store.contentAddress!=='function'||
+    meta?.version!==2||meta.key!==cacheKey||meta.sourceId!==sourceId||
+    !model?.sourceSeparated||!model.modelId||!HEX_256.test(model.modelSha256)||
+    !Number.isSafeInteger(model.chunks)||model.chunks<1)return null;
+ const {hasNative,hasMdx}=nativeCapabilities(options);
+ const nativeSeparator=hasNative||(hasMdx&&model.nativeModelPasses>0);
+ if(model.runtime!==(nativeSeparator?'onnxruntime-android-cpu':'onnxruntime-web-wasm'))return null;
+ try{
+  const nativeRuntimeProfile=hasNative||hasMdx?producer.nativeRuntimeProfile.split('+')[0]:undefined;
+  const identity=await analysisCacheIdentity({...options,nativeGame:undefined,nativeRuntimeProfile},signal,producer.refreshEpoch);
+  if(!identity.persistent||identity.assetFingerprint!==producer.assetFingerprint)return null;
+  const workId=await store.contentAddress('wasm-voice-retry',{
+   version:1,producer:producer.workId,consumer:identity.workId,stemCache:meta,model:model.modelSha256
+  });
+  if(!HEX_256.test(workId)||[studioWorkId,producer.workId,identity.workId].includes(workId))return null;
+  return {identity,workId,source:{workId:studioWorkId||producer.workId,sourceId}};
+ }catch(error){
+  if(error?.name==='AbortError'||error?.code==='analysis-cache-stale')throw error;
+  return null;
+ }
+}
 function createDiagnosticClock(){
  let factory;try{factory=scope.LightForgeDiagnosticClock;}catch(_){return {start:0,now:()=>null,elapsed:()=>0};}
  if(factory&&typeof factory.create==='function')try{
@@ -158,8 +186,19 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
  delete serializableOptions.androidThreads;
  const fallbackDiagnostic=requestedNativeFallback&&typeof requestedNativeFallback==='object'&&typeof requestedNativeFallback.attemptedExecution==='string'&&typeof requestedNativeFallback.reason==='string'?{schemaVersion:1,attemptedExecution:requestedNativeFallback.attemptedExecution.slice(0,80),reason:requestedNativeFallback.reason.slice(0,120),resultExecution:'wasm-v1'}:null;
  const clock=createDiagnosticClock(),runOptions={...serializableOptions,cacheKey,workId,supportsNativeDeux:hasNative,supportsNativeMdx:hasMdx,supportsNativeMdxEnsemble:hasMdx&&typeof nativeMdx.ensemble==='function',supportsNativeGame:hasGame,supportsNativeGameBatch:hasGame&&typeof nativeGame.batch==='function',supportsNativeGameQuad:hasGame&&typeof nativeGame.batch==='function'&&typeof nativeGame.quad==='function',analysisImplementationFingerprint:cacheIdentity.implementationFingerprint,analysisAssetFingerprint:cacheIdentity.assetFingerprint,nativeRuntimeProfile:cacheIdentity.nativeRuntimeProfile},stages=stagesFor(actualOptions),timings={},started=clock.start;let value={},progress=0;
+ let voiceRetry=null,fallbackPersisted=false;
+ async function persistFallback(reason){
+  if(signal?.aborted)throw aborted();
+  if(!fallbackPersisted&&typeof requestedNativeFallbackPersistence==='function'){
+   const persisted=await requestedNativeFallbackPersistence({attemptedExecution:cacheIdentity.execution,reason});
+   if(persisted!==true)throw Error('The native fallback checkpoint could not be persisted safely.');
+   fallbackPersisted=true;
+  }
+  if(signal?.aborted)throw aborted();
+ }
  function runStage(stage){return new Promise((resolve,reject)=>{
   if(signal?.aborted){reject(aborted());return;}
+  const retryStart=stage==='voice'&&voiceRetry?progress:null;
   scope.LightForgeDiagnostics?.log('info','analysis-worker','Stage started: '+stage);
   const worker=new Worker(new URL('worker.js',base)),controller=new AbortController();let finished=false,lastActivity=clock.now(),nativeActive=false,nativeMdxActive=false,nativeGameActive=false;
   const watchdog=setInterval(()=>{if(clock.elapsed(lastActivity)>12*60*1000)end(new Error('Analysis stopped making progress during '+stage+'. Completed passages are saved; resume to continue.'));},15000);
@@ -170,9 +209,16 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
   worker.onmessage=e=>{
    if(finished)return;const m=e.data;lastActivity=clock.now();
    if(m.type==='progress'){
-    progress=Math.max(progress,Math.min(1,Number(m.value.progress)||0));
-    scope.LightForgeDiagnostics?.progress('analysis-worker',{...m.value,stage,progress});
-    try{onProgress({...m.value,analysisStage:stage,progress,elapsedSeconds:clock.elapsed(started)/1000,completedStages:Object.keys(timings).length,restoredStages:Object.values(timings).filter(t=>t.restored).length});}catch(error){end(error);}return;
+    let next=Math.min(1,Number(m.value.progress)||0),update=m.value;
+    if(retryStart!==null){
+     // Fit the new voice pass into the remaining part of its 82–98.5% range.
+     // Otherwise a late failure can leave the overall progress stuck for minutes.
+     next=retryStart+Math.max(0,.985-retryStart)*Math.min(1,Math.max(0,(next-.82)/.165));
+     update={...update,detail:'Vocal retry · '+(update.detail||update.stage)};
+    }
+    progress=Math.max(progress,next);
+    scope.LightForgeDiagnostics?.progress('analysis-worker',{...update,stage,progress});
+    try{onProgress({...update,analysisStage:stage,progress,elapsedSeconds:clock.elapsed(started)/1000,completedStages:Object.keys(timings).length,restoredStages:Object.values(timings).filter(t=>t.restored).length});}catch(error){end(error);}return;
    }
    if(m.type==='native-deux'){
     const remainingUseful=m.remainingUseful===undefined?-1:m.remainingUseful;
@@ -216,7 +262,7 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
    if(m.type==='native-game-batch'){
     const validPassage=passage=>passage&&Object.keys(passage).length===3&&passage.buffer instanceof ArrayBuffer&&passage.buffer.byteLength>=4&&passage.buffer.byteLength<=44100*16*4&&passage.buffer.byteLength%4===0&&[0,1,2,3,4].includes(passage.language)&&Number.isInteger(passage.seed)&&passage.seed>=0&&passage.seed<=0xffffffff;
     const count=Array.isArray(m.passages)?m.passages.length:0;
-    if(stage!=='voice'||!hasGame||!runOptions.supportsNativeGameBatch||nativeGameActive||!Number.isSafeInteger(m.requestId)||
+    if(stage!=='voice'||voiceRetry||!hasGame||!runOptions.supportsNativeGameBatch||nativeGameActive||!Number.isSafeInteger(m.requestId)||
        (count!==2&&!(count===4&&runOptions.supportsNativeGameQuad))||
        !Array.from(m.passages).every(p=>validPassage(p)&&(count!==4||p.buffer.byteLength===44100*16*4))||
        new Set(m.passages.map(p=>p.buffer)).size!==count){end(new Error('Invalid native singing pair request.'));return;}
@@ -235,7 +281,7 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
     }).catch(error=>{if(!finished){scope.LightForgeDiagnostics?.log(error?.name==='AbortError'?'info':'error','analysis',error);nativeGameActive=false;if(error?.name==='AbortError')worker.postMessage({type:'native-game-batch-result',requestId:m.requestId,aborted:true,message:error.message||'Analysis cancelled'});else worker.postMessage({type:'native-game-batch-result',requestId:m.requestId,fallback:error?.code!=='native-game-retirement-pending',code:error?.code==='native-game-retirement-pending'?error.code:undefined,message:typeof error?.message==='string'?error.message.slice(0,320):undefined});}});return;
    }
    if(m.type==='native-game'){
-    if(stage!=='voice'||!hasGame||nativeGameActive||!Number.isSafeInteger(m.requestId)||!(m.buffer instanceof ArrayBuffer)||m.buffer.byteLength<4||m.buffer.byteLength>44100*16*4||m.buffer.byteLength%4!==0||![0,1,2,3,4].includes(m.language)||!Number.isInteger(m.seed)||m.seed<0||m.seed>0xffffffff){end(new Error('Invalid native singing request.'));return;}
+    if(stage!=='voice'||voiceRetry||!hasGame||nativeGameActive||!Number.isSafeInteger(m.requestId)||!(m.buffer instanceof ArrayBuffer)||m.buffer.byteLength<4||m.buffer.byteLength>44100*16*4||m.buffer.byteLength%4!==0||![0,1,2,3,4].includes(m.language)||!Number.isInteger(m.seed)||m.seed<0||m.seed>0xffffffff){end(new Error('Invalid native singing request.'));return;}
     const pcm=new Float32Array(m.buffer);if(!allFinite(pcm)){end(new Error('Invalid native singing audio.'));return;}
     nativeGameActive=true;let nativeProgress=-1,nativeMessage='';
     const reportNative=p=>{
@@ -266,7 +312,15 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
     if([1,2,3,4,8].includes(threads))androidThreads=threads;
    }catch(_){/* Older WebViews keep the original limits. */}
   }
-  try{worker.postMessage({audioUrl:String(audioUrl),options:{...runOptions,studioWorkId,studioRhythmId,studioWindowId,androidThreads},stage,value});}catch(error){end(error);}
+  const workerOptions={...runOptions,studioWorkId,studioRhythmId,studioWindowId,androidThreads,voiceRetrySource:undefined};
+  if(voiceRetry)Object.assign(workerOptions,{
+   workId:voiceRetry.workId,voiceRetrySource:stage==='voice'?voiceRetry.source:undefined,
+   studioWorkId:null,studioRhythmId:null,studioWindowId:null,
+   supportsNativeDeux:false,supportsNativeMdx:false,supportsNativeMdxEnsemble:false,
+   supportsNativeGame:false,supportsNativeGameBatch:false,supportsNativeGameQuad:false,
+   nativeRuntimeProfile:voiceRetry.identity.nativeRuntimeProfile,analysisImplementationFingerprint:voiceRetry.identity.implementationFingerprint
+  });
+  try{worker.postMessage({audioUrl:String(audioUrl),options:workerOptions,stage,value});}catch(error){end(error);}
  });}
  let schedulerLease=null,schedulerDiagnostics=null,restartWithWasm=false,restartProgress=0,restartReason=null;
  try{
@@ -295,7 +349,18 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
     }
     if(stage==='voice'){
      if(hasGame&&typeof nativeGame.release==='function')try{await nativeGame.release();}catch(releaseError){if(error?.name!=='AbortError')throw releaseError;}
-     if(hasGame&&error?.code==='native-game-fallback'){restartWithWasm=true;restartProgress=progress;restartReason=error.code;break;}
+     if(hasGame&&error?.code==='native-game-fallback'){
+      // The failed worker has fenced its native notes and JNI has retired.
+      // Keep the same scheduler lease until the replacement confirms the
+      // upstream commit, including the hashes of the three private WAVs.
+      await persistFallback(error.code);
+      voiceRetry=await voiceRetryPlan(actualOptions,cacheIdentity,studioWorkId,cacheKey,value,signal);
+      if(voiceRetry){
+       try{value=await runStage('voice');continue;}
+       catch(retryError){if(retryError?.code!=='voice-retry-unavailable')throw retryError;}
+      }
+      restartWithWasm=true;restartProgress=progress;restartReason=error.code;break;
+     }
     }
     throw error;
    }
@@ -313,9 +378,10 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
    if(!value?.engine)throw Error('Music analysis ended without a complete result.');
    value.engine.analysisSeconds=Math.round(clock.elapsed(started)/100)/10;
    value.engine.stages=timings;value.engine.recoverable=persistent;
-   value.engine.cacheIdentity={schemaVersion:cacheIdentity.schemaVersion,pipeline:cacheIdentity.pipeline,persistent:cacheIdentity.persistent,verified:cacheIdentity.verified,execution:cacheIdentity.execution,refreshEpoch:cacheIdentity.refreshEpoch,workId:cacheIdentity.workId,implementationFingerprint:cacheIdentity.implementationFingerprint,assetFingerprint:cacheIdentity.assetFingerprint,nativeRuntimeProfile:cacheIdentity.nativeRuntimeProfile};
+   value.engine.cacheIdentity={...(voiceRetry?.identity||cacheIdentity)};
    if(schedulerDiagnostics)value.engine.scheduler=schedulerDiagnostics;
    if(fallbackDiagnostic)value.engine.nativeFallback=fallbackDiagnostic;
+   if(voiceRetry)value.engine.nativeFallback={schemaVersion:1,attemptedExecution:cacheIdentity.execution,reason:'native-game-fallback',resultExecution:voiceRetry.identity.execution,voiceExecution:'wasm-v1',reusedSeparation:true};
    const resources=resourceDiagnostics(timings,schedulerDiagnostics,clock.elapsed(started));
    if(resources)value.engine.resourceDiagnostics=resources;
    // Sources without a durable fingerprint can still audition their stems.
@@ -339,10 +405,7 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
   // Make the effective runtime durable before opening the new WASM namespace.
   // If that trusted checkpoint cannot be written, fail rather than create
   // retry work that a later process could misidentify as native.
-  if(typeof requestedNativeFallbackPersistence==='function'){
-   const persisted=await requestedNativeFallbackPersistence({attemptedExecution:cacheIdentity.execution,reason:restartReason||'native-fallback'});
-   if(persisted!==true)throw Error('The native fallback checkpoint could not be persisted safely.');
-  }
+  await persistFallback(restartReason||'native-fallback');
   // Retry only under a distinct verified WASM identity while retaining this
   // fresh-run epoch.
   return analyze(audioUrl,{...actualOptions,readStudioThreads,nativePredict:undefined,nativeMdx:undefined,nativeGame:undefined,nativeRuntimeProfile:undefined,analysisRefreshEpoch:refreshEpoch,analysisNativeFallback:{attemptedExecution:cacheIdentity.execution,reason:restartReason||'native-fallback'}},value=>{
