@@ -15,8 +15,35 @@ public final class NativeGameTest {
     public static void main(String[] args) throws Exception {
         if((args.length==4 || args.length==6) && "infer".equals(args[0])){infer(args);return;}
         if(args.length!=1)throw new IllegalArgumentException("Expected manifest path, or infer models pcm-f32le notes.json [seed language]");
-        pcm();noise();notes();manifest(Paths.get(args[0]));batchBounds(Paths.get(args[0]));retirement(Paths.get(args[0]));
+        threads();pcm();noise();notes();manifest(Paths.get(args[0]));batchBounds(Paths.get(args[0]));retirement(Paths.get(args[0]));
         System.out.println("NativeGame: bounded PCM, unsigned seed, deterministic noise, unrounded notes, pinned manifest and pre-runtime cancellation checks passed.");
+    }
+    private static void threads(){
+        long g=1L<<30;
+        for(int seconds:new int[]{10,14,16}){
+            int n=44100*seconds;
+            require(NativeGame.passageThreads(8,n)==8,"approved exact input length");
+            require(NativeGame.passageThreads(4,n)==4,"safe budget is never raised");
+            require(NativeGame.passageThreads(8,n-1)==4,"do not round a partial passage up");
+            require(NativeGame.passageThreads(8,n+1)==4,"do not round a partial passage down");
+        }
+        for(int count:new int[]{1,2*44100,6*44100,8*44100+991,12*44100})
+            require(NativeGame.passageThreads(8,count)==4,"short or unscreened encoder geometry");
+        require(NativeGame.deviceThreads(null)==NativeGame.inferenceThreads(),"host path unchanged");
+        for(int cores:new int[]{0,1,2,4,5,6,7,8,10,16}){
+            require(NativeGame.eligibleThreads(cores,6*g,3*g,g,false,false,0)==(cores>=8?8:Math.max(1,Math.min(cores,4))),"CPU and boost ceiling");
+            require(NativeGame.eligibleThreads(cores,6*g,3*g,g,false,false,2)==Math.max(1,Math.min(cores,4)),"CPU and thermal ceiling");
+        }
+        require(NativeGame.eligibleThreads(8,6*g-1,3*g,g,false,false,0)==4,"small device");
+        require(NativeGame.eligibleThreads(8,8*g,3*g-1,g,false,false,0)==4,"insufficient memory above the system threshold");
+        require(NativeGame.eligibleThreads(8,8*g,4*g,0,false,false,0)==4,"unknown threshold");
+        require(NativeGame.eligibleThreads(8,8*g,4*g,Long.MAX_VALUE,false,false,0)==4,"threshold must not overflow");
+        require(NativeGame.eligibleThreads(8,8*g,9*g,g,false,false,0)==4,"impossible available memory");
+        require(NativeGame.eligibleThreads(8,8*g,4*g,g,true,false,0)==4,"low memory");
+        require(NativeGame.eligibleThreads(8,8*g,4*g,g,false,true,0)==4,"battery saver");
+        for(int thermal:new int[]{-1,1,2,3,4,5,6,77})
+            require(NativeGame.eligibleThreads(8,8*g,4*g,g,false,false,thermal)==4,"thermal pressure or unknown status");
+        require(NativeGame.eligibleThreads(8,8*g,4*g,g,false,false,0)==8,"new call can recover after throttling");
     }
     private static void pcm() throws Exception {
         float[] input={-2,0,.1f,2};float[] copy=NativeGame.validatedPcm(input,4,0xffffffffL);

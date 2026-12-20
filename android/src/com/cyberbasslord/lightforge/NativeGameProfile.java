@@ -10,7 +10,7 @@ final class NativeGameProfile {
     private static final Clock SYSTEM_CLOCK=systemClock();
     private final Clock clock;
     private final Stamp beginning;
-    private final int threads;
+    private int threads;
     private final Metric read=new Metric(),wait=new Metric(),engineInit=new Metric(),prepare=new Metric(),
             runtimeInit=new Metric(),sessionInit=new Metric(),inference=new Metric(),cleanup=new Metric();
     private final Metric[] graphInit=new Metric[GRAPHS.length],graphRun=new Metric[GRAPHS.length];
@@ -26,6 +26,10 @@ final class NativeGameProfile {
         for(int i=0;i<GRAPHS.length;i++){graphInit[i]=new Metric();graphRun[i]=new Metric();}
     }
     Stamp started(){return new Stamp(clock.wallNanos(),clock.processCpuNanos());}
+    void sessionThreads(int selected){
+        if(selected<1||selected>8)throw new IllegalArgumentException("Invalid GAME session thread count.");
+        if(snapshot==null&&sessionInit.count==0)threads=selected;
+    }
     void addRead(Stamp stamp){add(read,stamp);}
     void addWait(Stamp stamp){add(wait,stamp);}
     void addEngineInit(Stamp stamp){add(engineInit,stamp);}

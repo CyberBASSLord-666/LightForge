@@ -80,6 +80,7 @@
     "web/analysis/feature-store.js",
     "web/analysis/separator-mdx.js",
     "web/analysis/separator-deux.js",
+    "web/analysis/deux-batches.js",
     "web/analysis/game.js",
     "web/analysis/vendor/ort.wasm.min.js",
     "web/analysis/models/features.json",

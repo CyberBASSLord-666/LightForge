@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const token='12345678-1234-1234-1234-123456789abc';
-function load(){const window={};vm.runInNewContext(fs.readFileSync(require.resolve('../web/background/native-deux.js'),'utf8'),{window,DOMException,setTimeout:callback=>setTimeout(callback,0)});return window.LightForgeNativeDeux;}
+function load(timer=callback=>setTimeout(callback,0)){const window={};vm.runInNewContext(fs.readFileSync(require.resolve('../web/background/native-deux.js'),'utf8'),{window,DOMException,setTimeout:timer});return window.LightForgeNativeDeux;}
 function bridge(states){const calls=[];return{calls,nativeDeuxStart(id,start){calls.push(['start',id,start]);return JSON.stringify({token,state:'running',progress:0});},nativeDeuxStatus(id,t){calls.push(['status',id,t]);return JSON.stringify({token,...states.shift()});},nativeDeuxCancel(id,t){calls.push(['cancel',id,t]);}};}
 test('native bridge exposes only complete audio from the matching private passage',async()=>{
  const url='https://appassets.androidplatform.net/background/native/'+token+'.bin',b=bridge([{state:'running',progress:.5,message:'Following voice'},{state:'completed',progress:1,url}]),progress=[];
@@ -38,4 +38,20 @@ test('invalid native budget is rejected before old or new Android execution',asy
  const b=bridge([]);b.nativeDeuxStartWithBudget=()=>assert.fail('Invalid budget reached Android');
  for(const budget of [null,0,-2,2881,.5,NaN,Infinity,'2'])await assert.rejects(load().create(b,'job')(0,undefined,()=>{},budget),/Invalid native passage budget/);
  assert.equal(b.calls.length,0);
+});
+test('Deux checks the last reconstruction sooner, then backs off until the private file is complete',async()=>{
+ const delays=[],url='https://appassets.androidplatform.net/background/native/'+token+'.bin';
+ const predictStates=[(14+1152/1301)/15,(14+1280/1301)/15,1,1,1,1,1,1];
+ const b=bridge([...predictStates.map(progress=>({state:'running',progress})),{state:'completed',url}]);
+ const result=await load((resolve,ms)=>{delays.push(ms);resolve();}).create(b,'job')(0);
+ assert.equal(result.url,url);
+ assert.deepEqual(delays,[500,500,100,100,100,100,100,500,500]);
+ assert.equal(b.calls.filter(([action])=>action==='status').length,delays.length);
+});
+test('Deux abort during the final wait prevents the next status read',async()=>{
+ const controller=new AbortController(),b=bridge([{state:'running',progress:1}]);
+ const predict=load((resolve,ms)=>{if(ms===100)controller.abort();resolve();}).create(b,'job');
+ await assert.rejects(predict(0,controller.signal),{name:'AbortError'});
+ assert.equal(b.calls.filter(([action])=>action==='status').length,1);
+ assert.ok(b.calls.some(([action])=>action==='cancel'));
 });

@@ -375,3 +375,34 @@ test('Studio uses eight WASM threads only with positive desktop capacity and iso
   await h.run();assert.equal(h.wasmThreads,expected);
  }
 });
+
+test('Android refreshes the live CPU budget per heavy stage and ignores saved thread settings',async()=>{
+ const h=analyzerHarness(),sequence=[8,4,8];
+ await h.analyze('/song.wav',{analysisIdentity:key,androidThreads:7,readStudioThreads(){return sequence.shift();}});
+ assert.deepEqual(h.workers.map(w=>w.request.options.androidThreads),[8,4,8,0]);
+ for(const w of h.workers)assert.equal(Object.hasOwn(w.request.options,'readStudioThreads'),false);
+ const imported=analyzerHarness();
+ await imported.analyze('/song.wav',{analysisIdentity:key,androidThreads:8,readStudioThreads:'8'});
+ assert.ok(imported.workers.every(w=>w.request.options.androidThreads===undefined));
+ const unavailable=analyzerHarness();
+ await unavailable.analyze('/song.wav',{analysisIdentity:key,readStudioThreads(){throw Error('Service retired');}});
+ assert.ok(unavailable.workers.every(w=>w.request.options.androidThreads===0));
+});
+
+test('Android uses eight threads for admitted Studio fallback only in an isolated WebView',async()=>{
+ for(const [budget,isolated,expected] of [[8,true,8],[8,false,1],[4,true,4],[6,true,4],[7,true,4],[0,true,4],[1,true,1],['8',true,4]]){
+  const h=workerHarness({configureCapabilities:c=>{
+   c.SharedArrayBuffer=SharedArrayBuffer;c.crossOriginIsolated=isolated;
+   c.navigator={hardwareConcurrency:8,userAgentData:{mobile:true},deviceMemory:8};
+  }});
+  await h.run({androidThreads:budget});
+  assert.equal(h.wasmThreads,expected);assert.equal(h.messages.at(-1).type,'result');
+ }
+});
+
+test('one voice pool covers the entire song only with checked GAME window lengths',()=>{
+ const c=vm.createContext({importScripts(){}});c.self=c;vm.runInContext(source('worker.js'),c);
+ for(const seconds of [10,20,24,32,36,120,180])assert.equal(c.wideVoiceWindows(seconds*44100),true);
+ for(const samples of [undefined,0,NaN,10*44100+1,180*44100-1,...[2,6,8,12,14,16,26,64].map(n=>n*44100)])
+  assert.equal(c.wideVoiceWindows(samples),false);
+});

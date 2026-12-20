@@ -1,6 +1,8 @@
 package com.cyberbasslord.lightforge;
 
+import android.app.ActivityManager;
 import android.content.Context;
+import android.os.PowerManager;
 import ai.onnxruntime.*;
 import org.json.*;
 import java.io.*;
@@ -43,6 +45,42 @@ public final class NativeGame implements AutoCloseable {
     private NativeGameProfile activeProfile;
 
     static int inferenceThreads(){return Math.max(1,Math.min(4,Runtime.getRuntime().availableProcessors()));}
+
+    // One snapshot per call, after waiting for the shared gate and preparing
+    // the model. All five sessions and the profile use the same count.
+    static int deviceThreads(Context context){
+        if(context==null)return inferenceThreads();
+        try{
+            if(android.os.Build.VERSION.SDK_INT<29||!android.os.Process.is64Bit())return inferenceThreads();
+            ActivityManager activity=context.getSystemService(ActivityManager.class);
+            PowerManager power=context.getSystemService(PowerManager.class);
+            if(activity==null||power==null||activity.isLowRamDevice())return inferenceThreads();
+            ActivityManager.MemoryInfo memory=new ActivityManager.MemoryInfo();
+            activity.getMemoryInfo(memory);
+            return eligibleThreads(Runtime.getRuntime().availableProcessors(),memory.totalMem,memory.availMem,
+                    memory.threshold,memory.lowMemory,power.isPowerSaveMode(),power.getCurrentThermalStatus());
+        }catch(RuntimeException|LinkageError unavailable){return inferenceThreads();}
+    }
+
+    static int eligibleThreads(int cores,long total,long available,long threshold,boolean lowMemory,
+            boolean powerSave,int thermal){
+        // Reserve 2 GiB beyond Android's low-memory threshold for the five
+        // resident graphs, inference buffers and the background WebView.
+        final long gib=1L<<30;
+        boolean headroom=total>=6*gib&&threshold>0&&available<=total&&available>threshold&&available-threshold>=2*gib;
+        boolean boost=headroom&&!lowMemory&&!powerSave&&thermal==PowerManager.THERMAL_STATUS_NONE;
+        // Intermediate thread counts can change the encoder's Float32 results.
+        // Use only the original pool or the full eight-thread configuration.
+        return boost&&cores>=8?8:Math.max(1,Math.min(cores,4));
+    }
+
+    // Thread partitioning on short or irregular final windows can change
+    // unrounded pitch values. Only admit exact tested shapes. Never pad or
+    // drop samples to make a window eligible.
+    static int passageThreads(int budget,int count){
+        if(budget==8&&(count==10*SAMPLE_RATE||count==14*SAMPLE_RATE||count==16*SAMPLE_RATE))return 8;
+        return Math.max(1,Math.min(4,budget));
+    }
 
     public NativeGame(Context context) throws Exception { this(context.getApplicationContext(),null); }
     /** Host proof executes this same engine without calling Android runtime APIs. */
@@ -124,13 +162,16 @@ public final class NativeGame implements AutoCloseable {
                 check(cancellation);
                 activeRun=new OrtSession.RunOptions();
             }
+            int threads=deviceThreads(context);
+            if(context!=null)for(float[] input:samples)threads=passageThreads(threads,input.length);
+            profile.sessionThreads(threads);
             for(int i=0;i<GRAPHS.length;i++) {
                 check(cancellation);
                 progress(listener,0,"Loading singing model "+(i+1)+"/"+GRAPHS.length);
                 NativeGameProfile.Stamp initializing=profile.started();
                 try(Owned<OrtSession.SessionOptions> resource=owned(new OrtSession.SessionOptions())) {
                     OrtSession.SessionOptions options=resource.value;
-                    options.setIntraOpNumThreads(inferenceThreads());
+                    options.setIntraOpNumThreads(threads);
                     options.setInterOpNumThreads(1);
                     options.setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL);
                     options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);

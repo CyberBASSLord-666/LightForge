@@ -215,7 +215,8 @@
      if(typeof BackgroundJob.markAnalysisWasmFallback!=='function'||BackgroundJob.markAnalysisWasmFallback(id,reason)!==true)throw Error('The native fallback checkpoint could not be persisted safely.');
      return true;
     };
-    const analysisOptions={...baseAnalysisOptions,nativePredict,nativeMdx,nativeGame,nativeRuntimeProfile,...(executionContract.refreshEpoch?{analysisRefreshEpoch:executionContract.refreshEpoch}:{}),...(forceWasm?{analysisNativeFallback:{attemptedExecution,reason:fallbackReason}}:{}),...((typeof nativePredict==='function'||typeof nativeMdx==='function'||typeof nativeGame==='function')?{onNativeFallback:persistNativeFallback}:{})};
+    const readStudioThreads=()=>typeof BackgroundJob.studioThreads==='function'?BackgroundJob.studioThreads(id):0;
+    const analysisOptions={...baseAnalysisOptions,readStudioThreads,nativePredict,nativeMdx,nativeGame,nativeRuntimeProfile,...(executionContract.refreshEpoch?{analysisRefreshEpoch:executionContract.refreshEpoch}:{}),...(forceWasm?{analysisNativeFallback:{attemptedExecution,reason:fallbackReason}}:{}),...((typeof nativePredict==='function'||typeof nativeMdx==='function'||typeof nativeGame==='function')?{onNativeFallback:persistNativeFallback}:{})};
     analysisPerformed=true;const analysisStarted=observationMark(clock);
     music=await MusicAnalyzer.analyze(new URL(base+'audio.wav',location.href).href,analysisOptions,p=>report(.96*Math.max(0,Math.min(1,Number(p.progress)||0)),(compatibility?'Compatibility · ':'')+(p.detail||p.message||p.stage||'Analyzing music'),p),controller.signal);
     analysisTiming=observationMeasure(clock,analysisStarted);

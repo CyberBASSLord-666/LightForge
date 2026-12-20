@@ -76,7 +76,7 @@
       onProgress({progress:Math.max(0,Math.min(.2,Number(state.progress)||0)),message:'Sending singing passage to Android'});
      }
      if(signal?.aborted||released)throw abortError();
-     let state=parse(bridge.nativeGameRun(jobId,token));
+     let state=parse(bridge.nativeGameRun(jobId,token)),quickChecks=5;
      while(true){
       if(signal?.aborted||released)throw abortError();
       if(state.token!==token)throw Error('Native singing passage identity changed.');
@@ -88,8 +88,15 @@
        if(signal?.aborted||released)throw abortError();return notes;
       }
       if(state.state!=='running')throw Error('Native singing transcription stopped.');
-      onProgress({progress:Math.max(.2,Math.min(.99,Number(state.progress)||0)),message:'Running singing transcription on Android'});
-      await delay(250);state=parse(bridge.nativeGameStatus(jobId,token));
+      const progress=Math.max(.2,Math.min(.99,Number(state.progress)||0));
+      onProgress({progress,message:'Running singing transcription on Android'});
+      // NativeGameTask reports .1 + .8 * model progress. At .9 the final
+      // notes are ready but retirement still has to succeed. Split one poll.
+      const finishing=progress>=.9&&quickChecks>0;
+      if(finishing)quickChecks--;
+      await delay(finishing?50:250);
+      if(signal?.aborted||released)throw abortError();
+      state=parse(bridge.nativeGameStatus(jobId,token));
      }
     }catch(error){
      cancel();await retire();

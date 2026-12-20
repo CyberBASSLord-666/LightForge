@@ -30,6 +30,11 @@ analysis. These modes have different resource costs; they are explicit user
 choices, not interchangeable quality settings. Analysis can take much longer
 than the song and requires substantial memory and temporary storage.
 
+Studio automatically uses more CPU power on capable Android phones. Leave
+Battery Saver off if speed is your priority. A warm phone, limited memory,
+or a short final passage can keep the usual CPU limit. Your show still uses
+the full Studio models. No performance setting needs to be changed.
+
 When you change tempo or sensitivity, choose **Analyze & recreate**. Studio
 checks the saved audio and model versions, reuses matching beat measurements,
 separated parts and sung notes, then updates the timing and lights. A second

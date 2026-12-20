@@ -395,7 +395,7 @@
       ? 'Recreate to apply the new analysis settings. Your edits stay saved.'
       : settings.analysisQuality === 'balanced'
         ? 'Uses less memory. Still follows vocals, bass and beats.'
-        : 'Listens for fine detail. This can take much longer than the song.';
+        : 'Studio uses extra CPU power when available. A new song can still take several minutes.';
     if (!state.composing) $('movementDensity').value = settings.movementDensity ?? .7;
     $('movementDensity').disabled = !state.project || unavailable() || settings.dance === 'off';
     $('movementDensityValue').textContent = `${Math.round(Number($('movementDensity').value) * 100)}%`;

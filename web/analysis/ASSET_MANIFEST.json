@@ -4,12 +4,16 @@
     "sha256": "eadf8ab99ca8f0e37d2f575f0dbef4bafe09f0b5b4fd8d242687b66b5276b9ba"
   },
   "analyzer.js": {
-    "bytes": 29832,
-    "sha256": "909d478c175ae002e821a4bb37075889d6c05573378f50d1d9ccaa579fd4b11c"
+    "bytes": 30434,
+    "sha256": "9b9e672aaf4a2a5fe3e403f444703f13cf9ee9d2c2de7bb0b57a7d059bc04d82"
   },
   "bass-notes.js": {
     "bytes": 20479,
     "sha256": "27fd031e8ad74f74d50364c61d2cc93589847c1f36633892428d8545b9bea776"
+  },
+  "deux-batches.js": {
+    "bytes": 942,
+    "sha256": "a41deab000050cfacfe2dd3ea07113f7b64630fe77aff6fea57ee56b2f6a6625"
   },
   "diagnostic-clock.js": {
     "bytes": 3508,
@@ -280,8 +284,8 @@
     "sha256": "1928c13321c87e0cc1d4deb4b7e140027f9a4f502d14c36db45abd124dfc1c06"
   },
   "separator-deux.js": {
-    "bytes": 19209,
-    "sha256": "add6858c1b1021d500b4f988c17231e01597af3e5c1c9a5e3006b93340872fa3"
+    "bytes": 25089,
+    "sha256": "1a2c89070a2077c504893412019809f43b9b1dba27ef991459e4f9c6f5b65a7c"
   },
   "separator-mdx.js": {
     "bytes": 14538,
@@ -336,7 +340,7 @@
     "sha256": "747788ef2c0d4d60894707bcd241d3b37b3036d03f7bd0aac92904f8c9d26c5a"
   },
   "worker.js": {
-    "bytes": 60852,
-    "sha256": "a965bb804a47148013923ea0fafe74f92eabcad3ed87f508f2bfa41679dfd5a6"
+    "bytes": 62156,
+    "sha256": "5f081dd7da35e6106d8bfece500d87c37c10f818920c0b63b7033a648fadb331"
   }
 }

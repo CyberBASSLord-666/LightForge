@@ -369,7 +369,18 @@ async function recurrenceEvidenceInput(result,options,config,telemetry){
  input.chromaStep=data.chromaStep;
  return input;
 }
-function wasmThreadCount(studioSeparation=false){
+// GAME owns 12 s cores with two seconds of context on each side.
+// One WebAssembly runtime serves the entire voice stage. Keep its smaller
+// pool if *any* window has a short or irregular shape. The final window
+// includes the left context, so its checked lengths are 10 or 14 seconds.
+function wideVoiceWindows(samples){
+ if(!Number.isSafeInteger(samples)||samples<=0)return false;
+ const second=44100,core=12*second;
+ if(samples<=core)return samples===10*second;
+ const remainder=samples%core;
+ return remainder===0||remainder===8*second;
+}
+function wasmThreadCount(fullModel=false,androidThreads){
  // Privacy wrappers may intentionally deny hardware-concurrency access. The
  // safe fallback keeps analysis running single-threaded instead of turning a
  // diagnostic capability probe into a worker-stage failure.
@@ -377,10 +388,13 @@ function wasmThreadCount(studioSeparation=false){
   if(!self.crossOriginIsolated||typeof SharedArrayBuffer!=='function')return 1;
   const nav=typeof navigator==='undefined'?null:navigator,reported=nav&&nav.hardwareConcurrency;
   const cores=typeof reported==='number'&&Number.isFinite(reported)&&reported>0?reported:2;
-  // A larger WASM pool costs memory. Reserve it for confirmed desktop
-  // browsers with spare CPU and memory, and only for the full separator.
-  // Native Android admission, mobile WebViews and other stages are unchanged.
-  if(studioSeparation&&cores>=9)try{
+  // A service-owned Android job gets its capacity from a fresh OS check.
+  // An unavailable hint uses the original conservative WebView ceiling.
+  if(androidThreads!==undefined){
+   if(fullModel&&androidThreads===8)return 8;
+   return Math.min(4,Math.max(1,Math.floor(cores/2)),[1,2,3,4].includes(androidThreads)?androidThreads:4);
+  }
+  if(fullModel&&cores>=9)try{
    if(nav.userAgentData?.mobile===false&&typeof nav.deviceMemory==='number'&&Number.isFinite(nav.deviceMemory)&&nav.deviceMemory>=8)return 8;
   }catch(_){/* Optional device hints can be withheld independently. */}
   return Math.min(4,Math.max(1,Math.floor(cores/2)));
@@ -512,12 +526,22 @@ self.onmessage=async e=>{
  }
  telemetry.cache(stage,'miss');
  ort.env.wasm.wasmPaths=new URL('vendor/',self.location.href).href;
- ort.env.wasm.numThreads=wasmThreadCount(stage==='separation'&&quality==='precision'&&!options.supportsNativeDeux);
+ const fullModel=quality==='precision'&&((stage==='separation'&&!options.supportsNativeDeux)||
+  (stage==='voice'&&!options.supportsNativeGame&&wideVoiceWindows(result.stemCache?.fullSamples)));
+ if(stage!=='rhythm'){
+  ort.env.wasm.numThreads=wasmThreadCount(fullModel,options.androidThreads);
+  telemetry.increment?.('wasm.threads',ort.env.wasm.numThreads);
+ }
  ort.env.wasm.proxy=false;
  const sessionOptions={executionProviders:['wasm'],graphOptimizationLevel:'all',enableCpuMemArena:false,enableMemPattern:false};
  if(stage==='rhythm'){
   report(.01,'Opening music','Reading your music locally');const reader=new LightForgeWavReader(options.analysisUrl||audioUrl,telemetry);await reader.open();
- const n=Math.ceil(reader.duration*50),featureStore=await reusableRhythmFeatures(options,config,telemetry.resource,reader.duration);let featureHit=null;
+ const n=Math.ceil(reader.duration*50),chunk=1500,border=6,stride=chunk-border*2;
+ // Only full 1500-frame transformer batches have been checked at eight
+ // threads. Shorter songs retain the original execution schedule.
+ ort.env.wasm.numThreads=wasmThreadCount(quality==='precision'&&n>=stride&&options.androidThreads!==undefined,options.androidThreads);
+ telemetry.increment?.('wasm.threads',ort.env.wasm.numThreads);
+ const featureStore=await reusableRhythmFeatures(options,config,telemetry.resource,reader.duration);let featureHit=null;
  if(featureStore){
   const featureRead=telemetry.begin('shared-feature.read');
   try{featureHit=await featureStore.readFloat32(RHYTHM_FEATURE);}catch(_){featureHit=null;}
@@ -547,7 +571,7 @@ self.onmessage=async e=>{
  }else{
   report(.22,'Loading music AI',quality==='precision'?'Beat This! full transformer • entirely on this device':'Beat This! compact transformer • entirely on this device');
 
-  const chunk=1500,border=6,stride=chunk-border*2,starts=[];for(let s=-border;s<n-border;s+=stride)starts.push(s);if(n>stride)starts[starts.length-1]=n-(chunk-border);
+  const starts=[];for(let s=-border;s<n-border;s+=stride)starts.push(s);if(n>stride)starts[starts.length-1]=n-(chunk-border);
   let copiedUntil=0;
   for(let k=0;k<starts.length;k++){
    const first=starts[k],length=Math.min(chunk,n+border-first),lo=Math.max(0,first),hi=Math.min(n,first+length);let peak=0;for(let i=lo;i<hi;i++)peak=Math.max(peak,data.rms[i]);
@@ -606,7 +630,7 @@ self.onmessage=async e=>{
  };
  const nativeStudioPredict=quality==='precision'&&options.supportsNativeDeux?(start,onProgress,remainingUseful)=>nativePredict(start,onProgress,markNativeDeuxFallback,remainingUseful):undefined;
  const nativeBalancedPredict=quality==='balanced'&&options.supportsNativeMdx?(encoded,onProgress)=>nativeMdxPredict(encoded,onProgress,markNativeMdxFallback):undefined;
- separator=await (quality==='precision'?LightForgeDeux:LightForgeMdxSeparator).create({ort,telemetry,baseUrl:new URL(quality==='precision'?'models/deux/':'models/',self.location.href).href,onProgress:p=>report(.41,'Loading studio vocal separation',p.message),checkpoint:store,nativePredict:nativeStudioPredict||nativeBalancedPredict});
+ separator=await (quality==='precision'?LightForgeDeux:LightForgeMdxSeparator).create({ort,telemetry,desktopWorkers:options.androidThreads===undefined,baseUrl:new URL(quality==='precision'?'models/deux/':'models/',self.location.href).href,onProgress:p=>report(.41,'Loading studio vocal separation',p.message),checkpoint:store,nativePredict:nativeStudioPredict||nativeBalancedPredict});
  const readStudio=(start,count)=>sourceReader.stereo44100(start,count);
  // Android hashes this private project audio into the analysis identity and
  // blocks project imports/changes while its background job is active.

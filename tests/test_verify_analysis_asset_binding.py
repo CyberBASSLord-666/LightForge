@@ -9,8 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RELEASE = json.loads((ROOT / 'version.json').read_text())['name']
 VERIFY = ROOT / f'qa/release-{RELEASE}/verify-analysis.py'
 # Reviewed current source inventory only, never a passing execution receipt.
-EXPECTED_MANIFEST_SHA256 = '8b748474cb9d40b68a32becdd434ff053728869ceb3569aaa4b94b59941c40c8'
-EXPECTED_MANIFEST_ENTRY_COUNT = 85
+EXPECTED_MANIFEST_SHA256 = '4d01bbbda147c879543db59d00bf3572a2d10d98ec3d74c524f9024229dcffa7'
+EXPECTED_MANIFEST_ENTRY_COUNT = 86
 SPEC = spec_from_file_location('lightforge_verify_analysis_current_inventory', VERIFY)
 assert SPEC is not None and SPEC.loader is not None
 MODULE = module_from_spec(SPEC)
@@ -46,7 +46,7 @@ class AssetBindingTest(unittest.TestCase):
 
     def test_reviewed_frontend_sources_still_reject_individual_byte_tampering(self):
         manifest = json.loads((ROOT / 'web/analysis/ASSET_MANIFEST.json').read_text())
-        for name in ('analyzer.js', 'dsp.js', 'game.js', 'separator-deux.js',
+        for name in ('analyzer.js', 'deux-batches.js', 'dsp.js', 'game.js', 'separator-deux.js',
                      'separator-mdx.js', 'wav-reader.js', 'worker.js'):
             with self.subTest(source=name), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)

@@ -207,7 +207,7 @@ final class NativeGameTask implements AutoCloseable {
 
     private void infer(String active){
         boolean acquired=false;String lease=null;NativeGame local=null;JSONArray completed=null;Throwable failure=null;
-        NativeGameProfile profile=new NativeGameProfile(Math.max(1,Math.min(4,Runtime.getRuntime().availableProcessors())));
+        NativeGameProfile profile=new NativeGameProfile(NativeGame.inferenceThreads());
         final Passage[] passages=batch;
         final int passageCount=passages==null?1:passages.length;
         profile.batchPassages(passageCount);

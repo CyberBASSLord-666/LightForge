@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const token='12345678-1234-1234-1234-123456789abc';
-function load(Bytes=Uint8Array){const window={LightForgeDiagnostics:{log(){}}};vm.runInNewContext(fs.readFileSync(require.resolve('../web/background/native-game.js'),'utf8'),{window,DOMException,setTimeout,clearTimeout,btoa,Float32Array,Uint8Array:Bytes,DataView,Number,JSON,Error});return window.LightForgeNativeGame;}
+function load(Bytes=Uint8Array,timer=setTimeout){const window={LightForgeDiagnostics:{log(){}}};vm.runInNewContext(fs.readFileSync(require.resolve('../web/background/native-game.js'),'utf8'),{window,DOMException,setTimeout:timer,clearTimeout,btoa,Float32Array,Uint8Array:Bytes,DataView,Number,JSON,Error});return window.LightForgeNativeGame;}
 function fixture(change={}){
  const seen={chunks:[],release:0,cancel:0,begin:0},settings={samples:44100,language:0,seed:2025},notes=[{start:.1,end:.8,midi:60.123456789}];let state='idle';
  const status=()=>({token,state,progress:.5,sampleRate:44100,...settings,steps:8,model:'game-large-1.0.3-lightforge-1',notes});
@@ -96,4 +96,24 @@ test('abort from the final upload callback is observed before native Run',async(
 test('abort from the completion callback never returns successful notes',async()=>{
  const f=fixture(),controller=new AbortController();let fallback=0;
  await assert.rejects(()=>load().create(f.bridge,'job',()=>fallback++)(new Float32Array(44100),0,2025,controller.signal,p=>{if(p.progress===1)controller.abort();}),error=>error.name==='AbortError');assert.equal(fallback,0);
+});
+test('GAME briefly checks retirement sooner only after the final model step',async()=>{
+ const f=fixture(),delays=[],pending=[.1+.8*.95,...Array(7).fill(.1+.8)];
+ f.bridge.nativeGameRun=()=>{f.setState('running');return JSON.stringify({...f.status(),progress:.1});};
+ f.bridge.nativeGameStatus=()=>{
+  if(pending.length)return JSON.stringify({...f.status(),progress:pending.shift()});
+  f.setState('completed');return JSON.stringify(f.status());
+ };
+ const predict=load(Uint8Array,(resolve,ms)=>{delays.push(ms);resolve();}).create(f.bridge,'job');
+ const notes=await predict(new Float32Array(44100),0,2025);
+ assert.deepEqual(delays,[250,250,50,50,50,50,50,250,250]);
+ assert.equal(notes[0].midi,f.notes[0].midi);
+ assert.equal(f.seen.release,1);
+});
+test('GAME abort during the final wait still confirms retirement and releases the call',async()=>{
+ const controller=new AbortController(),f=fixture(),delays=[];
+ f.bridge.nativeGameRun=()=>{f.setState('running');return JSON.stringify({...f.status(),progress:.9});};
+ const predict=load(Uint8Array,(resolve,ms)=>{delays.push(ms);controller.abort();resolve();}).create(f.bridge,'job');
+ await assert.rejects(predict(new Float32Array(44100),0,2025,controller.signal),{name:'AbortError'});
+ assert.deepEqual(delays,[50]);assert.ok(f.seen.cancel>0);assert.equal(f.seen.release,1);
 });

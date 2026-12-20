@@ -203,7 +203,7 @@ test('native Studio separation skips the WASM transform workspace',async()=>{
  }
 });
 
-test('WASM reuses one packed batch and one mask per unique window, with the front tensor live through both heads',async()=>{
+test('WASM process preserves all temporal context and batches only output frames after the last temporal block',async()=>{
  const encode=Deux.Transform.prototype.encode,decode=Deux.Transform.prototype.decode;
  const frames=1301,width=60*256,live=new Set();
  let separator,front,packed,mask,runs=0,decodes=0,sessions=0;
@@ -214,8 +214,12 @@ test('WASM reuses one packed batch and one mask per unique window, with the fron
  const runtime={Tensor,InferenceSession:{async create(url){
   assert.equal(++sessions,1,'one live graph');
   const name=new URL(url).pathname.split('/').pop();
+  const cropped=name==='block-11-frequency.onnx'||name.startsWith('head-');
   let batch=0;
-  return {async release(){sessions--;},async run({input}){
+  return {async release(){
+   sessions--;
+   if(name!=='front.onnx')assert.equal(batch,cropped?8:name.endsWith('-time.onnx')?15:11,name);
+  },async run({input}){
    runs++;
    if(name==='front.onnx'){
     // A subview catches accidental loss of byteOffset when constructing the next input.
@@ -235,7 +239,7 @@ test('WASM reuses one packed batch and one mask per unique window, with the fron
     if(batch===14)assert.equal(data.at(-1),-7);
     batch++;
    }else{
-    const first=128*batch++,count=Math.min(128,frames-first);
+    const first=(cropped?144:0)+128*batch++,count=Math.min(128,frames-first);
     assert.equal(data.buffer,front.data.buffer);
     assert.equal(data.byteOffset,front.data.byteOffset+first*width*4);
     assert.equal(data.length,count*width);
@@ -253,16 +257,22 @@ test('WASM reuses one packed batch and one mask per unique window, with the fron
  }}};
  try{
   Deux.Transform.prototype.encode=()=>Float32Array.of(.25);
-  Deux.Transform.prototype.decode=(spectrum,values)=>{
+  Deux.Transform.prototype.decode=(spectrum,values,model,coreOnly)=>{
+   assert.equal(coreOnly,true);
    assert.equal(sessions,0);assert.equal(spectrum[0],.25);
    mask??=values.buffer;
    assert.equal(values.buffer,mask);decodes++;
-   assert.equal(values[0],decodes);assert.equal(values.at(-1),-decodes);
+   const lastBin=(model.indices.length-1)*frames*2;
+   for(let f=144;f<1168;f+=128){
+    assert.equal(values[2*f],decodes);
+    assert.equal(values[lastBin+2*(f+128)-1],-decodes);
+   }
+   assert.equal(values[0],0);assert.equal(values.at(-1),0);
    return new Float32Array(SAMPLES).fill(decodes);
   };
   const saved=new Map(),checkpoint={readFloats:async key=>saved.get(key),writeFloats:async(key,pcm)=>saved.set(key,pcm)};
   separator=await Deux.create({ort:runtime,baseUrl:'https://models.invalid/',checkpoint});
-  let reads=0;
+  let reads=0,progress=0;
   const result=await separator.process(async()=>{
    // Different guard samples outside the typed views must not affect identity.
    const channels=new Float32Array(SAMPLES*2+2);channels[0]=++reads;
@@ -270,13 +280,50 @@ test('WASM reuses one packed batch and one mask per unique window, with the fron
    return [channels.subarray(1,SAMPLES+1),channels.subarray(SAMPLES+1,-1)];
   },CORE+STRIDE,chunk=>{
    assert.equal(chunk.vocals[0],1);assert.equal(chunk.accompaniment[0],2);
+  },p=>{
+   assert.ok(p.progress>=progress&&p.progress<=1);progress=p.progress;
   });
   assert.equal(reads,2);assert.equal(result.restoredPassages,1);assert.equal(saved.size,2);
-  assert.equal(runs,335);assert.equal(live.size,0);
+  assert.equal(progress,1);assert.equal(runs,326);assert.equal(live.size,0);
  }finally{
   Deux.Transform.prototype.encode=encode;Deux.Transform.prototype.decode=decode;
   await separator?.release();
  }
+});
+
+test('cropped WASM synthesis preserves every core Float32 bit, including frames reaching in from either halo',()=>{
+ const transform=new Deux.Transform(),frames=manifest.frames;
+ const spectrum=new Float32Array(2050*frames*2),mask=new Float32Array(manifest.indices.length*frames*2);
+ // Vary both complex components in every frame, channel and overlapping mel band.
+ for(let i=0;i<spectrum.length;i++)spectrum[i]=((i*73)%251-125)/127;
+ for(let i=0;i<mask.length;i++)mask[i]=((i*47)%239-119)/128;
+ const full=transform.decode(spectrum,mask,manifest);
+ const coreBytes=pcm=>Buffer.from(pcm.buffer,pcm.byteOffset+HALO*4,CORE*4);
+ // An independent exhaustive support check catches an off-by-one in the
+ // production range even if a changed test signal happens to cancel at an edge.
+ const contributors=[];
+ for(let f=0;f<frames;f++){
+  const start=f*manifest.hop-manifest.fftSize/2;
+  if(start+manifest.fftSize>HALO&&start<HALO+CORE)contributors.push(f);
+ }
+ assert.deepEqual([contributors[0],contributors.at(-1),contributors.length],[148,1152,1005]);
+ for(let bin=0;bin<manifest.indices.length;bin++){
+  const base=bin*frames*2;
+  mask.fill(0,base,base+144*2);mask.fill(0,base+1168*2,base+frames*2);
+ }
+ const cropped=transform.decode(spectrum,mask,manifest,true);
+ assert.equal(cropped.length,SAMPLES);
+ assert.ok(cropped.subarray(0,HALO).every(x=>x===0));
+ assert.ok(cropped.subarray(HALO+CORE).every(x=>x===0));
+ assert.ok(full[0]!==0&&full.at(-1)!==0,'direct predictions retain context');
+ assert.ok(coreBytes(full).equals(coreBytes(cropped)),'synthesis changed a retained sample');
+ // Each outermost contributing frame must matter to the numerical comparison.
+ for(let bin=0;bin<manifest.indices.length;bin++){
+  const base=bin*frames*2;
+  for(const f of [148,1152])mask.fill(0,base+f*2,base+f*2+2);
+ }
+ const clipped=transform.decode(spectrum,mask,manifest,true);
+ for(const i of [HALO,HALO+CORE-1])assert.notEqual(clipped[i],full[i]);
 });
 
 test('a transferred proxy input leaves the spectrum intact and releases invalid front output',async()=>{

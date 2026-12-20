@@ -75,7 +75,18 @@ channel views. The index retains digests and checkpoint names. A donor must
 still pass the normal checksum, generation, shape and finite checks. Placement
 and overlap blending always run at the destination's original sample index.
 
-Direct WebAssembly execution reuses one temporal packing buffer and one mask.
+All twelve temporal layers receive every frame of the 13-second input.
+In the last frequency layer and both output heads, each frame is independent.
+The centered 2048-point inverse transform for frame `f` covers
+`[441*f - 1024, 441*f + 1024)`. Only frames 148 through 1152 intersect
+the 10-second core. Eight full 128-frame batches cover frames 144 through
+1167, preserving the original offsets and both ends of every crossfade.
+The public full-window predictor still reconstructs every frame. Checkpoints
+from the browser's core-only path keep their fixed size with zeroed margins.
+Crossfading on Android and in the browser uses the original double-precision
+weights. Both stems reuse one table for the entire song.
+
+Direct WebAssembly execution reuses one temporal packing buffer per lane and one mask.
 Frequency and head batches take views of live CPU tensors. The proxy path
 keeps independent inputs because transfer can detach their buffers. Verified
 little-endian checkpoint reads return non-overlapping views of the same
@@ -83,9 +94,39 @@ private payload. Consumers must not transfer a channel's backing buffer.
 
 A confirmed desktop browser with cross-origin isolation, at least nine logical
 processors and at least 8 GiB reported device memory can use eight threads
-during Studio WebAssembly separation. Other stages keep the existing ceiling
-of four. Without isolation the browser uses one. Android's native runtime
-retains its existing device qualification and thermal policy.
+during Studio WebAssembly separation. The front and output heads run
+individually. For each transformer block, two four-thread workers process
+alternating batches of four bands or 128 frames using the same Float32
+graphs. Both must finish each phase before the next can start. The parent
+commits the block only after both phases complete. On worker failure it
+discards the partial result and resumes the ordinary single-session path
+at the first unfinished block. The workers stop before the large output
+heads load. The same desktop capacity check allows eight threads in the
+WebAssembly singing stage. Without isolation the browser uses one.
+
+### Automatic Android performance
+
+The analysis service supplies a fresh CPU budget to each heavy Studio stage.
+The job bridge checks the current owner and generation. Saved project settings
+cannot request a larger pool. Android 10 or newer, a 64-bit process, at least
+eight available CPUs, 6 GiB of reported RAM and 2 GiB available above the
+system's low-memory threshold are required for eight threads. Low-RAM devices,
+battery saver, memory pressure, any reported thermal throttling or unavailable
+readings keep the original limit of four or fewer. Each native singing call
+checks again after model preparation, before opening its five sessions.
+
+The native singing encoder uses eight threads only on checked 10-, 14- and
+16-second input shapes. A shorter or irregular tail keeps its original samples
+and thread count. No inference window is shortened or padded to gain admission.
+The normal first and middle windows include the full two seconds of available
+neighboring context. All eight diffusion steps still run. The native separator
+retains its independent four- and eight-worker qualification, including
+same-device output comparisons. Isolated Android WebViews can use up to eight
+threads for Studio rhythm and fallback models, in a single session per graph.
+The rhythm boost requires full 1500-frame transformer inputs. The singing
+boost requires every window in that worker to have a checked shape, because
+its WebAssembly thread pool persists until the end of the stage. The
+additional pair of browser workers stays desktop-only.
 
 ## Atomic checkpoints and resume
 
@@ -158,10 +199,15 @@ manifest and compares both output hashes without saving audio.
 
 ```sh
 mkdir -p build
-git show e59f4fd7b946523b1c8069d306783f2277aa6724:web/analysis/separator-deux.js > build/baseline.cjs
-node tools/benchmark_deux_runtime.cjs --fixture web/demo/glass-castle.wav --passage-start-second 18 --implementation build/baseline.cjs --threads 4 --output build/baseline.json
-node tools/benchmark_deux_runtime.cjs --fixture web/demo/glass-castle.wav --passage-start-second 18 --threads 8 --exact-report build/baseline.json --output build/candidate.json
+git show 791dd902865b881f87d0bafa11c491ab3d4ca376:web/analysis/separator-deux.js > build/baseline.cjs
+node tools/benchmark_deux_runtime.cjs --fixture web/demo/glass-castle.wav --passage-start-second 18 --implementation build/baseline.cjs --threads 8 --output build/baseline.json
+node tools/benchmark_deux_runtime.cjs --fixture web/demo/glass-castle.wav --passage-start-second 18 --threads 8 --desktop-workers 2 --exact-report build/baseline.json --output build/candidate.json
 ```
+
+The desktop benchmark uses Node workers to run the packaged browser
+batch code. It fails if the parallel path falls back or either stem
+differs by a single bit. Omit `--desktop-workers 2` to exercise the
+single-session path against the same baseline.
 
 These local checks cover correctness and host timing. Device performance
 and release claims require separate controlled measurements.

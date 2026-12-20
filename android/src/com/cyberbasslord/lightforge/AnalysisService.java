@@ -272,6 +272,11 @@ public final class AnalysisService extends Service {
         JobBridge(String ownerJobId,long ownerGeneration,NativePassageTask ownerTask,NativeMdxTask ownerMdx,NativeGameTask ownerGame){this.ownerJobId=ownerJobId;this.ownerGeneration=ownerGeneration;this.ownerTask=ownerTask;this.ownerMdx=ownerMdx;this.ownerGame=ownerGame;}
         private boolean owns(String id){return ownerJobId.equals(id)&&ownsEngine(ownerJobId,ownerGeneration);}
         @JavascriptInterface public void logDiagnostic(String level,String source,String message){if(owns(ownerJobId))AppDiagnostics.log(AnalysisService.this,level,source,message);}
+        // Only the live service document may request a fresh stage budget.
+        // Never expose memory, battery or thermal readings to project data.
+        @JavascriptInterface public int studioThreads(String id){
+            return owns(id)?NativeGame.deviceThreads(AnalysisService.this):1;
+        }
         @JavascriptInterface public String nativeDeuxAvailability(String id){
             try{if(ownerTask==null||!owns(id))throw new IOException("Native analysis is unavailable.");return ownerTask.availability();}
             catch(Exception error){AppDiagnostics.record(AnalysisService.this,"native-compatibility",error);return bridgeError(error);}

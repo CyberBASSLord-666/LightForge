@@ -5,6 +5,13 @@
  */
 (function(root){'use strict';
 const RATE=44100,NFFT=2048,HOP=441,FRAMES=1301,SAMPLES=573300,HALO=66150,CORE=441000,STRIDE=220500,MIN_SIGNAL_PEAK=1e-7;
+const FRAME_BATCH=128,FULL_OUTPUT={first:0,end:FRAMES};
+// A centered inverse FFT at f contributes to [f*HOP-NFFT/2, f*HOP+NFFT/2).
+// Only frames 148..1152 intersect the 10 s core. Keep their row positions
+// modulo 16 and round out to whole batches of 128, giving [144,1168).
+const firstNeeded=Math.floor((HALO-NFFT/2)/HOP)+1,endNeeded=Math.ceil((HALO+CORE+NFFT/2)/HOP);
+const firstOutput=Math.floor(firstNeeded/16)*16;
+const CORE_OUTPUT={first:firstOutput,end:Math.min(FRAMES,firstOutput+Math.ceil((endNeeded-firstOutput)/FRAME_BATCH)*FRAME_BATCH)};
 function localStageClock(){
  const finite=value=>typeof value==='number'&&Number.isFinite(value)?value:null;
  const read=(object,key)=>{try{return object==null?undefined:object[key];}catch(_){return undefined;}};
@@ -26,25 +33,64 @@ class Transform{
    for(let b=0;b<=NFFT/2;b++){const at=((b*2+c)*FRAMES+f)*2;spectrum[at]=re[b];spectrum[at+1]=im[b];}
   }return spectrum;
  }
- decode(spectrum,mask,manifest){
+ decode(spectrum,mask,manifest,coreOnly=false){
   if(mask.length!==manifest.indices.length*FRAMES*2)throw Error('Studio separator returned an invalid mask.');
-  const summed=new Float32Array(spectrum.length),{re,im,window}=this;
-  for(let j=0;j<manifest.indices.length;j++){const dst=manifest.indices[j]*FRAMES*2,src=j*FRAMES*2;for(let i=0;i<FRAMES*2;i++)summed[dst+i]+=mask[src+i];}
+  const summed=new Float32Array(spectrum.length),{re,im,window}=this,{first,end}=coreOnly?CORE_OUTPUT:FULL_OUTPUT;
+  for(let j=0;j<manifest.indices.length;j++){const dst=manifest.indices[j]*FRAMES*2,src=j*FRAMES*2;for(let i=first*2;i<end*2;i++)summed[dst+i]+=mask[src+i];}
   const pcm=new Float32Array(SAMPLES+NFFT);
-  for(let c=0;c<2;c++)for(let f=0;f<FRAMES;f++){
+  for(let c=0;c<2;c++)for(let f=first;f<end;f++){
    re.fill(0);im.fill(0);for(let b=0;b<=NFFT/2;b++){const at=((b*2+c)*FRAMES+f)*2,d=manifest.bandsPerFrequency[b],ar=spectrum[at],ai=spectrum[at+1],mr=summed[at]/Math.max(1e-8,d),mi=summed[at+1]/Math.max(1e-8,d),r=ar*mr-ai*mi,v=ar*mi+ai*mr;if(!Number.isFinite(r)||!Number.isFinite(v))throw Error('Studio separation produced invalid audio.');re[b]=r;im[b]=v;if(b&&b<NFFT/2){re[NFFT-b]=r;im[NFFT-b]=-v;}}
    this.fft.run(re,im,true);for(let i=0;i<NFFT;i++)pcm[f*HOP+i]+=re[i]*window[i]*.5;
   }
-  const out=new Float32Array(SAMPLES);for(let i=0;i<SAMPLES;i++)out[i]=pcm[i+NFFT/2]/Math.max(1e-12,this.norm[i+NFFT/2]);return out;
+  // Keep the fixed-size checkpoint layout. No consumer of a process() passage
+  // ever reads the context samples, including when a later passage reuses it.
+  const out=new Float32Array(SAMPLES),from=coreOnly?HALO:0,to=coreOnly?HALO+CORE:SAMPLES;
+  for(let i=from;i<to;i++)out[i]=pcm[i+NFFT/2]/Math.max(1e-12,this.norm[i+NFFT/2]);return out;
  }
 }
-async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,telemetry}){
+// Both schedules run identical tensors. A lane owns every other complete
+// batch, so no attention reduction or FFT sum crosses a worker boundary.
+async function blockPass({ort,values,temporal,coreOnly,run,scratch,lane=0,lanes=1,
+                          direct=true,timed=(_,fn)=>fn(),progress=()=>{}}){
+ const {first:start,end}=temporal?{first:0,end:60}:coreOnly?CORE_OUTPUT:FULL_OUTPUT;
+ const step=temporal?4:FRAME_BATCH;
+ let runs=0;
+ for(let first=start+lane*step;first<end;first+=step*lanes){
+  const count=Math.min(step,end-first);
+  const data=timed('preprocessing',()=>{
+   if(!temporal)return direct?values.subarray(first*60*256,(first+count)*60*256):values.slice(first*60*256,(first+count)*60*256);
+   const data=scratch||new Float32Array(count*FRAMES*256);
+   for(let b=0;b<count;b++)for(let f=0;f<FRAMES;f++)data.set(values.subarray((f*60+first+b)*256,(f*60+first+b+1)*256),(b*FRAMES+f)*256);
+   return data;
+  });
+  const input=new ort.Tensor('float32',data,temporal?[count,FRAMES,256]:[count,60,256]);let output;
+  try{
+   output=await run(input);
+   timed('postprocessing',()=>{
+    const result=output.data;
+    if(!(result instanceof Float32Array)||result.length!==count*(temporal?FRAMES:60)*256)throw Error('Studio block returned invalid features.');
+    if(temporal){
+     for(let b=0;b<count;b++)for(let f=0;f<FRAMES;f++)values.set(result.subarray((b*FRAMES+f)*256,(b*FRAMES+f+1)*256),(f*60+first+b)*256);
+    }else values.set(result,first*60*256);
+   });
+  }finally{input.dispose();output?.dispose();}
+  runs++;progress((first+count-start)/(end-start));
+ }
+ return runs;
+}
+async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,telemetry,desktopWorkers=true}){
  // These disjoint spans measure local work only; native bridge waits are not model inference.
  const timed=(name,fn)=>telemetry?.measure?telemetry.measure('performance.'+name,fn,{component:'deux'}):fn();
  const timedAsync=(name,fn)=>telemetry?.measureAsync?telemetry.measureAsync('performance.'+name,fn,{component:'deux',runtime:'onnxruntime-web-wasm'}):fn();
  const manifest=await(await fetch(new URL('manifest.json',baseUrl))).json();
- let transform=null,closed=false,session=null,sessionName=null;
- if(manifest.execution!=='bounded-independent-batches-v1'||manifest.headFrames!==128||manifest.frames!==FRAMES||manifest.samples!==SAMPLES||manifest.indices.length!==3958||manifest.bandsPerFrequency.length!==1025)throw Error('Studio separation model configuration is invalid.');
+ let transform=null,closed=false,session=null,sessionName=null,stopTeam=null;
+ // The outer worker admits eight threads only on qualified, isolated desktops.
+ let canSplit=false;
+ try{
+  canSplit=desktopWorkers&&!nativePredict&&ort.env?.wasm?.numThreads===8&&ort.env.wasm.proxy!==true&&
+   root.crossOriginIsolated===true&&typeof root.Worker==='function'&&typeof SharedArrayBuffer==='function';
+ }catch(_){/* Hardware hints and worker support are optional. */}
+ if(manifest.execution!=='bounded-independent-batches-v1'||manifest.headFrames!==FRAME_BATCH||manifest.frames!==FRAMES||manifest.samples!==SAMPLES||manifest.indices.length!==3958||manifest.bandsPerFrequency.length!==1025)throw Error('Studio separation model configuration is invalid.');
  async function releaseStage(){const previous=session;session=null;sessionName=null;if(previous)await previous.release();}
  async function stage(name,input){
   if(closed)throw Error('Studio separation is closed.');
@@ -58,22 +104,83 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,te
  const frames=(values,first,count)=>timed('preprocessing',()=>direct
   ?values.subarray(first*60*256,(first+count)*60*256)
   :values.slice(first*60*256,(first+count)*60*256));
- async function boundedBlock(values,scratch,index,progress){
-  const name='block-'+String(index).padStart(2,'0');
-  for(let first=0;first<60;first+=4){
-   const count=Math.min(4,60-first),data=timed('preprocessing',()=>{const data=scratch||new Float32Array(count*FRAMES*256);
-   for(let b=0;b<count;b++)for(let f=0;f<FRAMES;f++)data.set(values.subarray((f*60+first+b)*256,(f*60+first+b+1)*256),(b*FRAMES+f)*256);return data;});
-   const input=new ort.Tensor('float32',data,[count,FRAMES,256]);let output;
-   try{output=await stage(name+'-time',input);timed('postprocessing',()=>{const result=output.data;for(let b=0;b<count;b++)for(let f=0;f<FRAMES;f++)values.set(result.subarray((b*FRAMES+f)*256,(b*FRAMES+f+1)*256),(f*60+first+b)*256);});}
-   finally{input.dispose();output?.dispose();}progress(.75*(first+count)/60);
+ // Keep a private copy of the last completed block until both lanes finish.
+ // An unavailable worker or damaged response falls back at the same block.
+ async function splitBlocks(values,coreOnly,progress){
+  const team=[],pending=new Set();
+  let shared,controller,failed=false;
+  const stop=()=>{
+   controller?.abort();
+   for(const worker of team)worker.terminate();
+   for(const fail of pending)fail();
+   team.length=0;
+  };
+  stopTeam=stop;
+  function dispatch(worker,lane,message){
+   return new Promise((resolve,reject)=>{
+    function finish(error){
+     clearTimeout(timer);pending.delete(fail);
+     worker.onmessage=null;
+     if(error)reject(error);else resolve();
+    }
+    const fail=()=>finish(Error('Studio batch worker is unavailable.'));
+    const timer=setTimeout(fail,60000);pending.add(fail);
+    worker.onmessage=({data})=>{
+     const total=message.temporal?15:message.coreOnly?8:11;
+     if(data?.failed||data?.id!==message.id||data.lane!==lane||data.runs!==Math.ceil((total-lane)/2))return fail();
+     finish();
+    };
+    try{worker.postMessage({...message,values:shared,lane});}catch(_){fail();}
+   });
   }
-  for(let first=0;first<FRAMES;first+=128){
-   const count=Math.min(128,FRAMES-first),input=new ort.Tensor('float32',frames(values,first,count),[count,60,256]);let output;
-   try{output=await stage(name+'-frequency',input);timed('postprocessing',()=>values.set(output.data,first*60*256));}finally{input.dispose();output?.dispose();}
-   progress(.75+.25*(first+count)/FRAMES);
+  async function pass(i,temporal){
+   const name='block-'+String(i).padStart(2,'0')+(temporal?'-time':'-frequency');
+   const graph=await timedAsync('model_initialization',async()=>{
+    const response=await fetch(new URL(name+'.onnx',baseUrl),{signal:controller.signal});
+    if(!response.ok)throw Error('Studio block unavailable.');
+    return new Uint8Array(await response.arrayBuffer());
+   });
+   if(closed||failed)throw Error('Studio batch worker is unavailable.');
+   if(!team.length){
+    const url=new URL('../../deux-batches.js',baseUrl);
+    for(let lane=0;lane<2;lane++){
+     const worker=new root.Worker(url);
+     team.push(worker);
+     worker.onerror=worker.onmessageerror=event=>{
+      event.preventDefault?.();failed=true;
+      for(const fail of pending)fail();
+     };
+    }
+   }
+   const message={id:name,temporal,coreOnly:i===11&&coreOnly,graph};
+   await timedAsync('block_workers',()=>Promise.all(team.map((worker,lane)=>dispatch(worker,lane,message))));
   }
+  let completed=0;
+  try{
+   while(completed<12){
+    try{
+     if(!shared){
+      controller=new AbortController();
+      shared=new Float32Array(new SharedArrayBuffer(values.byteLength));
+      shared.set(values);
+     }
+     await pass(completed,true);
+     await pass(completed,false);
+    }catch(error){
+     if(closed||error?.name==='AbortError')throw error;
+     canSplit=false;telemetry?.increment?.('deux.blockFallback');
+     break;
+    }
+    // The previous stage has finished on both lanes. No lane can touch
+    // these values again until the next dispatch.
+    if(closed)throw Error('Studio separation is closed.');
+    values.set(shared);completed++;progress((1+completed)/15);
+   }
+  }finally{stop();stopTeam=null;}
+  if(completed===12)telemetry?.increment?.('deux.parallelPassages');
+  return completed;
  }
- async function predict(stereo,progress=()=>{}){
+ async function predict(stereo,progress=()=>{},coreOnly=false){
   // Native, fully restored and silent passages never need a WASM STFT workspace.
   if(!transform)transform=new Transform();
   const spectrum=timed('preprocessing',()=>transform.encode(stereo)),input=new ort.Tensor('float32',direct?spectrum:spectrum.slice(),[1,2050,FRAMES,2]);let front;
@@ -84,24 +191,37 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,te
    const values=front.data;
    if(!(values instanceof Float32Array)||values.length!==FRAMES*60*256)throw Error('Studio separation returned invalid features.');
    progress(1/15);
-   const scratch=direct?timed('preprocessing',()=>new Float32Array(4*FRAMES*256)):null;
-   for(let i=0;i<12;i++)await boundedBlock(values,scratch,i,p=>progress((1+i+p)/15));
-   // The complete mask is overwritten before each synchronous decode.
+   const outputFrames=coreOnly?CORE_OUTPUT:FULL_OUTPUT;
+   let completed=0;
+   if(canSplit){
+    await releaseStage();
+    completed=await splitBlocks(values,coreOnly,progress);
+   }
+   // All temporal blocks need the entire 13 s input. Only the last frequency
+   // pass and heads have no subsequent dependency across frames.
+   const scratch=direct&&completed<12?timed('preprocessing',()=>new Float32Array(4*FRAMES*256)):null;
+   for(let i=completed;i<12;i++)for(const temporal of [true,false]){
+    const name='block-'+String(i).padStart(2,'0')+(temporal?'-time':'-frequency');
+    await blockPass({ort,values,temporal,coreOnly:i===11&&coreOnly,scratch,direct,timed,run:input=>stage(name,input),
+     progress:p=>progress((1+i+(temporal?.75*p:.75+.25*p))/15)});
+   }
+   // Both heads overwrite the same frame range at its original offsets.
+   const {first:start,end}=outputFrames;
    const out={},mask=new Float32Array(manifest.indices.length*FRAMES*2);
    for(let role=0;role<2;role++){
-    for(let first=0;first<FRAMES;first+=128){
-     const count=Math.min(128,FRAMES-first),input=new ort.Tensor('float32',frames(values,first,count),[1,count,60,256]);let y;
+    for(let first=start;first<end;first+=FRAME_BATCH){
+     const count=Math.min(FRAME_BATCH,end-first),input=new ort.Tensor('float32',frames(values,first,count),[1,count,60,256]);let y;
      try{
       y=await stage('head-'+role,input);
       const result=y.data;
       if(result.length!==manifest.indices.length*count*2)throw Error('Studio separator returned an invalid mask batch.');
       timed('postprocessing',()=>{for(let bin=0;bin<manifest.indices.length;bin++)mask.set(result.subarray(bin*count*2,(bin+1)*count*2),(bin*FRAMES+first)*2);});
      }finally{input.dispose();y?.dispose();}
-     progress((13+role+(first+count)/FRAMES)/15);
+     progress((13+role+(first+count-start)/(end-start))/15);
     }
     // Model creation temporarily copies weights. Release each large head before
     // decoding or opening the next one, and never carry it into another passage.
-    await releaseStage();out[role===0?'vocals':'accompaniment']=timed('postprocessing',()=>transform.decode(spectrum,mask,manifest));
+    await releaseStage();out[role===0?'vocals':'accompaniment']=timed('postprocessing',()=>transform.decode(spectrum,mask,manifest,coreOnly));
    }
    return out;
   }finally{front?.dispose();await releaseStage();}
@@ -198,7 +318,7 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,te
   // Only a caller with a pinned, immutable source may reuse pre-scan results.
   // Generic readers can change between reads and keep the original recheck.
   const immutableSource=read?.immutableSource===true;
-  let pending=null,emitted=0,chunks=0,restoredPassages=0;const timing=stageClock(),passageCount=1+Math.max(0,Math.ceil((total-CORE)/STRIDE));
+  let pending=null,weights=null,emitted=0,chunks=0,restoredPassages=0;const timing=stageClock(),passageCount=1+Math.max(0,Math.ceil((total-CORE)/STRIDE));
   const canReuse=passageCount>1&&typeof checkpoint?.readFloats==='function'&&typeof checkpoint?.writeFloats==='function'&&hasDigest();
   const usefulPlan=nativePredict?await usefulPassages(read,passageCount,onProgress,canReuse):null;
   let decoded=!nativePredict&&canReuse?new Map():null;
@@ -232,7 +352,7 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,te
    const report=(p,extra={})=>onProgress({progress:Math.min(1,(start+(last?keep:STRIDE)*p)/total),processedSeconds:start/RATE,passageIndex:chunks+1,passageCount,passagesCompleted:chunks,restoredPassages,checkpointSaved:false,message:'Studio · passage '+(chunks+1)+' of '+passageCount+' · '+Math.round(p*100)+'%',...extra});
    report(0);
    const saved=restored?cached:reused?previous:null;
-   const estimated=saved?{vocals:saved[0],accompaniment:saved[1]}:peak<MIN_SIGNAL_PEAK?{vocals:new Float32Array(SAMPLES),accompaniment:new Float32Array(SAMPLES)}:nativePredict?await nativePredict(start-HALO,p=>report(p),usefulPlan?usefulAfterCurrent+1:-1):await predict(stereo,p=>report(p));
+   const estimated=saved?{vocals:saved[0],accompaniment:saved[1]}:peak<MIN_SIGNAL_PEAK?{vocals:new Float32Array(SAMPLES),accompaniment:new Float32Array(SAMPLES)}:nativePredict?await nativePredict(start-HALO,p=>report(p),usefulPlan?usefulAfterCurrent+1:-1):await predict(stereo,p=>report(p),true);
    if(usefulPlan)usefulPlan.remaining=usefulAfterCurrent;
    if(!validChannel(estimated?.vocals)||!validChannel(estimated?.accompaniment))throw Error('Studio separation returned invalid passage audio.');
    let checkpointSaved=restored;
@@ -241,14 +361,39 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,te
     if(digest)decoded.set(digest,key);
    }
    if(saved)restoredPassages++;
-   const core=timed('postprocessing',()=>{const core={};for(const role of ['vocals','accompaniment']){core[role]=estimated[role].slice(HALO,HALO+keep);if(pending){const overlap=Math.min(pending[role].length,keep);for(let i=0;i<overlap;i++){const weight=.5-.5*Math.cos(Math.PI*(i+.5)/STRIDE);core[role][i]=pending[role][i]*(1-weight)+core[role][i]*weight;}}}return core;});
+   if(closed)throw Error('Studio separation is closed.');
    const count=last?keep:STRIDE;if(start!==emitted)throw Error('Studio separation lost the source clock.');
-   const chunk=timed('postprocessing',()=>({vocals:core.vocals.slice(0,count),accompaniment:core.accompaniment.slice(0,count),startSample:start,sampleRate:RATE}));await onChunk(chunk);emitted+=count;chunks++;pending=timed('postprocessing',()=>last?null:{vocals:core.vocals.slice(STRIDE),accompaniment:core.accompaniment.slice(STRIDE)});
+   const chunk=timed('postprocessing',()=>{
+    // Every non-final core has two full strides. Keep only its second half
+    // privately and mix directly into independently owned output buffers.
+    const tail=last?null:pending||{vocals:new Float32Array(STRIDE),accompaniment:new Float32Array(STRIDE)};
+    if(pending&&!weights){
+     // Retain the original double-precision weights until the Float32 store.
+     weights=new Float64Array(STRIDE);
+     for(let i=0;i<STRIDE;i++)weights[i]=.5-.5*Math.cos(Math.PI*(i+.5)/STRIDE);
+    }
+    const chunk={startSample:start,sampleRate:RATE},overlap=pending?STRIDE:0;
+    for(const role of ['vocals','accompaniment']){
+     const source=estimated[role],out=new Float32Array(count),previous=pending?.[role];
+     for(let i=0;i<overlap;i++){
+      const weight=weights[i];
+      out[i]=previous[i]*(1-weight)+source[HALO+i]*weight;
+     }
+     if(count>overlap)out.set(source.subarray(HALO+overlap,HALO+count),overlap);
+     if(tail)tail[role].set(source.subarray(HALO+STRIDE,HALO+CORE));
+     chunk[role]=out;
+    }
+    pending=tail;
+    return chunk;
+   });
+   await onChunk(chunk);
+   if(closed)throw Error('Studio separation is closed.');
+   emitted+=count;chunks++;
    onProgress({progress:emitted/total,processedSeconds:emitted/RATE,passageIndex:chunks,passageCount,passagesCompleted:chunks,restoredPassages,checkpointSaved,message:saved?(reused?'Reused matching passage ':'Restored completed passage ')+chunks+' of '+passageCount:'Studio · passage '+chunks+' of '+passageCount+' complete'});if(last)break;
   }
   if(emitted!==total)throw Error('Studio separation ended before the audio.');
   return {name:'Mel-Band RoFormer Deux',modelId:manifest.id,modelSha256:manifest.checkpointSHA256,runtime:nativePredict?'onnxruntime-android-cpu':'onnxruntime-web-wasm',sourceSeparated:true,sampleRate:RATE,sourceChannels:2,stems:['vocals','accompaniment'],method:'Dual trained stereo source separation; Float32 bounded transformer with complete attention',contextSeconds:13,coreSeconds:10,overlapSeconds:5,chunks,restoredPassages,estimated:true,analysisSeconds:timing.seconds(),alignment:'Original PCM clock; centered STFT and normalized overlap-add with complementary chunk crossfades',limitations:['Vocal and instrumental estimates can contain bleed; neither is an isolated bass instrument.','Lead and backing singers share one vocal source; no lyrics or word alignment.']};
- },async release(){if(closed)return;closed=true;await releaseStage();}};
+ },async release(){if(closed)return;closed=true;stopTeam?.();await releaseStage();}};
 }
-root.LightForgeDeux={create,Transform};if(typeof module!=='undefined'&&module.exports)module.exports=root.LightForgeDeux;
+root.LightForgeDeux={create,Transform,blockPass};if(typeof module!=='undefined'&&module.exports)module.exports=root.LightForgeDeux;
 })(typeof self!=='undefined'?self:globalThis);

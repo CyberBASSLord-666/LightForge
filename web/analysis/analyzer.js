@@ -127,7 +127,7 @@ function resourceDiagnostics(timings,scheduler,totalWallClockMs){
 async function analyze(audioUrl,options={},onProgress=()=>{},signal){
  const aborted=()=>new DOMException('Analysis cancelled','AbortError');
  if(signal?.aborted)throw aborted();
- const {nativePredict,nativeMdx,nativeGame,analysisImplementationFingerprint:ignoredImplementationFingerprint,analysisAssetFingerprint:ignoredAssetFingerprint,nativeRuntimeProfile:ignoredNativeRuntimeProfile,cacheIdentityQuery:ignoredCacheIdentityQuery,cacheIdentityNativeRuntimeProfile:ignoredCacheIdentityNativeRuntimeProfile,cacheIdentityExecution:ignoredCacheIdentityExecution,cacheIdentityRefreshEpoch:ignoredCacheIdentityRefreshEpoch,analysisRefreshEpoch:requestedRefreshEpoch,analysisNativeFallback:requestedNativeFallback,onNativeFallback:requestedNativeFallbackPersistence,...serializableOptions}=options;
+ const {nativePredict,nativeMdx,nativeGame,readStudioThreads,analysisImplementationFingerprint:ignoredImplementationFingerprint,analysisAssetFingerprint:ignoredAssetFingerprint,nativeRuntimeProfile:ignoredNativeRuntimeProfile,cacheIdentityQuery:ignoredCacheIdentityQuery,cacheIdentityNativeRuntimeProfile:ignoredCacheIdentityNativeRuntimeProfile,cacheIdentityExecution:ignoredCacheIdentityExecution,cacheIdentityRefreshEpoch:ignoredCacheIdentityRefreshEpoch,analysisRefreshEpoch:requestedRefreshEpoch,analysisNativeFallback:requestedNativeFallback,onNativeFallback:requestedNativeFallbackPersistence,...serializableOptions}=options;
  const actualOptions={...serializableOptions,nativePredict,nativeMdx,nativeGame,nativeRuntimeProfile:options.nativeRuntimeProfile};
  if(suppliedRefreshEpochIsInvalid(requestedRefreshEpoch))throw Error('Analysis refresh epoch is invalid. Start a fresh analysis again.');
  const refreshEpoch=normalizeRefreshEpoch(requestedRefreshEpoch);
@@ -151,6 +151,7 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
  delete serializableOptions.studioRhythmSha256;
  delete serializableOptions.studioRhythmId;
  delete serializableOptions.studioWorkId;
+ delete serializableOptions.androidThreads;
  const fallbackDiagnostic=requestedNativeFallback&&typeof requestedNativeFallback==='object'&&typeof requestedNativeFallback.attemptedExecution==='string'&&typeof requestedNativeFallback.reason==='string'?{schemaVersion:1,attemptedExecution:requestedNativeFallback.attemptedExecution.slice(0,80),reason:requestedNativeFallback.reason.slice(0,120),resultExecution:'wasm-v1'}:null;
  const clock=createDiagnosticClock(),runOptions={...serializableOptions,cacheKey,workId,supportsNativeDeux:hasNative,supportsNativeMdx:hasMdx,supportsNativeGame:hasGame,supportsNativeGameBatch:hasGame&&typeof nativeGame.batch==='function',analysisImplementationFingerprint:cacheIdentity.implementationFingerprint,analysisAssetFingerprint:cacheIdentity.assetFingerprint,nativeRuntimeProfile:cacheIdentity.nativeRuntimeProfile},stages=stagesFor(actualOptions),timings={},started=clock.start;let value={},progress=0;
  function runStage(stage){return new Promise((resolve,reject)=>{
@@ -243,7 +244,17 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
   };
   worker.onerror=e=>end(new Error(e.message||'The '+stage+' engine stopped. Completed passages are saved; reopen and resume.'));
   worker.onmessageerror=()=>end(new Error('The '+stage+' engine returned an unreadable response.'));
-  try{worker.postMessage({audioUrl:String(audioUrl),options:{...runOptions,studioWorkId,studioRhythmId},stage,value});}catch(error){end(error);}
+  // Recheck immediately before each heavy stage, including a WASM retry.
+  // The callback stays on the service thread and cannot be restored from JSON.
+  let androidThreads;
+  if(typeof readStudioThreads==='function'){
+   androidThreads=0;
+   if(runOptions.analysisQuality!=='balanced'&&['rhythm','separation','voice'].includes(stage))try{
+    const threads=readStudioThreads();
+    if([1,2,3,4,8].includes(threads))androidThreads=threads;
+   }catch(_){/* Older WebViews keep the original limits. */}
+  }
+  try{worker.postMessage({audioUrl:String(audioUrl),options:{...runOptions,studioWorkId,studioRhythmId,androidThreads},stage,value});}catch(error){end(error);}
  });}
  let schedulerLease=null,schedulerDiagnostics=null,restartWithWasm=false,restartProgress=0,restartReason=null;
  try{
@@ -322,7 +333,7 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
   }
   // Retry only under a distinct verified WASM identity while retaining this
   // fresh-run epoch.
-  return analyze(audioUrl,{...actualOptions,nativePredict:undefined,nativeMdx:undefined,nativeGame:undefined,nativeRuntimeProfile:undefined,analysisRefreshEpoch:refreshEpoch,analysisNativeFallback:{attemptedExecution:cacheIdentity.execution,reason:restartReason||'native-fallback'}},value=>{
+  return analyze(audioUrl,{...actualOptions,readStudioThreads,nativePredict:undefined,nativeMdx:undefined,nativeGame:undefined,nativeRuntimeProfile:undefined,analysisRefreshEpoch:refreshEpoch,analysisNativeFallback:{attemptedExecution:cacheIdentity.execution,reason:restartReason||'native-fallback'}},value=>{
    const next=Math.max(restartProgress,Math.min(1,Number(value?.progress)||0));
    onProgress({...value,progress:next});
   },signal);

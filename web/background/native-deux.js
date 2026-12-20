@@ -23,6 +23,7 @@
    if(typeof token!=='string'||!/^[a-f0-9-]{36}$/.test(token))throw Error('Invalid native passage response.');
    const cancel=()=>{try{bridge.nativeDeuxCancel(jobId,token);}catch{}};
    signal?.addEventListener('abort',cancel,{once:true});
+   let quickChecks=5;
    try{
     while(true){
      if(signal?.aborted)throw abortError();
@@ -33,8 +34,13 @@
       onProgress({progress:1,message:value.message});return {url:value.url};
      }
      if(value.state!=='running')throw Error(value.message||'Native Studio analysis stopped. Completed passages remain saved.');
-     onProgress({progress:Math.max(0,Math.min(1,Number(value.progress)||0)),message:value.message||'Native Studio analysis'});
-     await new Promise(resolve=>setTimeout(resolve,500));
+     const progress=Math.max(0,Math.min(1,Number(value.progress)||0));
+     onProgress({progress,message:value.message||'Native Studio analysis'});
+     // The last reconstruction batches can report 1 before decode and file
+     // sync finish. Subdivide just one poll interval and still require completed.
+     const finishing=progress>=.995&&quickChecks>0;
+     if(finishing)quickChecks--;
+     await new Promise(resolve=>setTimeout(resolve,finishing?100:500));
      if(signal?.aborted)throw abortError();
      value=decode(bridge.nativeDeuxStatus(jobId,token));
     }
