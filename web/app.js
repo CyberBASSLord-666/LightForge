@@ -323,7 +323,7 @@ function syncRouting(s){
  const heat=s.palette==='heat',enabled=!!s.enabled.interior;
  $('heatLegend').hidden=!heat||!enabled;
  if(heat&&enabled){
-  const colors=ShowEngine.normalizeSettings({heatColors:s.heatColors}).heatColors||ShowEngine.defaultHeatColors;
+  const colors=ShowEngine.normalizeHeatColors(s.heatColors)||ShowEngine.defaultHeatColors;
   heatInputs.forEach((id,i)=>{$(id).value=colors[i];});
   drawHeatGradient(colors);
   $('resetHeat').hidden=colors.every((v,i)=>v===ShowEngine.defaultHeatColors[i]);

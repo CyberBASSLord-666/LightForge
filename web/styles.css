@@ -491,6 +491,10 @@ dialog { max-height:calc(100vh - 32px); max-height:calc(100dvh - 32px); overflow
 .music-routing select{width:100%;max-width:100%;min-width:0;min-height:46px;font-size:14px}
 .music-routing .heat-gradient{height:6px;background:linear-gradient(90deg,#183dff,#9136ed 28%,#fb204c 53%,#ffa321 79%,#fff4cd);border-radius:6px}
 #beamFeedback{color:#86e8d5;margin:0 0 14px;font-variant-numeric:tabular-nums}
+#beamLoops{font-size:13px;margin:0 0 16px}
+#beamLoops>div{display:flex;gap:6px;margin-top:8px}
+#beamLoops button{flex:1;min-height:44px;min-width:0;background:#102c33;border:1px solid #58dec44d;color:#abf5e8;border-radius:11px;padding:5px 2px;font-size:13px;font-variant-numeric:tabular-nums}
+#beamLoops button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 .music-routing .heat-colors{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:9px 0}
 .music-routing .heat-colors label{display:flex;align-items:center;justify-content:center;gap:6px;margin:0;position:relative;min-width:0;min-height:46px;background:#192733;border:1px solid #344655;border-radius:11px;font-size:12px;letter-spacing:0;font-weight:630;text-transform:none;color:#e6f3fc;cursor:pointer}
 .music-routing .heat-colors input[type=color]{display:block;width:21px;height:21px;min-width:0;min-height:0;border-radius:50%;border:1px solid #ffffff80;padding:0;overflow:hidden;cursor:pointer;background:none;appearance:none}

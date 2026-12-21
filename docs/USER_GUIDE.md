@@ -89,6 +89,9 @@ their original frames and colors until you edit them.
   The count below the switch checks how many planned accents reached the
   main beams in the finished show, including how many hit both sides.
   Manual edits, muted lights and timing adjustments can change this count.
+  Under **Loop a highlight**, tap a time to play a 10-second loop around
+  that hit. Playback usually starts two seconds before the hit.
+  This sets the rehearsal loop. Tap **Loop on** to resume normal playback.
 - Under **Cabin color**, choose **Beat heatmap**. The dashboard and door strips
   move from cool blues and violets through red and amber to warm white as the
   music builds. The display is gentler. The strip peaks follow the lights and
@@ -139,8 +142,12 @@ The USB show still uses the prepared WAV.
 
 To check a drop, move the playhead just before it and change **Video length**
 to 10 or 30 seconds. Check the start and end times shown. Near the end of
-the song, the clip starts earlier to fit. Return to **Full show** when
-you're ready to render the whole performance.
+the song, the clip starts earlier to fit.
+
+To save exactly the passage you rehearsed, choose **Rehearsal loop**. This
+records one pass between A and B, even if playback is paused elsewhere.
+Use a highlight or set those points under **Audio layers and looping**.
+Return to **Full show** when you're ready to render the whole performance.
 
 For a smaller file and less rendering work, try **1080p, 30 fps, Efficient**.
 4K at 60 fps renders eight times as many pixels per second. Check both the

@@ -97,6 +97,15 @@ public final class MovieJobBridge {
             double clip=config.optDouble("clipSeconds",0),start=config.optDouble("startSeconds",0);
             if((clip!=0&&clip!=10&&clip!=30)||!Double.isFinite(start)||start<0||start>14400)
                 return "!Check your clip length and start time.";
+            if(config.has("endSeconds")){
+                Object endpoint=config.opt("endSeconds");
+                if(clip!=0||!config.has("startSeconds")||!(endpoint instanceof Number))
+                    return "!Check your rehearsal loop times.";
+                double end=((Number)endpoint).doubleValue();
+                // Match the editor tolerance for an exact 100 ms loop, e.g. 0.2 to 0.3.
+                if(!Double.isFinite(end)||end>14401||end-start<.1-1e-9)
+                    return "!Choose a rehearsal loop at least 0.1 seconds long within the track.";
+            }
             if(config.has("wrapId")&&(token==null||!token.equals(config.getString("wrapId"))||wrap.length()!=expected))
                 return "!The wrap did not finish loading. Try applying it again.";
             config.put("projectId",projectId).put("frameSHA256",frameSHA256);

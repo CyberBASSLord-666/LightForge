@@ -44,6 +44,7 @@ for(const stepMs of [15,20])test('final primary hits include overlaps with struc
  assert.deepEqual(beams.targetFrames,[1,2,3,4].map(time=>Math.round((time+.037)/(stepMs/1000))));
  assert.equal(beams.realized,3);
  assert.equal(beams.matched,4);
+ assert.deepEqual(beams.highlights,[beams.targetFrames[1]],'loop the musical attack, not the lamp advance');
  assert.equal(beams.structural,1);
  assert.equal(beams.paired,4);
  assert.equal(beams.enabledSides,2);
@@ -73,6 +74,8 @@ test('a muted attack, previous hold and combined aliases are judged from the fin
  assert.equal(beams.selected,4);
  assert.equal(beams.matched,3);
  assert.equal(beams.paired,2);
+ assert.equal(beams.highlights.length,1);
+ assert.ok(beams.targetFrames.slice(2).includes(beams.highlights[0]),'skip held or muted commands');
  assert.equal(beams.structural,1);
  const result=Takes.select(song,settings,{original});
  assert.equal(result.report.candidates[0].metrics.mainBeams,62.5);

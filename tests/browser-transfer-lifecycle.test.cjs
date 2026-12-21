@@ -168,7 +168,7 @@ function restoreEditor(){
    startAnalysis(){started++;return '{}';}};
  w.fetch=async()=>({ok:true,json:async()=>structuredClone(saved)});
  const result=compiled=>({compiled,show:{duration:2,stepMs:20,frameCount:100,frames:new w.Uint8Array(20000),validation:{valid:true}}});
- w.ShowEngine={stateAt:()=>null};w.MusicAnalyzer={};
+ w.ShowEngine={...require('../web/engine/show-engine.js'),stateAt:()=>null};w.MusicAnalyzer={};
  w.ShowCompiler={restore:async compiled=>{restores.push(compiled.frameData);if(fail)throw Error('Frame verification failed');return result(compiled);},
    generate:async()=>{generated++;return result({frameData:'replacement'});}};
  w.eval(source);

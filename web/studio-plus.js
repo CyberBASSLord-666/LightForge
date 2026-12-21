@@ -104,17 +104,41 @@
  $('wrapFile').onchange=()=>{const file=$('wrapFile').files?.[0];if(file)wrap(file);};
  action('clearWrap',()=>wrap(null));
  const film=window.AndroidFilm?.enabled?.()?window.AndroidFilm:null;
+ const useLoop=()=>$('movieClip').value==='loop';
  function movieOptions(){
+  const config={height:Number($('movieHeight').value),fps:Number($('movieFPS').value),
+   profile:$('movieProfile').value,view:$('movieView').value==='director'?'director':app.vehiclePreview.view};
+  if(useLoop()){
+   const loop=window.StudioTools?.getLoop?.();
+   if(!Number.isFinite(loop?.a)||!Number.isFinite(loop.b)||loop.a<0||loop.b-loop.a<.1-1e-9)return null;
+   return {...config,clipSeconds:0,startSeconds:loop.a,endSeconds:loop.b};
+  }
   const clipSeconds=Number($('movieClip').value),playhead=$('audio').currentTime;
-  return {height:Number($('movieHeight').value),fps:Number($('movieFPS').value),
-   profile:$('movieProfile').value,view:$('movieView').value==='director'?'director':app.vehiclePreview.view,
-   clipSeconds,startSeconds:clipSeconds&&Number.isFinite(playhead)?Math.max(0,playhead):0};
+  return {...config,clipSeconds,startSeconds:clipSeconds&&Number.isFinite(playhead)?Math.max(0,playhead):0};
  }
  function movieTime(seconds){
   const tenths=Math.round(seconds*10);
   return Math.floor(tenths/600)+':'+String(Math.floor(tenths/10)%60).padStart(2,'0')+'.'+tenths%10;
  }
  const rangeText=format=>movieTime(format.startSeconds)+' – '+movieTime(format.startSeconds+format.duration);
+ const loopButtons=['beamLoop0','beamLoop1','beamLoop2'];
+ function highlightAt(index){
+  if(!ready()||!state.settings.mainBeamAccents)return;
+  const frame=state.show.choreography?.lighting?.mainBeams?.highlights?.[index];
+  const duration=state.music?.duration||state.project?.duration;
+  if(!Number.isInteger(frame)||frame<0||!(duration>=.1))return;
+  const time=frame*state.show.stepMs/1000;
+  if(!(time>=0&&time<duration))return;
+  const start=Math.max(0,Math.min(time-2,duration-10));
+  return {time,start,end:Math.min(duration,start+10)};
+ }
+ loopButtons.forEach((id,index)=>action(id,()=>{
+  const hit=highlightAt(index);
+  if(!hit||!StudioTools.loopPassage(hit.start,hit.end))return;
+  $('playbackOptions').open=true;
+  if($('audio').paused)$('play').click();
+  $('previewBadge').closest('.preview-card')?.scrollIntoView({block:'start'});
+ }));
  const sizeText=bytes=>bytes>=1e9?(Math.ceil(bytes/1e7)/100).toFixed(2)+' GB':Math.ceil(bytes/1e6)+' MB';
  $('movieMode').textContent=film?'Saves to Downloads → LightForge. You can switch apps once the export starts.':
   'Keep LightForge open and visible until the video is saved.';
@@ -122,13 +146,18 @@
  function updateRange(options){
   const samples=Math.round((state.project?.duration||state.show?.duration||0)*44100);
   let format;
-  try{format=LightForgeMovie.formatFor(options,samples);}
-  catch{$('movieRange').textContent='';return null;}
+  if(options)try{format=LightForgeMovie.formatFor(options,samples);}catch{}
+  if(!format){
+   $('movieRange').textContent='';
+   $('movieClipHelp').textContent=useLoop()?'Set A and B in Audio layers and looping, or choose a time under Loop a highlight.':'Choose a finished show first.';
+   return null;
+  }
   // The encoder clamps near the end of the song. Show the actual interval
   // without rounding the start that will be passed to the render service.
   const range=rangeText(format);
   if($('movieRange').textContent!==range)$('movieRange').textContent=range;
-  const hint=!options.clipSeconds?'Try a short clip before rendering the full show.':
+  const hint=format.loop?'Exports one pass from A to B, wherever playback is now.':
+   !options.clipSeconds?'Try a short clip before rendering the full show.':
    samples<=options.clipSeconds*44100?'The entire song fits in this clip.':
    format.startSeconds+1/44100<options.startSeconds?'The clip starts earlier so it ends with the song.':
    'Starts at the current playback position. Move the playback slider to choose another point.';
@@ -152,12 +181,13 @@
  let movieProject,movieProjectId,retryPlan,starting=false,job=null,pollTimer,cancelling,ignoredId;
  const active=()=>['preparing','rendering','saving'].includes(job?.stage);
  function followPlayhead(){
-  if(!starting&&!active()&&$('movieTools').open&&$('movieClip').value!=='0')updateRange(movieOptions());
+  if(!starting&&!active()&&$('movieTools').open&&!useLoop()&&$('movieClip').value!=='0')updateRange(movieOptions());
  }
+ document.addEventListener('lightforge:loop',()=>{if(useLoop()&&!starting&&!active()){movieNote();movieControls();}});
  for(const event of ['timeupdate','seeked','pause'])$('audio').addEventListener(event,followPlayhead);
  $('seek').addEventListener('input',followPlayhead);
  for(const id of ['movieHeight','movieFPS','movieProfile','movieClip','movieView'])$(id).onchange=()=>{
-  retryPlan=null;$('retryMovieHere').textContent='Render with app open';movieNote();
+  retryPlan=null;$('retryMovieHere').textContent='Render with app open';movieNote();movieControls();
  };
  function retryOptions(){
   if(!retryPlan||retryPlan.projectId!==state.project?.id||retryPlan.sha!==state.compiled?.sha256)return;
@@ -173,7 +203,7 @@
   if(!$('retryMovieHere').hidden){
    const prior=retryOptions();
    $('retryMovieHere').textContent=!prior?'Render with app open':
-    prior.clipSeconds?'Retry '+retryPlan.range+' with app open':'Retry with app open';
+    (prior.clipSeconds||prior.endSeconds)?'Retry '+retryPlan.range+' with app open':'Retry with app open';
   }
  }
  function showOutcome(){
@@ -188,6 +218,10 @@
   $('movieClip').disabled=$('movieProfile').disabled=$('movieHeight').disabled=$('movieFPS').disabled=$('movieView').disabled=starting;
   $('wrapFile').disabled=$('clearWrap').disabled=wrapBusy||starting||locked();
   $('saveMovie').disabled=$('retryMovieHere').disabled=running||starting||wrapBusy||!ready();
+  if(useLoop()&&!$('movieRange').textContent){
+   $('saveMovie').disabled=true;
+   if(!retryOptions())$('retryMovieHere').disabled=true;
+  }
   $('movieActivity').hidden=!running;
   if(!running)return;
   // Keep one cancel control accessible even after switching to another show.
@@ -215,7 +249,7 @@
    if(result.id&&result.id!==ignoredId){
     const wasRunning=active();job=result;
     if(!active()){
-     movieResult();showOutcome();followPlayhead();
+     movieResult();showOutcome();movieNote();
      if(wasRunning)app.toast(job.stage==='done'?'Video saved to Downloads → LightForge.':job.detail||'Video export stopped.',job.stage==='failed');
     }
    }
@@ -224,7 +258,7 @@
   if(active())pollTimer=setTimeout(pollMovie,1000);
  }
  document.addEventListener('visibilitychange',pollMovie);
- $('movieTools').addEventListener('toggle',()=>{movieControls();followPlayhead();});
+ $('movieTools').addEventListener('toggle',()=>{if(!starting&&!active())movieNote();movieControls();});
  action('cancelMovie',()=>{
   if(!active()||cancelling===job.id)return;
   film.cancel(job.id);cancelling=job.id;pollMovie();
@@ -264,7 +298,7 @@
   try{
    const options=(retry&&retryOptions())||movieOptions();
    const format=updateRange(options);
-   if(!format)throw Error('Select a show with a valid soundtrack.');
+   if(!format)throw Error($('movieClipHelp').textContent);
    if(background){
     retryPlan={options,range:rangeText(format),projectId:state.project.id,sha:state.compiled.sha256};
     return await startMovie({...options});
@@ -276,7 +310,7 @@
   }catch(error){
    if(error.name==='AbortError')movieResult('cancelled','Video export cancelled.');
    else movieResult('failed',error.message);
-  }finally{starting=false;followPlayhead();}
+  }finally{starting=false;if(!active())movieNote();}
  }
  action('saveMovie',()=>renderMovie(!!film));
  action('retryMovieHere',()=>renderMovie(false,true));
@@ -320,6 +354,17 @@
    const message=visible?beams.matched+' of '+beams.selected+' planned accents light the main beams'+
     (beams.enabledSides===2?' · '+beams.paired+' on both sides.':'.'):'';
    if(feedback.textContent!==message)feedback.textContent=message;
+   $('beamLoops').hidden=!visible||!highlightAt(0);
+   loopButtons.forEach((id,index)=>{
+    const button=$(id),hit=visible&&highlightAt(index);
+    button.hidden=!hit;
+    if(!hit)return;
+    const stamp=movieTime(hit.time);
+    if(button.textContent!==stamp){
+     button.textContent=stamp;
+     button.setAttribute('aria-label','Play and loop the headlight hit at '+stamp);
+    }
+   });
   }
   renderReport(evaluated?.report||state.show?.choreography?.takeSelection);
  }

@@ -49,8 +49,8 @@
   if(config.wrapId)await preview.setWrap(await (await asset('wrap')).blob());
   if(config.view==='custom')customView(config.camera);
   check();
-  const {height,fps,profile,view,clipSeconds,startSeconds}=config;
-  await LightForgeMovie.exportMovie({preview,show,project,height,fps,profile,view,clipSeconds,startSeconds,
+  const {height,fps,profile,view,clipSeconds,startSeconds,endSeconds}=config;
+  await LightForgeMovie.exportMovie({preview,show,project,height,fps,profile,view,clipSeconds,startSeconds,endSeconds,
    onProgress({stage,progress,detail}){
     if(stage!=='save')host.progress(progress,detail);
    }});

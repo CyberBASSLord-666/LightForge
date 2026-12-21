@@ -38,6 +38,30 @@ function service(){
   },cancel(id){this.cancelled=id;this.job.stage='cancelled';}};
 }
 
+test('highlight buttons loop the verified hit with a lead-in without exporting or recomposing',async()=>{
+ const {e,state,env,events,app}=page(service());
+ const loops=[];
+ env.StudioTools={loopPassage:(a,b)=>loops.push([a,b])};
+ let started=0,scrolled=0;
+ e.audio.paused=true;e.play.click=()=>{started++;e.audio.paused=false;};
+ e.previewBadge.closest=()=>({scrollIntoView(){scrolled++;}});
+ state.show.stepMs=20;
+ state.settings.mainBeamAccents=true;
+ state.show.choreography={lighting:{mainBeams:{selected:3,matched:3,highlights:[50,1975,11600]}}};
+ const refresh=events['lightforge:changed'];
+ refresh();
+ assert.equal(e.beamLoops.hidden,false);
+ assert.equal(e.beamLoop1.textContent,'0:39.5');
+ for(const button of [e.beamLoop0,e.beamLoop1,e.beamLoop2])await button.onclick();
+ assert.deepEqual(loops,[[0,10],[37.5,47.5],[222.896,232.896]]);
+ assert.equal(started,1);assert.equal(scrolled,3);assert.ok(e.playbackOptions.open);
+ assert.equal(env.AndroidFilm.started,undefined);
+ app.currentShowMatches=()=>false;refresh();
+ assert.ok(e.beamLoops.hidden);
+ await e.beamLoop1.onclick();
+ assert.equal(loops.length,3);
+});
+
 test('browser and older Android show foreground guidance and forward exact encode settings',async()=>{
  for(const film of [undefined,{enabled:()=>false}]){
   const {e,env}=page(film);
@@ -136,6 +160,43 @@ test('background and fallback use the same unrounded start even when playback co
  }};
  await e.retryMovieHere.onclick();
  assert.deepEqual([options.view,options.preview.stage,options.clipSeconds,options.startSeconds],['custom','rain',10,35.34956]);
+});
+
+test('a rehearsal loop exports exactly once and cannot silently expand into a full movie',async()=>{
+ const film=service(),{e,env,app,events}=page(film);
+ let loop={a:null,b:null,enabled:false};
+ env.StudioTools={getLoop:()=>loop};
+ e.movieClip.value='loop';e.movieClip.onchange();
+ assert.equal(e.saveMovie.disabled,true);
+ assert.equal(e.movieStorage.textContent,'—');
+ assert.match(e.movieClipHelp.textContent,/Set A and B/);
+ await e.saveMovie.onclick();
+ assert.equal(film.started,undefined);
+ loop={a:45.15119,b:52.54328,enabled:false};
+ events['lightforge:loop']();
+ assert.equal(e.saveMovie.disabled,false);
+ assert.equal(e.movieRange.textContent,'0:45.2 – 0:52.5');
+ assert.equal(e.movieStorage.textContent,'10 MB');
+ e.audio.currentTime=68;e.audio.timeupdate();
+ assert.equal(e.movieRange.textContent,'0:45.2 – 0:52.5');
+ app.saveProject=async()=>{loop={a:10,b:11};events['lightforge:loop']();return true;};
+ await e.saveMovie.onclick();
+ assert.equal(film.started.startSeconds,45.15119);
+ assert.equal(film.started.endSeconds,52.54328);
+ assert.equal(film.started.clipSeconds,0);
+ film.job.stage='failed';events.visibilitychange();
+ assert.equal(e.movieRange.textContent,'0:10.0 – 0:11.0');
+ assert.match(e.retryMovieHere.textContent,/0:45.2 – 0:52.5/);
+ loop={a:null,b:null};events['lightforge:loop']();
+ assert.equal(e.saveMovie.disabled,true);assert.equal(e.retryMovieHere.disabled,false);
+ let options;
+ env.LightForgeMovie={...env.LightForgeMovie,exportMovie:async args=>{
+  options=args;return {name:'Track-Loop.webm',width:1920,height:1080,bytes:9e6};
+ }};
+ await e.retryMovieHere.onclick();
+ assert.deepEqual([options.startSeconds,options.endSeconds],[45.15119,52.54328]);
+ e.movieClip.value='0';e.movieClip.onchange();
+ assert.equal(e.saveMovie.disabled,false);
 });
 
 test('on return the verified filename and actual size replace active progress',async()=>{

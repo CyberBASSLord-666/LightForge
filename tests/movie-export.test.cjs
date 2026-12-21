@@ -50,6 +50,29 @@ test('clip ranges snap to individual source samples and back up at the end of th
  for(const startSeconds of [-1,null,'10',Infinity,NaN])assert.throws(()=>formatFor({clipSeconds:10,startSeconds},total),/start time/);
 });
 
+test('loop A and B resolve independently, tolerate show padding and reject invalid ranges',()=>{
+ const total=44100*5;
+ const loop=(startSeconds,endSeconds,clipSeconds=0)=>formatFor({clipSeconds,startSeconds,endSeconds},total);
+ const minimum=loop(.2,.3);
+ assert.equal(minimum.samples,4410);
+ assert.equal(minimum.startSeconds,.2);assert.equal(minimum.endSeconds,.3);
+ const range=loop(1+3.49/44100,2+3.51/44100);
+ assert.equal(range.loop,true);
+ assert.equal(range.startSample,44103);assert.equal(range.samples,44101);
+ assert.equal(range.endSeconds,88204/44100);
+ assert.equal(range.frames,31);
+ assert.equal(movieName({name:'x'.repeat(100)},range),'LightForge-'+'x'.repeat(55)+'-Loop.webm');
+ const tail=loop(3.5,5.021);
+ assert.equal(tail.startSeconds,3.5);assert.equal(tail.endSeconds,5);
+ assert.equal(tail.duration,1.5);assert.equal(tail.samples,66150);
+ assert.deepEqual(loop(0,undefined),formatFor({},total));
+ for(const bad of [null,'1',NaN,Infinity,-1,5.021001])assert.throws(()=>loop(0,bad),/marker B/);
+ for(const bad of [undefined,null,'1',NaN,Infinity,-1,5])assert.throws(()=>loop(bad,5),/marker A/);
+ for(const bad of [0,.2,.29999])assert.throws(()=>loop(.2,bad),/tenth/);
+ for(const preset of [10,30])assert.throws(()=>loop(0,1,preset),/either/);
+ assert.throws(()=>formatFor({startSeconds:0,endSeconds:14401.001},44100*14401),/marker B/);
+});
+
 test('WebM writer reserves a large segment, precise Opus delay and bounded offsets',()=>{
  assert.deepEqual([...sizeOf(126)],[254]);
  assert.deepEqual([...sizeOf(127)],[64,127]);
@@ -238,6 +261,39 @@ test('preview clips require the original full-length soundtrack and retain parti
  assert.equal(result.name,'LightForge-Show-Clip.webm');
  assert.deepEqual(short.times,whole.times);
  assert.deepEqual(Buffer.concat(short.data),Buffer.concat(whole.data));
+});
+test('fractional rehearsal loop matches a separate WAV across the seek point and final partial frame',async()=>{
+ const start=45337,length=44100+13416;
+ const captured=[],reference=[],reads=[];
+ const record=out=>input=>out.push([input.timestamp,Buffer.from(input.data.buffer)]);
+ const stereo=(first,n)=>{
+  const left=Float32Array.from({length:n},(_,i)=>first+i<0||first+i>=length?0:((first+i)%29-14)/16);
+  return [left,left.map(x=>x===0?0:-x)];
+ };
+ const loop=harness({service:true,hidden:true,samples:44100*4,onAudio:record(captured),
+  read(first,n){
+   assert.ok(first>=start&&first+n<=start+length);
+   reads.push([first,first+n]);return stereo(first-start,n);
+  }});
+ const cut=harness({samples:length,onAudio:record(reference),read:stereo});
+ const result=await loop.run({fps:60,clipSeconds:0,startSeconds:(start+.49)/44100,endSeconds:(start+length-.49)/44100});
+ await cut.run({fps:60});
+ assert.equal(result.loop,true);assert.equal(result.name,'LightForge-Show-Loop.webm');
+ assert.equal(result.startSeconds,start/44100);assert.equal(result.endSeconds,(start+length)/44100);
+ assert.equal(result.duration,length/44100);assert.equal(result.frames,79);
+ assert.equal(reads[0][0],start);assert.equal(reads.at(-1)[1],start+length);
+ assert.deepEqual(loop.times,Array.from({length:79},(_,i)=>(start+735*i)/44100));
+ assert.equal(loop.expected,cut.expected);
+ assert.deepEqual(captured,reference);
+ assert.deepEqual(Buffer.concat(loop.data),Buffer.concat(cut.data));
+ let lastProgress=0;
+ const short=harness({samples:44100*4,read:stereo});
+ const ten=await short.run({startSeconds:1,endSeconds:1+13416/44100,
+  onProgress:event=>{if(event.stage==='movie')lastProgress=event.progress;}});
+ assert.equal(ten.frames,10);assert.equal(lastProgress,.98);
+ const invalid=harness();
+ await assert.rejects(invalid.run({startSeconds:.2,endSeconds:.21}),/tenth/);
+ assert.equal(invalid.name,undefined);assert.equal(invalid.times.length,0);
 });
 
 test('video cancellation, failed copy, hidden GPU limits or missing frames free capture and staged files',async()=>{

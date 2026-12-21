@@ -1,6 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const engine=require('../web/engine/show-engine.js');
+const planner=require('../web/engine/light-planner.js');
 const settings={mainBeamAccents:true,palette:'heat',dance:'off'};
 const hits=[.174,1.16,1.834,2.152,3.197,4.174,5.18,6.146,7.163];
 const chords=times=>times.flatMap(time=>['bass','mid','high'].map(band=>({time,band,strength:1})));
@@ -59,6 +60,55 @@ test('local stronger hits win, close doublets leave a dark recovery and there is
  for(let i=1;i<cues.length;i++)assert.ok((cues[i].a-cues[i-1].b)*show.stepMs>=80);
  assert.deepEqual(show.frames,engine.generate(m,settings).frames);
 });
+test('a one-sided movement arrival can shorten a whole main pair without moving either attack',()=>{
+ const time=1.2,stepMs=15,frameCount=534;
+ const m=song({onsets:chords([time]),bassNotes:[],impacts:[],meter:4,sections:[{start:0,end:8,energy:.8,index:0}]});
+ const s={...settings,stepMs,offsetMs:0,outputEnabled:{},sensitivity:.8,style:'pulse',beatDivision:'quarter'};
+ const show={frameCount,frames:new Uint8Array(frameCount*200),sections:[{...m.sections[0],style:'pulse',intensity:.9,variant:0,seed:1}]};
+ const {events}=planner.compose(show,m,s,{accents:[{time:1.395,channels:[39],strength:.92}]});
+ const pair=events.filter(c=>c.mainAccent&&c.id.endsWith('-outer'));
+ assert.equal(pair.length,2);
+ assert.ok(pair.every(c=>c.a===80&&c.b===87&&c.sourceEventTime===time&&c.releaseStart===c.actualEnd));
+ const arrival=events.find(c=>c.id==='right-outer'&&c.kind==='movement arrival');
+ assert.deepEqual([arrival.a,arrival.b],[93,108]);
+ for(let f=80;f<93;f++)for(const ch of [0,1])assert.equal(show.frames[f*200+ch],f<87?255:0);
+ assert.equal(show.frames[93*200],0);
+ assert.equal(show.frames[93*200+1],255);
+});
+
+function beforeImpact(stepMs,delta,edits={}){
+ const time=1.2,m=song({onsets:chords([time]),bassNotes:[],impacts:[{time:time+delta*stepMs/1000,strength:1,kind:'impact'}]});
+ return engine.generate(m,{...settings,stepMs,...edits});
+}
+test('trimmed main pairs need a full 100 ms hold plus recovery on both export clocks',()=>{
+ for(const [stepMs,delta,hold] of [[15,13,7],[20,9,5]]){
+  const show=beforeImpact(stepMs,delta),frame=1200/stepMs;
+  assert.equal(show.validation.valid,true);
+  assert.equal(show.choreography.lighting.mainBeams.paired,1);
+  for(const ch of [0,1]){
+   for(let f=0;f<delta;f++)assert.equal(show.frames[(frame+f)*200+ch],f<hold?255:0);
+   assert.equal(show.frames[(frame+delta)*200+ch],255);
+  }
+  const tooClose=beforeImpact(stepMs,delta-1);
+  assert.equal(tooClose.choreography.lighting.mainBeams.matched,0);
+  for(const ch of [0,1])assert.equal(tooClose.frames[(frame+delta-1)*200+ch],255);
+ }
+});
+test('a trim cannot bypass a disabled side, an authored span or stricter timing calibration',()=>{
+ const protect=outputs=>({vehicleTimingCalibration:{enabled:true,calibrationId:'limits',outputs}});
+ for(const edits of [
+  {outputEnabled:{'left-outer':false}},
+  {manualCues:[{id:'cut',outputId:'left-outer',start:1.19,end:1.32,value:0}]},
+  protect({'left-outer':{minimumUsefulDurationMs:110}}),
+  protect({'right-outer':{minimumRepeatIntervalMs:200}}),
+  {...protect({'right-outer':{activationLatencyMs:30}}),applyLampTiming:true}
+ ]){
+  const show=beforeImpact(15,13,edits);
+  assert.equal(show.validation.valid,true);
+  assert.equal(show.choreography.lighting.mainBeams.matched,0);
+  for(const ch of [1,2])assert.equal(lamp(show,1.2,ch),0);
+ }
+});
 test('disabled outputs and authored dark spans take precedence, with an inner pair fallback',()=>{
  const show=engine.generate(song(),{...settings,outputEnabled:{'left-outer':false,'right-outer':false}});
  for(let f=0;f<show.frameCount;f++)assert.equal(show.frames[f*200]|show.frames[f*200+1],0);
@@ -77,4 +127,22 @@ test('combined beam aliases remain usable when the dedicated beams are disabled'
  const disabled=engine.generate(song(),{...settings,outputEnabled});
  assert.deepEqual(disabled.choreography.lighting.mainBeams,{selected:0,realized:0});
  assert.equal(accents(disabled).length,0);
+});
+
+test('highlight loops are spread through the song and use real paired beam attacks',()=>{
+ const duration=60,beats=Array.from({length:120},(_,i)=>i*.5);
+ const song={duration,bpm:120,beatConfidence:.95,beats,waveform:[.8],energy:[.8],
+  sections:[{start:0,end:60,energy:.8}],onsets:chords([1,2,3,4,19,34,57]),
+  impacts:[{time:2,strength:1,kind:'impact'}]};
+ const show=engine.generate(song,{dance:'off',mainBeamAccents:true,stepMs:20});
+ const {highlights}=show.choreography.lighting.mainBeams;
+ assert.equal(highlights.length,3);
+ assert.equal(highlights[0],100,'the early cluster should feature the strongest drop');
+ for(const [i,frame] of highlights.entries()){
+  if(i)assert.ok((frame-highlights[i-1])*show.stepMs>=10000);
+  for(const ch of [0,1]){
+   assert.equal(show.frames[frame*200+ch],255);
+   assert.equal(show.frames[(frame-1)*200+ch],0);
+  }
+ }
 });

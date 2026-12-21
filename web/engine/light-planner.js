@@ -611,6 +611,30 @@
       const group=groupBySerial.get(cue.serial);if(group)group.accepted++;
       return item;
     }
+    // An automatic pair can sometimes keep its exact attack by releasing
+    // both sides a frame or two earlier. Never move an accepted command or
+    // fill in a missing side. Check the hold and dark gap on the export clock.
+    function trimMainPair(pair){
+      if(pair.length!==2||mirror(pair[0].id)!==pair[1].id||!pair.every(c=>c.mainAccent&&onPrimary(c.id)&&
+        !c.manual&&!c.role&&!c.fade&&!c.release&&c.start===pair[0].start&&c.end===pair[0].end))return;
+      const a=Math.round(pair[0].start/step),originalEnd=Math.round(pair[0].end/step);
+      let b=originalEnd,minimumMs=100,guard=recoveryFrames;
+      for(const {id} of pair){
+        const lane=lanes.get(id),index=lower(lane,a,'a'),previous=lane[index-1],next=lane[index];
+        const cal=s.vehicleTimingCalibration?.enabled?s.vehicleTimingCalibration.outputs?.[id]:null;
+        // Adding a new neighbour must not block a calibrated lamp advance.
+        if(s.applyLampTiming&&cal?.activationLatencyMs)return;
+        const repeat=Math.ceil((cal?.minimumRepeatIntervalMs||0)/s.stepMs);
+        if(previous&&a-previous.a<repeat||next&&next.a-a<repeat)return;
+        guard=Math.max(guard,repeat);
+        minimumMs=Math.max(minimumMs,cal?.minimumUsefulDurationMs||0);
+        if(next)b=Math.min(b,next.a-recoveryFrames);
+      }
+      if(b>=originalEnd||(b-a)*s.stepMs<minimumMs)return;
+      if(s.manualCues?.some(c=>onPrimary(c.outputId)&&Math.round(c.start/step)<b+guard&&Math.round(c.end/step)>a-guard))return;
+      for(let f=a;f<b;f++)if(!ctx.active((f+.5)*step-shift))return;
+      return pair.map(c=>{const cue={...c,end:b*step,releaseStart:b*step};return {cue,slot:placement(cue)};});
+    }
     const bilateralGroups=new Map();
     for(const cue of scheduledCandidates)if(cue.bilateralGroup){const pair=bilateralGroups.get(cue.bilateralGroup)||[];pair.push(cue);bilateralGroups.set(cue.bilateralGroup,pair);}
     const scheduledPairs=new Set();let rejected=0;
@@ -618,7 +642,8 @@
       if(cue.bilateralGroup&&scheduledPairs.has(cue.bilateralGroup))continue;
       const pair=cue.bilateralGroup?bilateralGroups.get(cue.bilateralGroup):[cue];
       if(cue.bilateralGroup)scheduledPairs.add(cue.bilateralGroup);
-      const staged=pair.map(candidate=>({cue:candidate,slot:placement(candidate)}));
+      let staged=pair.map(candidate=>({cue:candidate,slot:placement(candidate)}));
+      if(cue.mainAccent&&staged.some(entry=>entry.slot.reason==='collision'))staged=trimMainPair(pair)||staged;
       const incomplete=cue.bilateralGroup&&pair.length!==2,failed=staged.find(entry=>!entry.slot.ok);
       if(incomplete||failed){
         rejected+=pair.length;
@@ -927,6 +952,7 @@
   // no extra credit. Only a recorded calibration advance moves a target.
   function mainBeamTiming(show,reference,events=show.lightEvents){
     const lanes=new Map(),targets=new Set(reference.targetFrames),matches=new Map(),structural=new Set();
+    const candidates=new Map();
     const calibration=show.settings.applyLampTiming&&show.settings.vehicleTimingCalibration;
     for(const output of PROFILE.outputs){
       const bit=output.id==='left-'+reference.primary?1:output.id==='right-'+reference.primary?2:0;
@@ -951,10 +977,32 @@
          frame>0&&lane.channels.some(ch=>show.frames[start-show.channels+ch-1]!==0))continue;
       matches.set(target,(matches.get(target)||0)|lane.bit);
       if(!cue.mainAccent)structural.add(target);
+      // Prefer a pronounced attack after a darker passage. Measure contrast
+      // on the actual lamp, but audition on the unadvanced musical clock.
+      const lookback=Math.ceil(300/show.stepMs);
+      let dark=0;
+      while(dark<lookback&&dark<frame&&show.frames[(frame-dark-1)*show.channels+lane.channels[0]-1]===0)dark++;
+      const score=cue.strength+.2*dark/lookback+(cue.kind==='musical impact'?.1:0);
+      if(!candidates.has(target)||score>candidates.get(target).score)
+        candidates.set(target,{frame:target,section:cue.sectionIndex,score});
     }
     let paired=0;
     for(const mask of matches.values())if(mask===3)paired++;
-    return {matches,summary:{matched:matches.size,paired,structural:structural.size,enabledSides:lanes.size}};
+    // Spread the three rehearsal loops across the song. Use both sides when
+    // available and prefer different sections before repeating any of them.
+    const picks=[];
+    for(let i=0;i<3;i++){
+      let best,top=-Infinity;
+      for(const c of candidates.values()){
+        if(paired&&matches.get(c.frame)!==3||picks.some(p=>Math.abs(p.frame-c.frame)*show.stepMs<10000))continue;
+        const score=c.score-(picks.some(p=>p.section===c.section)?.35:0);
+        if(score>top||score===top&&c.frame<best.frame){top=score;best=c;}
+      }
+      if(!best)break;
+      picks.push(best);
+    }
+    const highlights=picks.map(p=>p.frame).sort((a,b)=>a-b);
+    return {matches,summary:{matched:matches.size,paired,structural:structural.size,enabledSides:lanes.size,highlights}};
   }
 
   const api={compose,context,applyLampTiming,mainBeamTiming,version:'2.0.0'};root.LightPlanner=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;

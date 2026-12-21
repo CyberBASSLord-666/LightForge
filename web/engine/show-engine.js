@@ -1061,6 +1061,6 @@
     const sections=show.sections||[],section=sections[Math.max(0,lowerBound(sections,t+1e-10,'start')-1)];
     return {frame,time:t,frameTime,raw,lights,interior,closures,closureState:Object.fromEntries(closures.map(c=>[c.key,c])),section,positionAccuracy:'estimated',lightAccuracy:'command-timed'};
   }
-  const api={version:VERSION,getCapabilities:()=>PROFILE,normalizeSettings,defaultHeatColors,heatGradient,generate,validate,fseq,fseqHeader,preparePreview,stateAt,frameAt,channelMap,groups,COMMAND,palettes:Object.keys(PALETTES),invalidatePreview:show=>{delete show.previewIndex;return previewCache.delete(show);}};
+  const api={version:VERSION,getCapabilities:()=>PROFILE,normalizeSettings,normalizeHeatColors,defaultHeatColors,heatGradient,generate,validate,fseq,fseqHeader,preparePreview,stateAt,frameAt,channelMap,groups,COMMAND,palettes:Object.keys(PALETTES),invalidatePreview:show=>{delete show.previewIndex;return previewCache.delete(show);}};
   root.ShowEngine=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

@@ -36,6 +36,31 @@ public final class MovieJobTest {
             JSONObject staged=new JSONObject(job.config);
             require(staged.getInt("clipSeconds")==seconds);
             require(staged.optDouble("startSeconds",0)==options.optDouble("startSeconds",0));
+            require(!staged.has("endSeconds"));
+            job.finish("cancelled","Cancelled","",0);
+            require(!MovieJob.busy()&&!job.dir.exists());
+        }
+        JSONObject loop=new JSONObject(OPTIONS).put("clipSeconds",0).put("endSeconds",12);
+        require(bridge.start("p",HASH,loop.toString()).startsWith("!")&&!MovieJob.busy());
+        loop.put("startSeconds",.2);
+        for(Object invalid:new Object[]{-1,0,.1,.2,.299999,14401.001,"1.5",false,JSONObject.NULL}){
+            String options=loop.put("endSeconds",invalid).toString();
+            require(bridge.start("p",HASH,options).startsWith("!")&&!MovieJob.busy());
+        }
+        for(String invalid:new String[]{"1e400","-1e400","NaN","Infinity"}){
+            String options=loop.put("endSeconds","BAD").toString().replace("\"BAD\"",invalid);
+            require(bridge.start("p",HASH,options).startsWith("!")&&!MovieJob.busy());
+        }
+        for(int seconds:new int[]{10,30}){
+            String options=loop.put("clipSeconds",seconds).put("endSeconds",15).toString();
+            require(bridge.start("p",HASH,options).startsWith("!")&&!MovieJob.busy());
+        }
+        for(double[] range:new double[][]{{0,.1},{.2,.3},{211.4375,217.8125},{14400,14401}}){
+            loop.put("clipSeconds",0).put("startSeconds",range[0]).put("endSeconds",range[1]);
+            MovieJob job=start(bridge,loop.toString());
+            JSONObject staged=new JSONObject(job.config);
+            require(staged.getInt("clipSeconds")==0&&staged.getDouble("startSeconds")==range[0]
+                &&staged.getDouble("endSeconds")==range[1]);
             job.finish("cancelled","Cancelled","",0);
             require(!MovieJob.busy()&&!job.dir.exists());
         }

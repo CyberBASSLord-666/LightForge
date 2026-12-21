@@ -46,7 +46,7 @@
 <p>Save your show as a WebM with the original mix. Efficient keeps files small. Master uses a higher bitrate for fine detail.</p>
 <div class="movie-length">
 <label for="movieClip">Video length</label><span id="movieRange"></span>
-<select id="movieClip" aria-describedby="movieRange movieClipHelp"><option value="0">Full show</option><option value="10">10-second clip</option><option value="30">30-second clip</option></select>
+<select id="movieClip" aria-describedby="movieRange movieClipHelp"><option value="0">Full show</option><option value="10">10-second clip</option><option value="30">30-second clip</option><option value="loop">Rehearsal loop</option></select>
 <small id="movieClipHelp">Try a short clip before rendering the full show.</small>
 </div>
 <div class="lf-fields"><label>Compression<select id="movieProfile"><option value="efficient">Efficient</option><option value="master">Master</option></select></label>
@@ -106,6 +106,10 @@
 <section class="control-card musical-focus" aria-labelledby="musicalFocusTitle"><div class="section-heading"><div><div class="eyebrow">02 / THE MUSIC</div><h3 id="musicalFocusTitle">What leads the show?</h3></div><span class="focus-icon" aria-hidden="true">♪</span></div><p class="muted small-copy">Highlight a voice or bass line, or follow the full mix.</p><div class="focus-presets" role="group" aria-label="Musical emphasis presets"><button data-musical-focus="balanced" aria-pressed="false"><span aria-hidden="true">≋</span><b>Full song</b><small>Every layer</small></button><button data-musical-focus="voice" aria-pressed="false"><span aria-hidden="true">♪</span><b>Voice first</b><small>Follow the singer</small></button><button data-musical-focus="bass" aria-pressed="false"><span aria-hidden="true">▂▅▂</span><b>Bass first</b><small>Weight &amp; motion</small></button></div><div class="music-routing">
 <label class="toggle"><span><b>Main beams on strong hits</b><small>Let the headlights punch through the mix. The rear lights carry sustained bass and the signatures trade vocal lines.</small></span><input id="mainBeamAccents" type="checkbox" checked><i></i></label>
 <p id="beamFeedback" hidden class="field-note" role="status"></p>
+<div id="beamLoops" hidden role="group" aria-labelledby="beamLoopsLabel">
+<b id="beamLoopsLabel">Loop a highlight</b>
+<div><button id="beamLoop0" type="button" hidden></button><button id="beamLoop1" type="button" hidden></button><button id="beamLoop2" type="button" hidden></button></div>
+</div>
 <label for="palette">Cabin color</label><select id="palette" aria-describedby="cabinColorHelp"><option value="heat">Beat heatmap · cool to warm</option><option value="aurora">Aurora · cyan / violet / pink</option><option value="neon">Neon · lime / magenta</option><option value="fire">Ember · gold / red</option><option value="ice">Ice · blue / white</option><option value="monochrome">Monochrome · clean white</option></select>
 <div id="cabinColorHelp" class="field-note">
 <div id="heatLegend">

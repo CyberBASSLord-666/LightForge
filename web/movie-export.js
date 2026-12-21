@@ -118,21 +118,37 @@ class WebM{
   await this.destination.patch(prefix(this.bytes-startOfSegment,pos));
  }
 }
-function formatFor({height=1080,fps=30,profile='master',clipSeconds=0,startSeconds=0},sourceSamples){
+function formatFor({height=1080,fps=30,profile='master',clipSeconds=0,startSeconds,endSeconds},sourceSamples){
  if(![1080,2160].includes(height)||![30,60].includes(fps))throw Error('Choose 1080p or 4K and 30 or 60 frames per second.');
  if(!['efficient','master'].includes(profile))throw Error('Choose Efficient or Master video compression.');
  if(!Number.isSafeInteger(sourceSamples)||sourceSamples<=0||sourceSamples>44100*14401)throw Error('No valid soundtrack is available.');
  if(![0,10,30].includes(clipSeconds))throw Error('Choose the whole show, 10 seconds or 30 seconds.');
- if(!Number.isFinite(startSeconds)||startSeconds<0)throw Error('Choose a valid start time for the clip.');
- // Resolve the range once on the source clock. A position near the end
- // backs up just enough for the requested clip, including fractional tails.
- const samples=clipSeconds?Math.min(sourceSamples,clipSeconds*44100):sourceSamples;
- const startSample=Math.min(sourceSamples-samples,Math.round(startSeconds*44100));
+ const loop=endSeconds!==undefined;
+ if(!loop&&startSeconds===undefined)startSeconds=0;
+ if(!Number.isFinite(startSeconds)||startSeconds<0||loop&&startSeconds>=sourceSamples/44100)
+  throw Error(loop?'Set loop marker A within this song.':'Choose a valid start time for the clip.');
+ let samples,startSample;
+ if(loop){
+  if(clipSeconds)throw Error('Choose either the rehearsal loop or a fixed clip length.');
+  if(!Number.isFinite(endSeconds)||endSeconds<0||endSeconds>14401||endSeconds>sourceSamples/44100+.021)
+   throw Error('Set loop marker B within this song.');
+  // Decimal playheads such as 0.2 and 0.3 can subtract to just below 0.1.
+  if(endSeconds-startSeconds<.1-1e-9)throw Error('Set B at least a tenth of a second after A.');
+  // Resolve both markers independently. A show can extend a single frame
+  // past the WAV, so clamp B without moving A or adding silence.
+  startSample=Math.round(startSeconds*44100);
+  samples=Math.min(sourceSamples,Math.round(endSeconds*44100))-startSample;
+ }else{
+  // A preset near the end backs up just enough for the requested length.
+  samples=clipSeconds?Math.min(sourceSamples,clipSeconds*44100):sourceSamples;
+  startSample=Math.min(sourceSamples-samples,Math.round(startSeconds*44100));
+ }
  const duration=samples/44100,width=height===2160?3840:1920;
  const baseRate=profile==='efficient'?(height===2160?26:10):(height===2160?55:20);
  const frames=Math.ceil(samples*fps/44100),bitrate=baseRate*(fps===60?1500000:1000000);
  const estimatedBytes=Math.ceil(duration*(bitrate+OPUS_RATE)/8);
- return {startSample,samples,startSeconds:startSample/44100,clipSeconds,duration,width,height,frames,fps,bitrate,profile,estimatedBytes};
+ return {startSample,samples,startSeconds:startSample/44100,...(loop?{loop,endSeconds:(startSample+samples)/44100}:{}),
+  clipSeconds,duration,width,height,frames,fps,bitrate,profile,estimatedBytes};
 }
 function encoded(chunk){
  const bytes=new Uint8Array(chunk.byteLength);chunk.copyTo(bytes);
@@ -190,9 +206,9 @@ function clipReader(reader,{startSample,samples}){
   });
  }};
 }
-function movieName(project,{clipSeconds,duration}={}){
+function movieName(project,{loop,clipSeconds,duration}={}){
  const stem=String(project.name||'').replace(/[^a-zA-Z0-9 -]+/g,' ').trim().replace(/\s+/g,'-')||'Show';
- const suffix=clipSeconds?(duration===clipSeconds?'-Clip-'+clipSeconds+'s':'-Clip'):'';
+ const suffix=loop?'-Loop':clipSeconds?(duration===clipSeconds?'-Clip-'+clipSeconds+'s':'-Clip'):'';
  return 'LightForge-'+stem.slice(0,60-suffix.length)+suffix+'.webm';
 }
 function base64(bytes){
@@ -422,7 +438,7 @@ async function exportMovie(options){
     const frame=new root.VideoFrame(canvas,{timestamp,duration:Math.round((f+1)*US/fps)-timestamp});
     try{video.encode(frame,{keyFrame:f%fps===0});}finally{frame.close();}
     if(f%3===0||f+1===frames){
-     notify(onProgress,'movie',.98*(f+1)/frames,`Rendering frame ${f+1} of ${frames}.`+(service?'':' Keep LightForge open.'));
+     notify(onProgress,'movie',.98*((f+1)/frames),`Rendering frame ${f+1} of ${frames}.`+(service?'':' Keep LightForge open.'));
      await yieldTask();
     }
    }
@@ -441,7 +457,8 @@ async function exportMovie(options){
   progress('Preparing the movie for saving…');
   await dest.finish(mux.bytes);
   finished=true;
-  return {name,bytes:mux.bytes,frames,width,height,fps,startSeconds:format.startSeconds,duration,estimatedBytes:format.estimatedBytes};
+  return {name,bytes:mux.bytes,frames,width,height,fps,startSeconds:format.startSeconds,duration,estimatedBytes:format.estimatedBytes,
+   ...(format.loop?{loop:true,endSeconds:format.endSeconds}:{})};
  }finally{
   document.removeEventListener('visibilitychange',suspend);
   if(video&&video.state!=='closed')video.close();
