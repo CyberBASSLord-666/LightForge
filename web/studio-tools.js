@@ -61,8 +61,11 @@
     Object.defineProperty(stored, projectId, { value: { ...loop, updated: Date.now() }, enumerable: true, configurable: true });
     const recent = Object.entries(stored).filter(([, value]) => value && typeof value === 'object' && !Array.isArray(value)).sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0)).slice(0, 50);
     writeLocal('lightforge-rehearsal-loops-v1', Object.fromEntries(recent));
+    document.dispatchEvent(new CustomEvent('lightforge:loop'));
   }
-  function loopValid() { return Number.isFinite(loop.a) && Number.isFinite(loop.b) && loop.b - loop.a >= .1; }
+  // Subtracting playback timestamps can round an exact 100 ms loop down.
+  const longEnough = (a, b) => b - a >= .1 - 1e-9;
+  function loopValid() { return Number.isFinite(loop.a) && Number.isFinite(loop.b) && longEnough(loop.a, loop.b); }
   function renderLoop() {
     $('setLoopStart').textContent = loop.a === null ? 'Set A' : `A ${stamp(loop.a)}`;
     $('setLoopEnd').textContent = loop.b === null ? 'Set B' : `B ${stamp(loop.b)}`;
@@ -90,13 +93,13 @@
   $('nextMusicalBeat').onclick = () => seekBeat(1);
   $('setLoopStart').onclick = () => {
     loop.a = audio.currentTime || 0;
-    if (loop.b !== null && loop.b - loop.a < .1) { loop.b = null; loop.enabled = false; }
+    if (loop.b !== null && !longEnough(loop.a, loop.b)) { loop.b = null; loop.enabled = false; }
     saveLoop(); renderLoop(); startLoopTick();
   };
   $('setLoopEnd').onclick = () => {
     const end = audio.currentTime || 0;
     if (loop.a === null) loop.a = 0;
-    if (end - loop.a < .1) { app.toast('Set B at least a tenth of a second after A.', true); return; }
+    if (!longEnough(loop.a, end)) { app.toast('Set B at least a tenth of a second after A.', true); return; }
     loop.b = end; loop.enabled = true;
     setPlayhead(loop.a); saveLoop(); renderLoop(); startLoopTick();
   };
@@ -159,7 +162,7 @@
 
   function loopPassage(start, end) {
     const duration = Number(app.state.music?.duration || app.state.project?.duration) || 0;
-    if (unavailable() || !app.state.project || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > duration + .001 || end - start < .1) return false;
+    if (unavailable() || !app.state.project || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > duration + .001 || !longEnough(start, end)) return false;
     loop = { a: start, b: Math.min(duration, end), enabled: true };
     setPlayhead(start); saveLoop(); renderLoop(); startLoopTick();
     return true;
@@ -425,7 +428,7 @@
     if (projectId !== state.project?.id) {
       projectId = state.project?.id || null; snapshots = {}; comparing = false; branch = 'B'; vocalRegionPage = 0; vocalRegionKey = null; $('voiceRangeStart').value = '0'; $('voiceRangeEnd').value = String(Math.min(1, state.project?.duration || 1));
       const saved = readLocal('lightforge-rehearsal-loops-v1', {})[projectId], duration = state.project?.duration || 0;
-      loop = saved && Number.isFinite(saved.a) && Number.isFinite(saved.b) && saved.a >= 0 && saved.b <= duration && saved.b - saved.a >= .1 ? { a: saved.a, b: saved.b, enabled: saved.enabled === true } : { a: null, b: null, enabled: false };
+      loop = saved && Number.isFinite(saved.a) && Number.isFinite(saved.b) && saved.a >= 0 && saved.b <= duration && longEnough(saved.a, saved.b) ? { a: saved.a, b: saved.b, enabled: saved.enabled === true } : { a: null, b: null, enabled: false };
       startLoopTick();
     }
     const settings = state.settings, corrected = rhythm(), correction = corrected.correction || {}, blocked = !ready();

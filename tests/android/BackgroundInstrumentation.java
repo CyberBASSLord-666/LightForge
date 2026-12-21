@@ -3,6 +3,13 @@ package com.cyberbasslord.lightforge;
 import android.app.*;
 import android.content.*;
 import android.os.*;
+import android.graphics.Bitmap;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
+import android.media.MediaMetadataRetriever;
+import android.net.Uri;
+import android.provider.MediaStore;
+import android.provider.MediaStore.Downloads;
 import android.webkit.WebView;
 import android.service.notification.StatusBarNotification;
 import org.json.*;
@@ -1143,6 +1150,178 @@ public final class BackgroundInstrumentation extends Instrumentation {
         byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes);StringBuilder text=new StringBuilder();
         for(byte value:digest)text.append(Character.forDigit((value>>>4)&15,16)).append(Character.forDigit(value&15,16));return text.toString();
     }
+    // Run independently on the same disposable API 35 emulator with notifications granted:
+    // adb shell am instrument -w -e movieOnly true com.cyberbasslord.lightforge.tests/com.cyberbasslord.lightforge.BackgroundInstrumentation
+    // It never emits the full suite's pass marker.
+    private boolean movieOnly;
+    private String compileMovie(WebView view,String projectId)throws Exception{
+        // Generate one second through the packaged compiler. This fixture needs
+        // neither another neural inference nor a test hook in the production APK.
+        String script="(()=>{const music={duration:1,bpm:120,beats:[0,.5],downbeats:[0],energy:[.8,.6,.9,.7],energyStep:.25,"
+            +"onsets:[{time:.1,strength:.95,band:'bass'},{time:.5,strength:1,band:'mid'}]},"
+            +"settings={analysisQuality:'precision',dance:'off',style:'festival',stepMs:20,seed:2025};"
+            +"window.__filmTest=null;ShowCompiler.generate(music,settings).then(({compiled})=>{window.__filmTest={music,settings,compiled};},"
+            +"error=>{window.__filmTest={error:error.message};});return true;})()";
+        check("true".equals(evaluate(view,script,"Could not launch movie fixture compiler")),"Movie fixture compiler was unavailable");
+        long until=SystemClock.elapsedRealtime()+30000;
+        while(SystemClock.elapsedRealtime()<until){
+            String raw=evaluate(view,"window.__filmTest","Movie fixture compiler stopped responding");
+            if("null".equals(raw)){SystemClock.sleep(100);continue;}
+            JSONObject built=new JSONObject(raw);
+            check(!built.has("error"),"Movie fixture compiler failed: "+built.optString("error"));
+            JSONObject compiled=built.getJSONObject("compiled");
+            check(compiled.getInt("frameCount")==50,"One-second fixture did not compile to 50 show frames");
+            built.put("version",1).put("needAnalysis",false);
+            ProjectStore.save(new File(files,"projects"),projectId,built);
+            return compiled.getString("sha256");
+        }
+        throw new AssertionError("Movie fixture did not compile within 30 seconds");
+    }
+    private Uri findMovie(String name,long size)throws Exception{
+        Uri collection=Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        ContentResolver resolver=getTargetContext().getContentResolver();
+        try(android.database.Cursor c=resolver.query(collection,new String[]{Downloads._ID,Downloads.SIZE,Downloads.IS_PENDING,Downloads.MIME_TYPE},
+                Downloads.DISPLAY_NAME+"=? AND "+Downloads.RELATIVE_PATH+"=?",new String[]{name,"Download/LightForge/"},null)){
+            check(c!=null&&c.getCount()==1&&c.moveToFirst(),"Expected a single movie in Downloads/LightForge");
+            check(c.getLong(1)==size&&size>2048&&c.getInt(2)==0&&"video/webm".equals(c.getString(3)),
+                "Published movie is incomplete or has unexpected metadata");
+            return ContentUris.withAppendedId(collection,c.getLong(0));
+        }
+    }
+    private JSONObject verifyMovie(Uri uri)throws Exception{
+        // Some Android extractors omit Opus metadata. Always verify the actual
+        // stereo codec header, even when the platform exposes only a video track.
+        try(DataInputStream stream=new DataInputStream(getTargetContext().getContentResolver().openInputStream(uri))){
+            byte[] prefix=new byte[512];stream.readFully(prefix);
+            String head=new String(prefix,java.nio.charset.StandardCharsets.ISO_8859_1);
+            int opus=head.indexOf("OpusHead");
+            check(head.contains("webm")&&head.contains("V_VP9")&&head.contains("A_OPUS")&&opus>0
+                &&opus+9<prefix.length&&prefix[opus+9]==2,"Missing WebM video or stereo Opus header");
+        }
+        MediaExtractor reader=new MediaExtractor();
+        int frames=0,audio=0;long first=-1,last=-1;
+        try{
+            reader.setDataSource(getTargetContext(),uri,null);
+            int video=-1,sound=-1;
+            for(int i=0;i<reader.getTrackCount();i++){
+                MediaFormat format=reader.getTrackFormat(i);
+                String mime=format.getString(MediaFormat.KEY_MIME);
+                if(MediaFormat.MIMETYPE_VIDEO_VP9.equals(mime)){
+                    video=i;
+                    check(format.getInteger(MediaFormat.KEY_WIDTH)==1920&&format.getInteger(MediaFormat.KEY_HEIGHT)==1080,"Wrong encoded movie size");
+                }
+                if(MediaFormat.MIMETYPE_AUDIO_OPUS.equals(mime))sound=i;
+            }
+            check(video>=0,"Android did not recognize the VP9 video track");
+            reader.selectTrack(video);
+            if(sound>=0)reader.selectTrack(sound);
+            while(reader.getSampleTrackIndex()>=0){
+                check(frames+audio<100&&reader.getSampleSize()>0,"Invalid or excessive WebM packets");
+                if(reader.getSampleTrackIndex()==video){
+                    long time=reader.getSampleTime();
+                    if(frames==0)first=time;
+                    else check(time>last,"Repeated or reordered video timestamp");
+                    last=time;frames++;
+                }else audio++;
+                if(!reader.advance())break;
+            }
+            check(frames==30&&Math.abs(last-first-966667)<2000,"Incomplete video or wrong presentation clock: "+frames+" frames");
+            if(sound>=0)check(audio>=50&&audio<=51,"Incomplete one-second Opus track: "+audio+" packets");
+        }finally{reader.release();}
+
+        MediaMetadataRetriever decoder=new MediaMetadataRetriever();
+        Bitmap bitmap=null;int low=255,high=0;
+        try{
+            decoder.setDataSource(getTargetContext(),uri);
+            bitmap=decoder.getScaledFrameAtTime(0,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,160,90);
+            check(bitmap!=null,"Android could not decode the exported keyframe");
+            if(bitmap.getConfig()==Bitmap.Config.HARDWARE){
+                Bitmap copy=bitmap.copy(Bitmap.Config.ARGB_8888,false);
+                bitmap.recycle();bitmap=copy;
+            }
+            for(int y=0;y<bitmap.getHeight();y++)for(int x=0;x<bitmap.getWidth();x++){
+                int pixel=bitmap.getPixel(x,y);
+                int luma=(54*((pixel>>16)&255)+183*((pixel>>8)&255)+19*(pixel&255))>>8;
+                low=Math.min(low,luma);high=Math.max(high,luma);
+            }
+            check(high-low>=32,"The background movie decoded to a blank frame");
+        }finally{if(bitmap!=null)bitmap.recycle();decoder.release();}
+        return new JSONObject().put("videoFrames",frames).put("videoSpanUs",last-first).put("stereoOpusHeader",true)
+            .put("extractedOpusPackets",audio).put("decodedLumaRange",high-low);
+    }
+    private JSONObject backgroundMovie()throws Exception{
+        phase("background-video");
+        // The full suite has just stopped analysis via its timeout callback.
+        // Fence the pending terminal UI work before using its current renderer.
+        // The focused launch has already established these same readiness facts.
+        if(!movieOnly){waitForIdleSync();awaitUiReady();}
+        check(!AnalysisService.alive()&&!AnalysisJobStore.active(AnalysisJobStore.status(files)),
+            "Audio analysis still owns the foreground job");
+        WebView view=(WebView)field(activity,"web");
+        check("true".equals(evaluate(view,"window.AndroidFilm.enabled()","Movie bridge readiness timed out")),
+            "The current Activity lacks an enabled video bridge");
+        String name="Movie-"+java.util.UUID.randomUUID();
+        String projectId=fixture(name,1),token=null;
+        File project=AnalysisJobStore.project(files,projectId);
+        Uri uri=null;
+        try{
+            String digest=compileMovie(view,projectId);
+            String script="AndroidFilm.start("+JSONObject.quote(projectId)+","+JSONObject.quote(digest)
+                +",JSON.stringify({height:1080,fps:30,profile:'efficient',view:'front',stage:'studio'}))";
+            long start=SystemClock.elapsedRealtime();
+            token=(String)new JSONTokener(evaluate(view,script,"AndroidFilm.start did not answer")).nextValue();
+            check(token.matches("[a-f0-9-]{36}"),"Could not start the production video export: "+token);
+            runOnMainSync(()->activity.finishAndRemoveTask());
+            long destroyedBy=SystemClock.elapsedRealtime()+15000;
+            while(!activity.isDestroyed()&&SystemClock.elapsedRealtime()<destroyedBy)SystemClock.sleep(50);
+            check(activity.isDestroyed()&&field(activity,"web")==null,"Editor survived movie background transition");
+            boolean observed=false;
+            // Software rendering on the two-core emulator can take several
+            // seconds per frame. The outer suite time limit is unchanged.
+            while(SystemClock.elapsedRealtime()-start<300000){
+                snapshot(false);
+                JSONObject status=new JSONObject(MovieJob.status(files));
+                check(token.equals(status.optString("id"))&&projectId.equals(status.optString("projectId")),"Movie job ownership changed");
+                String stage=status.getString("stage");
+                if("preparing".equals(stage)||"rendering".equals(stage))observed=true;
+                if("failed".equals(stage)){
+                    String reason=status.getString("detail");
+                    check("This device needs a WebView with WebCodecs video and audio encoding.".equals(reason)||
+                        "This WebView cannot encode the selected VP9 and Opus movie. Choose a supported size or update WebView.".equals(reason),
+                        "Background movie failed: "+reason);
+                    check(!MovieJob.busy(),"Unsupported encoder retained an active job");
+                    pass("Video export reported unavailable WebCodecs after the editor closed. No encoded movie was verified.");
+                    return new JSONObject().put("outcome","codec-unavailable").put("reason",reason).put("activityDestroyed",true);
+                }
+                if("done".equals(stage)){
+                    check(observed&&!MovieJob.busy(),"Did not observe an independently running movie after editor destruction");
+                    check(("LightForge-"+name+".webm").equals(status.getString("name")),"Unexpected movie filename");
+                    uri=findMovie(status.getString("name"),status.getLong("bytes"));
+                    JSONObject result=verifyMovie(uri).put("outcome","verified").put("activityDestroyed",true)
+                        .put("bytes",status.getLong("bytes")).put("elapsedMs",SystemClock.elapsedRealtime()-start);
+                    pass("The production Android video bridge finished a one-second 1080p export after Activity destruction. Downloads readback verified 30 timed VP9 frames, stereo Opus header and a nonblank decoded keyframe.");
+                    return result;
+                }
+                check("preparing".equals(stage)||"rendering".equals(stage)||"saving".equals(stage),"Unexpected movie state: "+stage);
+                SystemClock.sleep(100);
+            }
+            throw new AssertionError("Background video exceeded five minutes: "+MovieJob.status(files));
+        }finally{
+            MovieJob unfinished=MovieJob.current(token);
+            if(unfinished!=null){
+                unfinished.cancel();
+                long deadline=SystemClock.elapsedRealtime()+5000;
+                while(MovieJob.current(token)!=null&&SystemClock.elapsedRealtime()<deadline)SystemClock.sleep(100);
+            }
+            try{
+                if(uri!=null)check(getTargetContext().getContentResolver().delete(uri,null,null)==1,"Could not remove the test video");
+            }finally{
+                new File(getTargetContext().getCacheDir(),name+".wav").delete();
+                new File(getTargetContext().getCacheDir(),name+"-mono.wav").delete();
+                MainActivity.deleteProjectFiles(project);
+            }
+        }
+    }
     private JSONObject awaitApplicationStartup()throws Exception{
         // Instrumentation.start() races the framework's later Application.onCreate.
         // Match AOSP MonitoringInstrumentation: the first main-queue idle fences
@@ -1160,13 +1339,26 @@ public final class BackgroundInstrumentation extends Instrumentation {
         return new JSONObject().put("mainThreadIdleObserved",true).put("targetApplicationVerified",true)
             .put("processRecoveryCompleted",true).put("waitMs",SystemClock.elapsedRealtime()-started);
     }
-    @Override public void onCreate(Bundle arguments){super.onCreate(arguments);start();}
+    @Override public void onCreate(Bundle arguments){
+        super.onCreate(arguments);
+        movieOnly=arguments!=null&&"true".equals(arguments.getString("movieOnly"));
+        start();
+    }
     @Override public void onStart(){
         JSONObject receipt=new JSONObject();Bundle output=new Bundle();
         try{
             receipt.put("applicationStartup",awaitApplicationStartup());
             pass("The real target Application completed process-start passage recovery before instrumentation created any native task or fixture; startup was observed through the main-thread idle barrier without invoking application lifecycle manually.");
-            files=getTargetContext().getFilesDir();startMainWatchdog();phase("completed-restore-monitor-contract");completedRestoreMonitorContract();receipt.put("nativeGame",nativeGameAndroid());phase("first-screen-off-analysis");launch();String id=fixture("Background audio");JSONObject job=start(id);double sourceDuration=AnalysisJobStore.request(files,job.getString("id")).getDouble("duration");
+            files=getTargetContext().getFilesDir();startMainWatchdog();
+            if(movieOnly){
+                launch();
+                JSONObject movie=backgroundMovie();
+                boolean verified="verified".equals(movie.optString("outcome"));
+                output.putString("stream",(verified?"MOVIE_ANDROID_PASS":"MOVIE_ANDROID_UNAVAILABLE")+"\n"+movie+"\n");
+                finish(verified?Activity.RESULT_OK:Activity.RESULT_CANCELED,output);
+                return;
+            }
+            phase("completed-restore-monitor-contract");completedRestoreMonitorContract();receipt.put("nativeGame",nativeGameAndroid());phase("first-screen-off-analysis");launch();String id=fixture("Background audio");JSONObject job=start(id);double sourceDuration=AnalysisJobStore.request(files,job.getString("id")).getDouble("duration");
             check(field(service(),"nativeMdx")==null,"Precision Studio allocated the Balanced-only accelerator");
             long backgroundAt=System.currentTimeMillis();backgroundAndDoze();
             JSONObject completed=waitTerminal(15*60*1000L);
@@ -1228,6 +1420,7 @@ public final class BackgroundInstrumentation extends Instrumentation {
             check("interrupted".equals(waitTerminal(5000).getString("state")),"Timeout callback did not preserve retry state");waitService(false);
             check(beforeTimeout.equals(AnalysisJobStore.hash(timeoutProject)),"Timeout replaced saved project");
             pass("Android media-processing timeout callback stops promptly and leaves a retryable job with the previous show intact.");
+            receipt.put("movie",backgroundMovie());
             phase("completed");
             receipt.put("passed",true).put("checks",checks).put("uiReadiness",uiReadinessChecks).put("sdk",Build.VERSION.SDK_INT).put("scope","Android emulator with initialized hardware-accelerated WebView and committed visible frames before lifecycle actions, actual foreground service, native CPU Studio separation and two-pass Balanced MDX, frozen-request routing and separation-buffer release before voice/transcription, isolated real GAME JNI task/bridge completion and cancellation, screen-off/Doze execution, live native cancellation, partial-passage resume and timeout callback; not a physical phone or Tesla.");
             output.putString("stream","BACKGROUND_ANDROID_PASS\n"+receipt.toString()+"\n");finish(Activity.RESULT_OK,output);

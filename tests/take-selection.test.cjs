@@ -24,10 +24,107 @@ function fixture(){
 }
 
 function selectorWith(generate){
-  const scope={ShowEngine:{...Engine,generate},SectionTakes};
+  const scope={ShowEngine:{...Engine,generate},SectionTakes,LightPlanner:require('../web/engine/light-planner.js')};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../web/engine/take-selection.js'),'utf8'),scope);
   return scope.TakeSelection;
 }
+
+function primaryFixture(){
+ return {duration:6,bpm:120,beatConfidence:.95,beats:Array.from({length:11},(_,i)=>.5+i*.5),
+  waveform:[.8],energy:[.8],sections:[{start:0,end:6,energy:.8}],
+  onsets:[1,2,3,4].flatMap(time=>['bass','mid','high'].map(band=>({time,band,strength:1}))),
+  impacts:[{time:2,strength:1,kind:'impact'}]};
+}
+
+for(const stepMs of [15,20])test('final primary hits include overlaps with structural cues and retain calibrated timing at '+stepMs+' ms',()=>{
+ const song=primaryFixture(),settings={dance:'off',mainBeamAccents:true,stepMs,offsetMs:37,applyLampTiming:true,
+  vehicleTimingCalibration:{version:1,enabled:true,calibrationId:'paired',outputs:{
+   'left-outer':{activationLatencyMs:74},'right-outer':{activationLatencyMs:51}}}};
+ const original=Engine.generate(song,settings),beams=original.choreography.lighting.mainBeams;
+ assert.deepEqual(beams.targetFrames,[1,2,3,4].map(time=>Math.round((time+.037)/(stepMs/1000))));
+ assert.equal(beams.realized,3);
+ assert.equal(beams.matched,4);
+ assert.deepEqual(beams.highlights,[beams.targetFrames[1]],'loop the musical attack, not the lamp advance');
+ assert.equal(beams.structural,1);
+ assert.equal(beams.paired,4);
+ assert.equal(beams.enabledSides,2);
+ const left=original.lightEvents.find(e=>e.id==='left-outer'&&e.mainAccent);
+ const right=original.lightEvents.find(e=>e.id==='right-outer'&&e.mainAccent);
+ assert.notEqual(left.a,right.a);
+ assert.equal(left.lampTiming.originalFrame,right.lampTiming.originalFrame);
+ const report=Takes.select(song,settings,{original}).report;
+ assert.equal(report.candidates[0].metrics.mainBeams,100);
+ const stale={...original,lightEvents:original.lightEvents.map(cue=>cue===left?
+   {...cue,lampTiming:{...cue.lampTiming,calibrationId:'stale'}}:cue)};
+ const changed=selectorWith(()=>stale).select(song,settings,{original});
+ assert.equal(changed.report.eligible,1);
+ assert.equal(changed.report.candidates[1].metrics.mainBeams,87.5);
+});
+
+test('a muted attack, previous hold and combined aliases are judged from the final physical channels',()=>{
+ const song=primaryFixture(),settings={dance:'off',mainBeamAccents:true,stepMs:20,
+  outputEnabled:{'left-outer':false,'right-outer':false,'left-inner':false,'right-inner':false},
+  manualCues:[
+   {id:'left',outputId:'left-combined',value:0,start:1,end:1.24},
+   {id:'right',outputId:'right-combined',value:0,start:1,end:1.24},
+   {id:'hold',outputId:'right-combined',value:255,start:1.92,end:2.1}
+  ]};
+ const original=Engine.generate(song,settings),beams=original.choreography.lighting.mainBeams;
+ assert.equal(beams.primary,'combined');
+ assert.equal(beams.selected,4);
+ assert.equal(beams.matched,3);
+ assert.equal(beams.paired,2);
+ assert.equal(beams.highlights.length,1);
+ assert.ok(beams.targetFrames.slice(2).includes(beams.highlights[0]),'skip held or muted commands');
+ assert.equal(beams.structural,1);
+ const result=Takes.select(song,settings,{original});
+ assert.equal(result.report.candidates[0].metrics.mainBeams,62.5);
+ const single=Takes.select(song,{dance:'off',mainBeamAccents:true,outputEnabled:{'right-outer':false}});
+ assert.equal(single.show.choreography.lighting.mainBeams.paired,0);
+ assert.equal(single.show.choreography.lighting.mainBeams.enabledSides,1);
+ assert.equal(single.report.candidates[0].metrics.mainBeams,100);
+});
+
+test('a challenger cannot erase a primary target, move one side or claim a different timestamp to improve its score',()=>{
+ const song=primaryFixture(),settings={mainBeamAccents:true,dance:'off'},original=Engine.generate(song,settings);
+ const changed=original.frames.slice(),frame=original.choreography.lighting.mainBeams.targetFrames[0];
+ changed[frame*200]=0;
+ const altered={...original,frames:changed};
+ const result=selectorWith(()=>altered).select(song,settings,{original});
+ assert.equal(result.report.eligible,1);
+ for(const candidate of result.report.candidates.slice(1)){
+  assert.equal(candidate.metrics.mainBeams,87.5);
+  assert.match(candidate.reason,/main beam/);
+ }
+ // The allocator metadata is unchanged. Reading the real frame data must
+ // also allow the better take to win when we reverse this comparison.
+ const better=selectorWith(()=>original).select(song,settings,{original:altered});
+ assert.equal(better.report.changed,true);
+ assert.ok(better.report.improved.includes('mainBeams'));
+ assert.equal(better.report.candidates[0].metrics.mainBeams,87.5);
+ assert.equal(better.report.candidates[1].metrics.mainBeams,100);
+});
+
+test('legacy scores stay identical and unselected flashes never produce a beam score',()=>{
+ const m=primaryFixture(),legacy=Takes.select(m,{dance:'off'}),off=Takes.select(m,{dance:'off',mainBeamAccents:false});
+ assert.deepEqual(legacy.report,off.report);
+ const noHits=Takes.select({...m,onsets:[]},{dance:'off',mainBeamAccents:true});
+ for(const result of [legacy,noHits])for(const candidate of result.report.candidates){
+  if(candidate.metrics)assert.equal('mainBeams' in candidate.metrics,false);
+ }
+});
+
+test('each alternative is checked against the original timeline, even after it proposes fewer hits',()=>{
+ const song=primaryFixture(),settings={mainBeamAccents:true,dance:'off'},original=Engine.generate(song,settings);
+ const shorter=Engine.generate({...song,onsets:song.onsets.filter(o=>o.time!==3)},settings);
+ assert.equal(shorter.choreography.lighting.mainBeams.selected,3);
+ const result=selectorWith(()=>shorter).select(song,settings,{original});
+ assert.equal(result.report.eligible,1);
+ assert.equal(result.report.candidates[1].metrics.mainBeams,75);
+ assert.match(result.report.candidates[1].reason,/main beam/);
+ const crop=Engine.generate(song,{...settings,offsetMs:-1440});
+ assert.deepEqual(crop.choreography.lighting.mainBeams.targetFrames,[28,78,128]);
+});
 
 test('best take ranks a recorded show using the saved analysis and keeps all selected attacks',()=>{
   const song=fixture(),settings={seed:2025,style:'festival',stepMs:20,dance:'expressive',semanticChoreography:true,

@@ -12,7 +12,7 @@ const clone = x => JSON.parse(JSON.stringify(x));
 const COMPLETED_RESTORE_PROJECT_CHUNK_BYTES=48*1024,COMPLETED_RESTORE_PROJECT_MAX_BYTES=64*1024*1024,COMPLETED_RESTORE_PROJECT_READ_TIMEOUT_MS=12000;
 const musicalExpressionKeys=Object.freeze(['vocalSemanticEnrichment','recurrenceAnalysis','semanticChoreography','vocalChoreography','motifEvolution']);
 const recommendedExpression=Object.freeze(Object.fromEntries(musicalExpressionKeys.map(key=>[key,true])));
-const defaults = {...recommendedExpression,style:'festival',intensity:.85,dance:'expressive',stepMs:20,sensitivity:.82,beatDivision:'auto',bpmOverride:null,offsetMs:0,palette:'aurora',enabled:{windows:true,mirrors:true,trunk:true,charge:true,interior:true},optionalFog:false,outerBeamRamping:false,outputEnabled:{},manualCues:[],sectionOverrides:{},seed:2025,analysisQuality:'precision',movementDensity:.7,downbeatAnchor:null,meterOverride:null,tempoScale:1,vocalFocus:.85,bassFocus:.9,vocalRegions:[],musicCues:[],vocalOffsetMs:0,bassOffsetMs:0};
+const defaults = {...recommendedExpression,style:'festival',intensity:.85,dance:'expressive',stepMs:20,sensitivity:.82,beatDivision:'auto',bpmOverride:null,offsetMs:0,palette:'heat',mainBeamAccents:true,enabled:{windows:true,mirrors:true,trunk:true,charge:true,interior:true},optionalFog:false,outerBeamRamping:false,outputEnabled:{},manualCues:[],sectionOverrides:{},seed:2025,analysisQuality:'precision',movementDensity:.7,downbeatAnchor:null,meterOverride:null,tempoScale:1,vocalFocus:.85,bassFocus:.9,vocalRegions:[],musicCues:[],vocalOffsetMs:0,bassOffsetMs:0};
 const state = {audition:'mix',auditionAvailable:false,auditionLoading:false,project:null,music:null,show:null,settings:clone(defaults),projects:[],history:[],future:[],compiled:null,exportHeader:null,saveBlocked:false,composing:false,compileId:0,compileAbort:null,renderedSettingsKey:null,showMusic:null,pendingExport:null,busy:false,job:0,abort:null,view:'studio',editing:null,needAnalysis:false,previewMode:0,exportId:null,lastSave:0,acceptProgress:false,selection:0,loadingProject:false,pendingProjectAction:null,soloPreview:null,completedRestore:null,completedRestorePreviewDeferred:false,analysisExecutionMode:'resume'};
 const audio=$('audio');let auditionEpoch=0,availabilityEpoch=0,auditionAbort=null,auditionURL=null,auditionIntent=null,auditionSignature=null,analysisFallback=null,completedRestoreEpoch=0;let progressClock,toastTimer,saveTimer,regenTimer,lastDraw=0,lastSection=-1,frameRequest=0,dbPromise;
 let previewPaused=document.hidden,nativePreviewPaused=false,pagePreviewPaused=false;
@@ -91,7 +91,12 @@ function formatTime(sec){sec=Number.isFinite(Number(sec))?Math.max(0,Number(sec)
 function text(el,value){el.textContent=String(value==null?'':value);}
 function toast(message,error=false){if(error)diagnostics?.log('error','app',message);clearTimeout(toastTimer);text($('toast'),message);$('toast').hidden=false;$('toast').classList.toggle('error',error);toastTimer=setTimeout(()=>$('toast').hidden=true,error?7500:4200);}
 // Missing flags belong to historical projects and keep their original arrangement.
-function mergeSettings(s){return {...clone(defaults),...s,...Object.fromEntries(musicalExpressionKeys.map(key=>[key,s?.[key]===true])),enabled:{...defaults.enabled,...(s?.enabled||{})},sectionOverrides:s?.sectionOverrides||{}};}
+function mergeSettings(s){
+ // An absent option on an existing project is part of its checksummed input.
+ // Do not inject a new default into a saved arrangement on open or undo.
+ const base=clone(defaults);
+ if(!Object.hasOwn(s||{},'mainBeamAccents')){delete base.mainBeamAccents;base.palette='aurora';}
+ return {...base,...s,...Object.fromEntries(musicalExpressionKeys.map(key=>[key,s?.[key]===true])),enabled:{...defaults.enabled,...(s?.enabled||{})},sectionOverrides:s?.sectionOverrides||{}};}
 function bridge(method,...args){try{return window.Android?.[method]?.(...args);}catch(e){diagnostics?.log('error','bridge',e);toast(e.message||'The device action could not be completed.',true);throw e;}}
 function completedRestoreNeedsPreviewDeferral(job){return !!job?.id&&job.state==='completed'&&localStorage.getItem('lightforge-background-ack')!==job.id;}
 function setCompletedRestorePreviewDeferred(deferred){
@@ -259,6 +264,8 @@ async function selectProject(project,isNew=false,{navigate=true,restoreLease=nul
    // Keep creative preferences but never carry the previous song's beat grid or timing corrections into a new analysis.
    const {vehicleTimingCalibration,applyLampTiming,...creativePreferences}=state.settings;
    state.settings=mergeSettings({...creativePreferences,...recommendedExpression,instrumentDetail:true,
+    mainBeamAccents:creativePreferences.mainBeamAccents!==false,
+    palette:creativePreferences.mainBeamAccents===undefined?'heat':creativePreferences.palette,
     bpmOverride:defaults.bpmOverride,offsetMs:defaults.offsetMs,tempoScale:defaults.tempoScale,
     meterOverride:defaults.meterOverride,downbeatAnchor:defaults.downbeatAnchor,
     sectionOverrides:{},manualCues:[],outputEnabled:{},vocalRegions:[],musicCues:[],vocalOffsetMs:0,bassOffsetMs:0});
@@ -306,7 +313,25 @@ async function restoreSnapshot(saved,{recordHistory=true}={}){
 }
 async function undo(){if(!state.history.length||state.busy||state.loadingProject)return;const saved=state.history.pop();state.future.push(captureSnapshot());trimHistory(state.future);await restoreSnapshot(saved,{recordHistory:false});syncControls();}
 async function redo(){if(!state.future.length||state.busy||state.loadingProject)return;const saved=state.future.pop();state.history.push(captureSnapshot());trimHistory(state.history);await restoreSnapshot(saved,{recordHistory:false});syncControls();}
-function syncControls(){const s=state.settings;document.querySelectorAll('[data-style]').forEach(b=>{b.classList.toggle('selected',b.dataset.style===s.style);b.setAttribute('aria-checked',String(b.dataset.style===s.style));});document.querySelectorAll('[data-dance]').forEach(b=>{b.classList.toggle('selected',b.dataset.dance===s.dance);b.setAttribute('aria-checked',String(b.dataset.dance===s.dance));});for(const id of ['intensity','stepMs','sensitivity','beatDivision','offsetMs','palette'])$(id).value=s[id];$('bpmOverride').value=s.bpmOverride||'';$('optionalFog').checked=!!s.optionalFog;const expression=$('musicalExpression');if(expression){expression.checked=musicalExpressionKeys.every(key=>s[key]===true);expression.indeterminate=musicalExpressionKeys.some(key=>s[key]===true)&&!expression.checked;}document.querySelectorAll('[data-feature]').forEach(el=>el.checked=!!s.enabled[el.dataset.feature]);text($('intensityValue'),Math.round(s.intensity*100)+'%');text($('sensitivityValue'),Math.round(s.sensitivity*100)+'%');text($('danceHelp'),s.dance==='off'?'Keep the rhythm in the lights. Powered closures stay still.':s.dance==='balanced'?'Musical gestures with room to breathe between the big moments.':'Coordinated window, mirror, trunk and charge-port moves at musical peaks.');document.querySelectorAll('input[type=range]:not(#seek)').forEach(updateRangeFill);$('undo').disabled=!state.history.length;updateButtons();}
+const heatInputs=['heatQuiet','heatBeat','heatPeak'];
+function drawHeatGradient(colors){
+ const stops=ShowEngine.heatGradient(colors);
+ $('heatGradient').style.backgroundImage='linear-gradient(90deg,'+stops.join(',')+')';
+}
+function syncRouting(s){
+ $('mainBeamAccents').checked=s.mainBeamAccents===true;
+ const heat=s.palette==='heat',enabled=!!s.enabled.interior;
+ $('heatLegend').hidden=!heat||!enabled;
+ if(heat&&enabled){
+  const colors=ShowEngine.normalizeHeatColors(s.heatColors)||ShowEngine.defaultHeatColors;
+  heatInputs.forEach((id,i)=>{$(id).value=colors[i];});
+  drawHeatGradient(colors);
+  $('resetHeat').hidden=colors.every((v,i)=>v===ShowEngine.defaultHeatColors[i]);
+ }
+ text($('cabinColorText'),!enabled?'Cabin lights are off. Turn them on in the vehicle controls.':
+  heat?'Tap a color to change it. The lights follow the music and fade back between hits.':'The cabin follows your music using the colors you chose.');
+}
+function syncControls(){const s=state.settings;syncRouting(s);document.querySelectorAll('[data-style]').forEach(b=>{b.classList.toggle('selected',b.dataset.style===s.style);b.setAttribute('aria-checked',String(b.dataset.style===s.style));});document.querySelectorAll('[data-dance]').forEach(b=>{b.classList.toggle('selected',b.dataset.dance===s.dance);b.setAttribute('aria-checked',String(b.dataset.dance===s.dance));});for(const id of ['intensity','stepMs','sensitivity','beatDivision','offsetMs','palette'])$(id).value=s[id];$('bpmOverride').value=s.bpmOverride||'';$('optionalFog').checked=!!s.optionalFog;const expression=$('musicalExpression');if(expression){expression.checked=musicalExpressionKeys.every(key=>s[key]===true);expression.indeterminate=musicalExpressionKeys.some(key=>s[key]===true)&&!expression.checked;}document.querySelectorAll('[data-feature]').forEach(el=>el.checked=!!s.enabled[el.dataset.feature]);text($('intensityValue'),Math.round(s.intensity*100)+'%');text($('sensitivityValue'),Math.round(s.sensitivity*100)+'%');text($('danceHelp'),s.dance==='off'?'Keep the rhythm in the lights. Powered closures stay still.':s.dance==='balanced'?'Musical gestures with room to breathe between the big moments.':'Coordinated window, mirror, trunk and charge-port moves at musical peaks.');document.querySelectorAll('input[type=range]:not(#seek)').forEach(updateRangeFill);$('undo').disabled=!state.history.length;updateButtons();}
 function updateRangeFill(el){el.style.setProperty('--fill',100*(Number(el.value)-Number(el.min))/(Number(el.max)-Number(el.min))+'%');}
 function settingsChanged(needsAnalysis=false){
  if(state.saveBlocked||state.loadingProject)return;
@@ -802,6 +827,23 @@ async function duplicateProject(p){
  }
 }
 $('musicalExpression').onchange=async()=>{const enabled=$('musicalExpression').checked;try{await commitChannelSettings(Object.fromEntries(musicalExpressionKeys.map(key=>[key,enabled])));}catch(error){syncControls();toast(error.message,true);}};
+$('mainBeamAccents').onchange=()=>{snapshot();state.settings.mainBeamAccents=$('mainBeamAccents').checked;settingsChanged();};
+// Preview while the picker is open. One committed color is one undo step.
+const readHeatColors=()=>heatInputs.map(id=>$(id).value);
+function commitHeatColors(colors){
+ if(state.saveBlocked||state.loadingProject||state.busy){syncRouting(state.settings);return;}
+ const defaults=ShowEngine.defaultHeatColors;
+ if(colors.every((v,i)=>v===(state.settings.heatColors||defaults)[i]))return;
+ snapshot();
+ if(colors.every((v,i)=>v===defaults[i]))delete state.settings.heatColors;
+ else state.settings.heatColors=colors;
+ settingsChanged();
+}
+for(const id of heatInputs){
+ $(id).oninput=()=>drawHeatGradient(readHeatColors());
+ $(id).onchange=()=>commitHeatColors(readHeatColors());
+}
+$('resetHeat').onclick=()=>commitHeatColors(ShowEngine.defaultHeatColors);
 $('newProject').onclick=openAudioPicker;$('restoreBackup').onclick=()=>{if(!native())return;state.acceptProgress=true;bridge('pickProjectBackup');};
 
 function safeName(name){return String(name||'My_Show').replace(/[^a-zA-Z0-9_-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,70)||'My_Show';}

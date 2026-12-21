@@ -6,15 +6,16 @@
   'use strict';
   const engine=root.ShowEngine||(typeof require==='function'?require('./show-engine.js'):null);
   const sections=root.SectionTakes||(typeof require==='function'?require('./section-takes.js'):null);
+  const planner=root.LightPlanner||(typeof require==='function'?require('./light-planner.js'):null);
   const unit=x=>Math.max(0,Math.min(1,x));
   const percent=x=>Math.round(10000*unit(x))/100;
-  const strength={clarity:26,impact:22,contrast:18,rest:12,variety:12,restraint:10};
+  const strength={clarity:26,impact:22,contrast:18,rest:12,variety:12,restraint:10,mainBeams:30};
   const labels={clarity:'clearer vocal and bass cues',impact:'stronger musical accents',
     contrast:'more contrast between sections',rest:'more room before accents',
-    variety:'less repetition',restraint:'less overlap between lights'};
+    variety:'less repetition',restraint:'less overlap between lights',mainBeams:'more main beams on strong hits'};
   const caveats={clarity:'busier backing under the lead',impact:'softer accents',
     contrast:'less contrast between sections',rest:'less space before accents',
-    variety:'more repeated gestures',restraint:'more overlapping lights'};
+    variety:'more repeated gestures',restraint:'more overlapping lights',mainBeams:'fewer main beams on strong hits'};
   const rhythm=new Set(['beat pulse','bar entrance','bar response','phrase motif',
     'phrase turnaround','quiet downbeat','bar marker','musical impact','movement arrival']);
   const quant=(time,step)=>Math.floor(time/step+.5+1e-8);
@@ -103,7 +104,7 @@
     return {levels,attacks,bits,occupied,scale:Math.max(1,lamps.length),overlap};
   }
 
-  function assess(show,outputs){
+  function assess(show,outputs,reference){
     const {synchronization:sync,settings,frameCount:n,stepMs}=show;
     const quality=show.choreography.quality,step=stepMs/1000,offset=settings.offsetMs/1000;
     const {levels,attacks,bits,occupied,scale,overlap}=readLights(show,outputs);
@@ -193,11 +194,19 @@
       restraint:occupied?percent(1-overlap/occupied):null,
       matched:sync.matched,selected:sync.selected,maxErrorMs:sync.maxErrorMs==null?null:Math.round(sync.maxErrorMs*1000)/1000
     };
+    // Use the same selected moments for every take. Lowering the number of
+    // targets or adding flashes between them cannot improve this measure.
+    let beamMatches;
+    if(reference?.targetFrames?.length&&reference.enabledSides){
+      const {matches,summary}=planner.mainBeamTiming(show,reference);
+      beamMatches=matches;
+      metrics.mainBeams=percent((summary.matched+summary.paired)/(reference.targetFrames.length*reference.enabledSides));
+    }
     let value=0,weights=0;
-    for(const [name,weight] of Object.entries(strength))if(metrics[name]!==null){
+    for(const [name,weight] of Object.entries(strength))if(metrics[name]!=null){
       value+=metrics[name]*weight;weights+=weight;
     }
-    return {metrics,anchors,sources,occupied,score:weights?Math.round(value/weights*100)/100:0};
+    return {metrics,anchors,sources,beamMatches,occupied,score:weights?Math.round(value/weights*100)/100:0};
   }
 
   function protectedFrames(original,candidate,outputs){
@@ -231,6 +240,9 @@
 
   function regression(original,base,show,assessment,outputs){
     if(!protectedFrames(original,show,outputs))return 'An edited section, manual cue or movement would change.';
+    if(base.beamMatches)for(const [frame,mask] of base.beamMatches){
+      if((assessment.beamMatches.get(frame)&mask)!==mask)return 'A main beam would miss a strong hit.';
+    }
     const before=original.synchronization,now=show.synchronization;
     for(const group of ['targets','mechanical']){
       const a=before[group],b=now[group];
@@ -264,7 +276,8 @@
     const original=options.original||engine.generate(music,settings,timing);
     if(!original.validation?.valid||options.original&&!engine.validate(original,music,timing).valid)
       throw Error('The original arrangement is invalid.');
-    const base=assess(original,outputs),candidates=[];
+    const reference=original.settings.mainBeamAccents?original.choreography.lighting.mainBeams:null;
+    const base=assess(original,outputs,reference),candidates=[];
     const report={version:1,attempted:1,eligible:1,winner:0,changed:false,reason:'',improved:[],tradeoffs:[],candidates};
     candidates.push({name:'Current arrangement',eligible:true,reason:'',score:base.score,metrics:base.metrics});
     let winner=original,chosen=settings;
@@ -285,7 +298,7 @@
         if(!show.validation?.valid){
           candidates.push({name,eligible:false,reason:'This variation failed final checks.',score:null,metrics:null});continue;
         }
-        const assessment=assess(show,outputs),reason=regression(original,base,show,assessment,outputs);
+        const assessment=assess(show,outputs,reference),reason=regression(original,base,show,assessment,outputs);
         candidates.push({name,eligible:!reason,reason:reason||'',score:assessment.score,metrics:assessment.metrics});
         if(reason)continue;
         report.eligible++;

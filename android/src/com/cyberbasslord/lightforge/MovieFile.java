@@ -17,27 +17,42 @@ final class MovieFile implements Closeable {
         OutputStream create() throws IOException;
         InputStream reopen() throws IOException;
     }
+    interface Progress { void report(double fraction); }
 
     private static final long ZIP_LIMIT=5L*1024*1024;
     private static final long MOVIE_LIMIT=256L*1024*1024*1024;
     static final int CHUNK=48*1024;
+    static final int SERVICE_CHUNK=4*CHUNK;
     static final String CALIBRATION="LightForge-Calibration.zip";
     final String name, mime;
     private final RandomAccessFile handle;
     private final long limit;
+    private final int chunkLimit;
     private volatile boolean cancelled;
     private boolean patched, sealed;
     private long size;
 
     MovieFile(File dir,String name,long estimate) throws IOException {
+        this(dir,name,estimate,false);
+    }
+
+    static MovieFile forDownloads(File dir,String name,long estimate) throws IOException {
+        return new MovieFile(dir,name,estimate,true);
+    }
+
+    private MovieFile(File dir,String name,long estimate,boolean service) throws IOException {
         boolean zip=CALIBRATION.equals(name);
+        if(service&&zip)throw new IOException("Only movies can be rendered in the background.");
         if(!zip&&(name==null||!name.matches("LightForge-[a-zA-Z0-9-]{1,60}\\.webm")))
             throw new IOException("Unknown export type.");
         this.name=name;
         mime=zip?"application/zip":"video/webm";
         limit=zip?ZIP_LIMIT:MOVIE_LIMIT;
+        chunkLimit=service?SERVICE_CHUNK:CHUNK;
         if(estimate<=0||estimate>limit)throw new IOException("File size is outside the supported range.");
-        if(dir.getUsableSpace()<estimate+16L*1024*1024)
+        // A service saves into primary Downloads, so plan for both files up
+        // front. The foreground picker can target a separate storage device.
+        if(dir.getUsableSpace()<estimate*(service?2:1)+16L*1024*1024)
             throw new IOException("Free some storage for the temporary file and its saved copy.");
         File tmp=File.createTempFile("lightforge-movie-", ".tmp",dir);
         try {
@@ -55,7 +70,7 @@ final class MovieFile implements Closeable {
 
     void append(byte[] bytes)throws IOException{
         check();
-        if(sealed||patched||bytes.length==0||bytes.length>CHUNK||size+bytes.length>limit)
+        if(sealed||patched||bytes.length==0||bytes.length>chunkLimit||size+bytes.length>limit)
             throw new IOException("Invalid file chunk.");
         handle.write(bytes);
         size+=bytes.length;
@@ -85,11 +100,14 @@ final class MovieFile implements Closeable {
         catch(NoSuchAlgorithmException impossible){throw new AssertionError(impossible);}
     }
     void copyAndCheck(Destination destination)throws IOException {
+        copyAndCheck(destination,null);
+    }
+    void copyAndCheck(Destination destination,Progress progress)throws IOException {
         check();
         if(!sealed)throw new IOException("Incomplete file.");
         byte[] block=new byte[128*1024];
         MessageDigest sent=digest(),received=digest();
-        long copied=0;
+        long copied=0,last=System.nanoTime();
         try(OutputStream out=destination.create()){
             if(out==null)throw new IOException("Could not open the destination.");
             for(int count;(count=handle.read(block))!=-1;){
@@ -97,10 +115,15 @@ final class MovieFile implements Closeable {
                 out.write(block,0,count);
                 sent.update(block,0,count);
                 copied+=count;
+                if(progress!=null&&copied<size&&System.nanoTime()-last>=1_000_000_000L){
+                    progress.report(.5*copied/size);
+                    last=System.nanoTime();
+                }
             }
             if(copied!=size)throw new IOException("Incomplete private file.");
         }
         check();
+        if(progress!=null){progress.report(.5);last=System.nanoTime();}
         long read=0;
         try(InputStream in=destination.reopen()){
             if(in==null)throw new IOException("Could not reopen the saved file.");
@@ -109,6 +132,10 @@ final class MovieFile implements Closeable {
                 read+=count;
                 if(count==0||read>size)throw new IOException("The saved file has a different size.");
                 received.update(block,0,count);
+                if(progress!=null&&read<size&&System.nanoTime()-last>=1_000_000_000L){
+                    progress.report(.5+.5*read/size);
+                    last=System.nanoTime();
+                }
             }
         }
         if(read!=size||!MessageDigest.isEqual(sent.digest(),received.digest()))

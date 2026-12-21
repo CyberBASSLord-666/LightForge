@@ -69,6 +69,19 @@ function studioHarness(stored){
  w.eval(fs.readFileSync(path.join(root,'web/studio-tools.js'),'utf8'));
  return {w,d,close:()=>w.close()};
 }
+test('a 100 ms rehearsal loop survives decimal playback times and notifies the video controls',()=>{
+ const t=studioHarness({});
+ try {
+  let changes=0;
+  t.d.addEventListener('lightforge:loop',()=>changes++);
+  assert.equal(t.w.StudioTools.loopPassage(.2,.299),false);
+  assert.equal(t.w.StudioTools.loopPassage(.2,.3),true);
+  assert.equal(changes,1);
+  assert.equal(t.w.StudioTools.getLoop().b,.3);
+  t.d.getElementById('clearLoop').onclick();
+  assert.equal(changes,2);
+ }finally{t.close();}
+});
 test('rehearsal storage recovers from wrong-shaped JSON and malformed retained entries',()=>{
  for(const stored of [17,'bad',[],{old:null,other:{a:1,b:2,updated:1}}]) {
   const t=studioHarness(stored);try {
