@@ -85,6 +85,33 @@ class VerifiedSigningTest(unittest.TestCase):
                 with self.subTest(version=stale), self.assertRaisesRegex(ValueError, 'Wrong release'):
                     signing.review(head, 456)
 
+    def test_replacement_preparation_must_still_be_the_only_change(self):
+        head = 'f' * 40
+        comparison = {'status': 'ahead', 'merge_base_commit': {'sha': SHA}}
+        responses = {
+            'git/ref/heads/main': {'object': {'sha': head}},
+            'actions/runs/456': dict(self.run_record, id=456, head_sha=head,
+                                    path='.github/workflows/prepare-release.yml'),
+            f'contents/{signing.REQUEST}?ref={head}': {'run_id': 123, 'source_commit': SHA},
+            'actions/runs/123': self.run_record,
+            f'contents/version.json?ref={SHA}': VERSION,
+            f'compare/{SHA}...{head}': comparison,
+            f'git/commits/{SHA}': {'tree': {'sha': TREE}},
+        }
+        request = dict(filename=signing.REQUEST, status='modified')
+        other = dict(filename='tools/verified_signing.py', status='modified')
+        with patch.object(signing, 'api', side_effect=lambda path, **kwargs: responses[path]), \
+                patch.object(signing, 'artifact', side_effect=RuntimeError('index requested')):
+            for status in ('added', 'modified'):
+                comparison['files'] = [dict(request, status=status)]
+                with self.assertRaisesRegex(RuntimeError, 'index requested'):
+                    signing.review(head, 456)
+            for changes in ([], [other], [request, other], [dict(request, status='renamed')],
+                            [dict(request, status='removed')]):
+                comparison['files'] = changes
+                with self.assertRaisesRegex(ValueError, 'Only the preparation request'):
+                    signing.review(head, 456)
+
     def candidate_files(self, release=VERSION['name']):
         manifest = {
             'schema_version': 1, 'kind': 'lightforge-ci-candidate', 'release': release,
@@ -217,6 +244,21 @@ class SigningWorkflowTest(unittest.TestCase):
         self.assertIn('echo "$APPROVED_APK  candidate.apk" | sha256sum --check', step)
         self.assertIn('unset STORE PASSWORD', step)
         self.assertIn('--ks-pass "file:$private/pass"', step)
+
+    def test_rehearsal_repeats_the_exact_single_password_sign_command(self):
+        def command(job):
+            start = job.index('"$PWD/android-15/apksigner" sign ')
+            return job[start:job.index('--out release.apk candidate.apk', start)]
+
+        self.assertEqual(command(self.review), command(self.sign))
+        self.assertNotIn('secrets.', self.review)
+        self.assertNotIn('upload-artifact', self.review)
+        self.assertIn('keytool -genkeypair -storetype PKCS12', self.review)
+        self.assertIn('cmp release.apk reconstructed.apk', self.review)
+        self.assertEqual(command(self.sign).count('--ks-pass "file:$private/pass"'), 1)
+        # apksigner consumes one line per password option. With one PKCS12
+        # password it must reuse the store password for the private key.
+        self.assertNotIn('--key-pass', self.workflow)
 
     def test_signing_certificate_is_pinned_before_and_after_signing(self):
         certificate = 'd2c8a645083928fc4e54611af51a28bba10296192cf4109b970f6720986c87ca'
