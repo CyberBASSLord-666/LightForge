@@ -6,10 +6,17 @@ A source version or an entry here does not itself establish publication. The
 [pre-cleanup changelog](https://github.com/CyberBASSLord-666/LightForge/blob/07511f5544b688c657773dce8a29d8d31ba68cb1/CHANGELOG.md)
 retains detailed historical development notes and their original limitations.
 
+## 2.4.6 — musical headlights, customizable cabin colors and video clips
+
+- Pair main beams on strong musical attacks and check the finished light commands after calibration and manual edits.
+- Follow the beat across six cabin zones with editable Quiet, Beat and Peak colors. Saved shows retain their original settings.
+- Loop a verified highlight or save one pass between the rehearsal markers. Video export also offers 10- and 30-second clips.
+- Choose Efficient or Master compression and check space estimates. Supported Android 10 and newer devices can save videos in the background.
+
 ## 2.4.5 — arrangement comparison, cinematic video and vehicle timing
 
 Install over the official 2.4.4 release. If upgrading from an earlier version,
-[back up your shows first](docs/USER_GUIDE.md#install-lightforge-245).
+[back up your shows first](docs/USER_GUIDE.md#move-from-243-or-earlier).
 
 - Compare up to four arrangements from a single analysis. Keep original cues, movement and manual edits available for A/B playback.
 - Reuse verified native separation across compatible releases, reduce audio copies and show a time range based on live passage times.

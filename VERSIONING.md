@@ -11,14 +11,14 @@ After intentionally changing a release version, update `package.json` and its lo
 | Through 2.4.3 (historical) | `7187d6aa935d5b7d2d656cb87913af95fe1ca3a4b1653036d1d8d890e2016c6b` |
 | Starting with 2.4.4 | `d2c8a645083928fc4e54611af51a28bba10296192cf4109b970f6720986c87ca` |
 
-The package stays `com.cyberbasslord.lightforge`. Version 2.4.5 uses the
-same certificate as 2.4.4 and a higher version code, so the official APK
-supports an in-place update from 2.4.4. Keep the current app installed
-during that update.
+The package stays `com.cyberbasslord.lightforge`. Version 2.4.6 uses the
+same certificate as 2.4.4 and 2.4.5 and a higher version code. Keep the
+official 2.4.4 or 2.4.5 app installed and choose **Update** to preserve
+local projects and settings.
 
 The change between 2.4.3 and 2.4.4 requires one fresh installation for
 users on 2.4.3 or earlier. Uninstalling deletes local projects and settings.
-Download the new APK first, then [back up each show](docs/USER_GUIDE.md#install-lightforge-245)
+Download the new APK first, then [back up each show](docs/USER_GUIDE.md#move-from-243-or-earlier)
 before uninstalling.
 
 Keep signing credentials out of Git. Reserve `LIGHTFORGE_ALLOW_NEW_SIGNING=1` for isolated development and CI candidates. For publication, verify the exact qualified payload and the certificate pinned for that release line.

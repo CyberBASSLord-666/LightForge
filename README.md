@@ -7,18 +7,18 @@ there is no account, API key, backend or runtime model download.
 
 ## Install
 
-Download the **LightForge-2.4.5.apk** asset from
+Download the **LightForge-2.4.6.apk** asset from
 [GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases)
 once published. LightForge requires Android 8 or newer and a current Android
 System WebView. Analysis uses substantial memory and temporary storage and
 can take longer than the song.
 
-- **Official 2.4.4** — Keep it installed. Open the APK and choose **Update**.
-  Version 2.4.5 uses the [same signing certificate](VERSIONING.md).
+- **Official 2.4.4 or 2.4.5** — Keep it installed. Open the APK and choose
+  **Update**. Version 2.4.6 uses the [same signing certificate](VERSIONING.md).
 - **2.4.3 or earlier** — The certificate changed with 2.4.4.
   **Uninstalling deletes local projects and settings.** Download the APK
   first. Save each show's **Export** ZIP outside the app and verify the copies
-  before following the [migration steps](docs/USER_GUIDE.md#install-lightforge-245).
+  before following the [migration steps](docs/USER_GUIDE.md#move-from-243-or-earlier).
 - **New users** — Open the APK and choose **Install**.
 
 [version.json](version.json) tracks the source version.
@@ -34,16 +34,18 @@ Deux separation. Balanced offers a lighter MDX alternative. Both
 estimate rhythm and sung notes. Drum and lead detection can help place
 additional accents. The app does not align lyrics.
 
-In **Customize → What leads the show?**, try **Main beams on strong hits**
-and **Cabin color → Beat heatmap**. Both work with a completed song analysis.
-See how many planned hits reached the main beams and choose your own
-**Quiet**, **Beat** and **Peak** colors for the cabin.
+New shows default to **Main beams on strong hits** and **Beat heatmap**.
+In **Customize → What leads the show?**, try either option using a saved
+show’s existing analysis. Choose your own **Quiet**, **Beat** and
+**Peak** colors for the cabin. Tap a time under **Loop a highlight** to
+watch the headlights hit a musical accent.
 
 Use **Find best take** to compare up to four arrangements. In **Edit show**,
 try three variations of a single passage and play the loop to compare them.
 **Director camera** follows the active lights through the song. **Export a
-video** can render a 10- or 30-second clip before you commit to the full show.
-It estimates file size for Efficient and Master compression. Android 10
+video** can save a single pass of your rehearsal loop, a 10- or 30-second
+clip, or the full show. Compare estimated file size and storage requirements
+for **Efficient** and **Master** compression before rendering. Android 10
 and newer can render in the background and save a verified WebM in
 **Downloads → LightForge** on supported devices. For calibration, use
 [Match timing to my car](docs/USER_GUIDE.md#measure-the-car) with a local
@@ -82,7 +84,7 @@ diagnostics preserve both kinds of evidence. See
 
 ## Verification and limitations
 
-The 2.4.5 source uses Android version code **20405**. Its qualification replays
+The 2.4.6 source uses Android version code **20406**. Its qualification replays
 the original 2.4.2 registered
 [bounded host experiment](https://github.com/CyberBASSLord-666/LightForge/actions/runs/40085980189)
 that measured **18.8% lower median complete-passage time** (66.459 to 53.952 seconds),

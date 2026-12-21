@@ -471,7 +471,7 @@ def verify_host_release_admission(repo, record, pipeline):
     from verify_inference_improvement import verify_bounded
     require(repo == VERIFICATION_REPOSITORY, 'Host admission repository differs')
     version_path = ROOT / 'version.json'
-    if version_path.is_file() and json.loads(version_path.read_text()) == {'name': '2.4.5', 'code': 20405}:
+    if version_path.is_file() and json.loads(version_path.read_text()) == {'name': '2.4.6', 'code': 20406}:
         from replay_inference_proof import verify_release_admission
         return verify_release_admission(
             ROOT, record['admission'], pipeline, api=_HostAdmissionAPI(repo, MAX_ARCHIVE),
