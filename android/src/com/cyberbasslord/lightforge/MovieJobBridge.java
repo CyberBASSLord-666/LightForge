@@ -89,6 +89,14 @@ public final class MovieJobBridge {
             double height=config.getDouble("height"),fps=config.getDouble("fps");
             if((height!=1080&&height!=2160)||(fps!=30&&fps!=60)||!config.getString("profile").matches("efficient|master"))
                 return "!Choose a supported video format.";
+            // Retain fractional seconds until the renderer resolves the clip
+            // against the verified soundtrack and its exact sample count.
+            if((config.has("clipSeconds")&&!(config.opt("clipSeconds") instanceof Number))||
+               (config.has("startSeconds")&&!(config.opt("startSeconds") instanceof Number)))
+                return "!Check your clip length and start time.";
+            double clip=config.optDouble("clipSeconds",0),start=config.optDouble("startSeconds",0);
+            if((clip!=0&&clip!=10&&clip!=30)||!Double.isFinite(start)||start<0||start>14400)
+                return "!Check your clip length and start time.";
             if(config.has("wrapId")&&(token==null||!token.equals(config.getString("wrapId"))||wrap.length()!=expected))
                 return "!The wrap did not finish loading. Try applying it again.";
             config.put("projectId",projectId).put("frameSHA256",frameSHA256);

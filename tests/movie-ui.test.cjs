@@ -43,6 +43,9 @@ test('browser and older Android show foreground guidance and forward exact encod
   const {e,env}=page(film);
   assert.match(e.movieMode.textContent,/open and visible/);
   assert.equal(e.movieProfile.value,'efficient');
+  assert.equal(e.movieClip.value,'0');
+  assert.equal(e.movieRange.textContent,'0:00.0 – 3:52.9');
+  e.audio.currentTime=100;e.audio.timeupdate();
   assert.equal(e.movieStorage.textContent,'301 MB');
   assert.equal(e.movieSpace.textContent,'618 MB');
   e.movieHeight.value='2160';e.movieFPS.value='60';e.movieFPS.onchange();
@@ -56,6 +59,7 @@ test('browser and older Android show foreground guidance and forward exact encod
   }};
   await e.saveMovie.onclick();
   assert.deepEqual([options.height,options.fps,options.profile,options.view],[2160,60,'master','director']);
+  assert.deepEqual([options.clipSeconds,options.startSeconds],[0,0]);
   assert.match(e.movieResult.textContent,/Track.webm.*2.00 GB/);
  }
 });
@@ -64,7 +68,7 @@ test('movie runs without the blocking dialog, restores progress and can be cance
  const film=service(),{e,state,document,events,timers}=page(film);
  await Promise.all([e.saveMovie.onclick(),e.saveMovie.onclick()]);
  assert.deepEqual(film.started,{projectId:state.project.id,sha:state.compiled.sha256,
-  profile:'efficient',height:1080,fps:30,view:'director',stage:'rain',paint:0,zoom:1.2});
+  profile:'efficient',height:1080,fps:30,view:'director',stage:'rain',paint:0,zoom:1.2,clipSeconds:0,startSeconds:0});
  assert.equal(e.movieProgress.value,.25);assert.match(e.movieClock.textContent,/elapsed.*min left/);
  assert.equal(e.saveMovie.disabled,true);assert.equal(e.bestTake.disabled,false);
  assert.equal(timers.size,1);
@@ -81,6 +85,57 @@ test('movie runs without the blocking dialog, restores progress and can be cance
  document.hidden=false;events.visibilitychange();
  assert.equal(e.movieResult.dataset.stage,'cancelled');
  assert.equal(e.saveMovie.disabled,false);
+});
+
+test('clip range follows the media clock, including scrubbing, without overflowing the actual mix',async()=>{
+ const {e,state,events,env}=page();
+ e.movieClip.value='10';e.movieClip.onchange();
+ assert.equal(e.movieStorage.textContent,'13 MB');
+ assert.equal(e.movieSpace.textContent,'43 MB');
+ e.audio.currentTime=70.41;e.audio.timeupdate();
+ assert.equal(e.movieRange.textContent,'1:10.4 – 1:20.4');
+ e.audio.currentTime=123.58;e.seek.input();
+ assert.equal(e.movieRange.textContent,'2:03.6 – 2:13.6');
+ e.movieClip.value='30';e.movieClip.onchange();
+ assert.equal(e.movieStorage.textContent,'39 MB');
+ e.audio.currentTime=229;e.audio.seeked();
+ assert.equal(e.movieRange.textContent,'3:22.9 – 3:52.9');
+ assert.match(e.movieClipHelp.textContent,/earlier/);
+ let options;
+ env.LightForgeMovie={...env.LightForgeMovie,exportMovie:async args=>{
+  options=args;return {name:'Track-Clip-30s.webm',width:1920,height:1080,bytes:38e6};
+ }};
+ await e.saveMovie.onclick();
+ assert.deepEqual([options.clipSeconds,options.startSeconds],[30,229]);
+ state.project.duration=8.72;state.show={...state.show};events['lightforge:changed']();
+ assert.equal(e.movieRange.textContent,'0:00.0 – 0:08.7');
+ assert.match(e.movieClipHelp.textContent,/entire song/);
+ state.project={id:'new',duration:122};state.show={...state.show};events['lightforge:changed']();
+ assert.equal(e.movieClip.value,'0');
+ assert.equal(e.movieRange.textContent,'0:00.0 – 2:02.0');
+});
+
+test('background and fallback use the same unrounded start even when playback continues during preparation',async()=>{
+ const film=service(),{e,app,env,events}=page(film);
+ e.movieClip.value='10';e.movieClip.onchange();
+ e.movieView.value='current';e.movieView.onchange();
+ e.audio.currentTime=35.34956;
+ app.saveProject=async()=>{e.audio.currentTime=68;e.audio.timeupdate();return true;};
+ await e.saveMovie.onclick();
+ assert.equal(film.started.clipSeconds,10);
+ assert.equal(film.started.startSeconds,35.34956);
+ assert.equal(film.started.stage,'rain');
+ assert.equal(film.started.view,'custom');
+ assert.equal(e.movieRange.textContent,'0:35.3 – 0:45.3');
+ film.job.stage='failed';events.visibilitychange();
+ assert.equal(e.movieRange.textContent,'1:08.0 – 1:18.0');
+ assert.match(e.retryMovieHere.textContent,/0:35.3 – 0:45.3/);
+ let options;
+ env.LightForgeMovie={...env.LightForgeMovie,exportMovie:async args=>{
+  options=args;return {name:'Track-Clip-10s.webm',width:1920,height:1080,bytes:12e6};
+ }};
+ await e.retryMovieHere.onclick();
+ assert.deepEqual([options.view,options.preview.stage,options.clipSeconds,options.startSeconds],['custom','rain',10,35.34956]);
 });
 
 test('on return the verified filename and actual size replace active progress',async()=>{

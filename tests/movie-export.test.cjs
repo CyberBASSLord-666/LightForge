@@ -31,6 +31,25 @@ test('Efficient changes only the target bitrate, and both estimates include ster
  assert.throws(()=>formatFor({profile:'quick'},samples),/Efficient/);
 });
 
+test('clip ranges snap to individual source samples and back up at the end of the song',()=>{
+ const total=42*44100+287;
+ assert.deepEqual(formatFor({clipSeconds:0,startSeconds:12.9},total),formatFor({},total));
+ for(const clipSeconds of [10,30]){
+  const f=formatFor({clipSeconds,startSeconds:1+1.6/44100,fps:60,profile:'efficient'},total);
+  assert.equal(f.startSeconds,44102/44100);assert.equal(f.duration,clipSeconds);
+  assert.equal(f.frames,60*clipSeconds);assert.equal(f.estimatedBytes,clipSeconds*(15e6+320000)/8);
+  const end=formatFor({clipSeconds,startSeconds:99},total);
+  assert.equal(end.startSample,total-clipSeconds*44100);
+  assert.equal(end.samples+end.startSample,total);
+  const short=formatFor({clipSeconds,startSeconds:4},44101);
+  assert.equal(short.startSeconds,0);assert.equal(short.duration,44101/44100);assert.equal(short.frames,31);
+  assert.equal(movieName({name:'a'.repeat(100)},end),'LightForge-'+'a'.repeat(51)+'-Clip-'+clipSeconds+'s.webm');
+  assert.equal(movieName({name:'🎧'},short),'LightForge-Show-Clip.webm');
+ }
+ for(const clipSeconds of [5,11,60,null,'10',NaN])assert.throws(()=>formatFor({clipSeconds},total),/10 seconds/);
+ for(const startSeconds of [-1,null,'10',Infinity,NaN])assert.throws(()=>formatFor({clipSeconds:10,startSeconds},total),/start time/);
+});
+
 test('WebM writer reserves a large segment, precise Opus delay and bounded offsets',()=>{
  assert.deepEqual([...sizeOf(126)],[254]);
  assert.deepEqual([...sizeOf(127)],[64,127]);
@@ -101,7 +120,11 @@ function harness(tweak={}){
   },
   LightForgeWavReader:class{
    async open(){this.rate=44100;this.channels=2;this.samples=h.samples;}
-   async stereo44100(start,count){assert.ok(start<=h.audioFrames);h.audioFrames=Math.min(h.samples,start+count);return [new Float32Array(count),new Float32Array(count)];}
+   async stereo44100(start,count){
+    if(h.read)return h.read(start,count);
+    assert.ok(start<=h.audioFrames);h.audioFrames=Math.min(h.samples,start+count);
+    return [new Float32Array(count),new Float32Array(count)];
+   }
   },
   AudioData:Input,VideoFrame:Input,
   VideoEncoder:class extends Encoder{
@@ -116,6 +139,7 @@ function harness(tweak={}){
     super.configure(config);
    }
    encode(frame,{keyFrame}){
+    h.onFrame?.(frame,keyFrame);
     h.encoded++;
     if(h.stall){this.encodeQueueSize=2;setImmediate(h.cancel);return;}
     if(h.drop&&!frame.timestamp||h.lastMissing&&h.encoded===Math.ceil(h.samples*this.options.framerate/44100))return;
@@ -132,6 +156,7 @@ function harness(tweak={}){
   AudioEncoder:class extends Encoder{
    configure(config){h.audio=config;super.configure(config);}
    encode(input){
+    h.onAudio?.(input);
     this.frames=(this.frames||0)+input.numberOfFrames;
     this.packets=this.packets||0;
     while(this.packets<Math.floor(this.frames/960)){
@@ -163,6 +188,56 @@ test('streamed movie seals every frame, stereo sample and seek index in a partia
  assert.equal(file.readUInt32BE(segment+position),0x1c53bb6b);
  assert.ok(file.indexOf(Buffer.from('75a288','hex'),first.length)>=0,'final Opus packet padding was trimmed');
  assert.equal(file.readBigUInt64BE(segment-8)&0xffffffffffffffn,BigInt(file.length-segment));
+});
+
+test('nonzero clip draws absolute show time and muxes exactly the audio of an independently cut WAV',async()=>{
+ const start=44100+71,length=44100*10;
+ const source=[new Float32Array(length),new Float32Array(length)];
+ for(let i=0;i<length;i++){
+  source[0][i]=(i%59-29)/32;
+  source[1][i]=(i%31-15)/16;
+ }
+ const audio=[],video=[],reference=[],reads=[];
+ const record=out=>input=>out.push({timestamp:input.timestamp,frames:input.numberOfFrames,
+  bytes:Buffer.from(input.data.buffer)});
+ const clip=harness({service:true,hidden:true,samples:44100*13,onAudio:record(audio),
+  onFrame:(frame,key)=>video.push([frame.timestamp,key]),
+  read(first,n){
+   reads.push([first,first+n]);
+   assert.ok(first>=start&&first+n<=start+length,'Filter read music outside the requested segment');
+   return source.map(channel=>channel.subarray(first-start,first-start+n));
+  }});
+ const cut=harness({samples:length,onAudio:record(reference),read(first,n){
+  return source.map(channel=>{
+   const samples=new Float32Array(n);
+   samples.set(channel.subarray(Math.max(0,first),Math.min(length,first+n)),Math.max(0,-first));
+   return samples;
+  });
+ }});
+ const result=await clip.run({startSeconds:(start-.25)/44100,clipSeconds:10});
+ await cut.run();
+ assert.equal(result.name,'LightForge-Show-Clip-10s.webm');
+ assert.equal(result.startSeconds,start/44100);assert.equal(result.frames,300);
+ assert.equal(reads[0][0],start);assert.equal(reads.at(-1)[1],start+length);
+ assert.equal(clip.expected,cut.expected);
+ assert.deepEqual(clip.times,Array.from({length:300},(_,i)=>(start+i*1470)/44100));
+ assert.deepEqual(video,Array.from({length:300},(_,i)=>[Math.round(i*1e6/30),i%30===0]));
+ assert.equal(audio[0].timestamp,0);
+ assert.equal(audio.reduce((total,x)=>total+x.frames,0),480000+1920);
+ assert.deepEqual(audio,reference);
+ assert.deepEqual(Buffer.concat(clip.data),Buffer.concat(cut.data));
+});
+test('preview clips require the original full-length soundtrack and retain partial final frames on short songs',async()=>{
+ const mismatched=harness({samples:10*44100});
+ mismatched.samples=12*44100;
+ await assert.rejects(mismatched.run({clipSeconds:10,startSeconds:2}),/matching durations/);
+ assert.equal(mismatched.saveCount,0);assert.equal(mismatched.closed,0);
+ const short=harness(),whole=harness();
+ const result=await short.run({clipSeconds:30,startSeconds:2});
+ await whole.run();
+ assert.equal(result.name,'LightForge-Show-Clip.webm');
+ assert.deepEqual(short.times,whole.times);
+ assert.deepEqual(Buffer.concat(short.data),Buffer.concat(whole.data));
 });
 
 test('video cancellation, failed copy, hidden GPU limits or missing frames free capture and staged files',async()=>{

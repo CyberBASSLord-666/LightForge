@@ -1,6 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
 const engine=require('../web/engine/show-engine.js');
 
 const config={palette:'heat',style:'pulse',dance:'off',intensity:.8};
@@ -13,6 +14,92 @@ const zone=(show,f,z=3)=>Array.from(show.frames.subarray(f*200+175+3*z,f*200+178
 const level=(show,f,z)=>zone(show,f,z).reduce((n,x)=>n+x,0);
 const strip=(show,f)=>show.frames.subarray(f*200+175,f*200+193);
 const peak=(show,f,z)=>level(show,f,z)>level(show,f-1,z)&&level(show,f,z)>level(show,f+1,z);
+
+test('only complete RGB hex triples customize Heat. Invalid input falls back as a unit',()=>{
+  const colors=['#00aAFF','#12ABcd','#000000'];
+  const normalized=engine.normalizeSettings({palette:'heat',heatColors:colors});
+  assert.deepEqual(normalized.heatColors,['#00aaff','#12abcd','#000000']);
+  assert.equal(colors[0],'#00aAFF');
+  colors[0]='#333333';
+  assert.equal(normalized.heatColors[0],'#00aaff');
+  assert.deepEqual(engine.normalizeSettings(normalized),normalized);
+  const preset=engine.heatGradient();
+  assert.deepEqual(engine.defaultHeatColors,['#08063e','#da2186','#fff7bc']);
+  assert.ok(Object.isFrozen(engine.defaultHeatColors));
+  assert.deepEqual(engine.heatGradient(engine.defaultHeatColors),preset);
+  assert.deepEqual(preset.filter((_,i)=>i%4===0),engine.defaultHeatColors);
+  const invalid=[undefined,null,0,'#ffffff',[],new Array(3),{},colors.slice(1),[...colors,'#ffffff']];
+  for(const bad of [null,0,'#fff','#00ff0088','FFFFFF','#ff0000\n','#00aaGG','red','url(red)',['#111111']])
+    invalid.push([colors[0],bad,colors[2]]);
+  for(const heatColors of invalid){
+    assert.ok(!Object.hasOwn(engine.normalizeSettings({heatColors}),'heatColors'));
+    assert.deepEqual(engine.heatGradient(heatColors),preset);
+  }
+  preset[0]='invalid';
+  assert.equal(engine.heatGradient()[0],'#08063e');
+});
+
+test('complementary colors keep chroma, gray stays neutral and deliberately dark colors survive',()=>{
+  const bytes=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+  const gradient=engine.heatGradient(['#ff0000','#00ffff','#ff0000']);
+  assert.equal(gradient.length,33);
+  assert.equal(gradient[0],'#ff0000');
+  assert.equal(gradient[16],'#00ffff');
+  assert.deepEqual(gradient,gradient.slice().reverse());
+  for(const color of gradient){
+    assert.match(color,/^#[0-9a-f]{6}$/);
+    const channels=bytes(color);
+    assert.ok(Math.max(...channels)>150&&Math.max(...channels)-Math.min(...channels)>100);
+  }
+  const gray=engine.heatGradient(['#000000','#eeeeee','#151515']);
+  for(const rgb of gray.map(bytes))assert.ok(rgb.every(c=>c===rgb[0]));
+  for(const rgb of engine.heatGradient(['#000000','#0000ff','#000000']).map(bytes))
+    assert.ok(rgb[0]===0&&rgb[1]===0);
+  for(const hex of ['#000000','#090013','#47fe12','#ffffff'])
+    assert.ok(engine.heatGradient([hex,hex,hex]).every(c=>c===hex));
+});
+
+test('all six original palettes retain their exact 15 ms and 20 ms RGB output without custom colors',()=>{
+  // Hash only interior bytes so changes to the FSEQ producer label can't affect these fixtures.
+  const expected={
+    aurora:'94dcb4c87e8e14f5ac0dca63927f4aba2dc8773f99b11622c8c55c3e26a2672c',
+    neon:'b5bf7a7629173f2c6f9cb64ea1a88f74848feee75a6bff03c6b76dbd11ddff26',
+    fire:'1efff76a62066f779521a50987013a2479e8b438fc94249b58653ab05591d458',
+    ice:'bac5bb850a49abc335de057cc2af9efeb26d4e7891baff42aaa4ce3656036517',
+    monochrome:'f24acc2cd9fcb0c286979dc5217f9fad99fb7671a1a14bbeefd40a1165211785',
+    heat:'3c37829e5f0e44f83474ddbc2c684c07ced9fe4ac2bf27e11b792fcd3956607c'
+  };
+  for(const [palette,hash] of Object.entries(expected)){
+    const digest=createHash('sha256');
+    for(const stepMs of [15,20]){
+      const show=generate(fixture(),{palette,stepMs});
+      assert.ok(!Object.hasOwn(show.settings,'heatColors'));
+      for(let f=0;f<show.frameCount;f++)digest.update(strip(show,f));
+      const heatColors=palette==='heat'?engine.defaultHeatColors:['#271103','#0bbc77','#00ff12'];
+      assert.deepEqual(generate(fixture(),{palette,stepMs,heatColors}).frames,show.frames);
+    }
+    assert.equal(digest.digest('hex'),hash,palette);
+  }
+});
+
+test('custom RGB values reach all six strips, the preview, and the exported show without changing other commands',()=>{
+  const music=fixture({impacts:[{time:1.831,strength:.99}]});
+  const base=generate(music),red=generate(music,{heatColors:Array(3).fill('#ff0000')});
+  const black=generate(music,{heatColors:Array(3).fill('#000000')});
+  const options={heatColors:['#071d57','#50bb94','#fff942']};
+  const custom=generate(music,options),bytes=engine.fseq(custom),start=new DataView(bytes.buffer).getUint16(4,true);
+  assert.deepEqual(generate(music,JSON.parse(JSON.stringify(custom.settings))).frames,custom.frames);
+  assert.notDeepEqual(custom.frames,base.frames);
+  for(let f=0;f<base.frameCount;f++){
+    const p=f*200;
+    assert.deepEqual(custom.frames.subarray(p,p+175),base.frames.subarray(p,p+175));
+    assert.deepEqual(custom.frames.subarray(p+193,p+200),base.frames.subarray(p+193,p+200));
+    assert.deepEqual(engine.stateAt(custom,f*.02).interior.flat(),Array.from(bytes.subarray(start+p+175,start+p+193)));
+    assert.ok(strip(red,f).every((c,i)=>i%3===0||c===0));
+    assert.ok(strip(black,f).every(c=>c===0));
+  }
+  for(let z=0;z<6;z++)assert.ok(zone(red,92,z)[0]>0);
+});
 
 test('heat is continuous and repeatable. The optional mode changes only the 18 RGB channels',()=>{
   assert.ok(engine.palettes.includes('heat'));

@@ -28,6 +28,9 @@
 #movieTools summary{font-weight:650;color:#9fe8da}
 #movieTools,#movieSetup,#movieActivity{grid-template-columns:minmax(0,1fr)}
 #movieSetup{display:grid;gap:12px}
+.movie-length{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:6px}
+.movie-length select,#movieClipHelp{grid-column:1/-1}
+#movieRange{text-align:right;color:#9fe8da;font-variant-numeric:tabular-nums;font-size:13px}
 #movieSetup .lf-fields,.movie-estimate{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 #movieSetup .lf-fields label{min-width:0}
 .movie-estimate{padding:12px;background:#0a1727;border:1px solid #34475f;border-radius:12px}

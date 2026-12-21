@@ -36,12 +36,14 @@ additional accents. The app does not align lyrics.
 
 In **Customize → What leads the show?**, try **Main beams on strong hits**
 and **Cabin color → Beat heatmap**. Both work with a completed song analysis.
-You can change the headlight arrangement independently of the cabin colors.
+See how many planned hits reached the main beams and choose your own
+**Quiet**, **Beat** and **Peak** colors for the cabin.
 
 Use **Find best take** to compare up to four arrangements. In **Edit show**,
 try three variations of a single passage and play the loop to compare them.
 **Director camera** follows the active lights through the song. **Export a
-video** estimates file size for Efficient and Master compression. Android 10
+video** can render a 10- or 30-second clip before you commit to the full show.
+It estimates file size for Efficient and Master compression. Android 10
 and newer can render in the background and save a verified WebM in
 **Downloads → LightForge** on supported devices. For calibration, use
 [Match timing to my car](docs/USER_GUIDE.md#measure-the-car) with a local

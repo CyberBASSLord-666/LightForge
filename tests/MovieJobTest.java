@@ -19,6 +19,27 @@ public final class MovieJobTest {
         if(job==null)throw new AssertionError(id);
         return job;
     }
+    private static void testClipOptions(MovieJobBridge bridge)throws Exception{
+        for(Object invalid:new Object[]{-1,1,9.5,10.5,20,31,"10",true,JSONObject.NULL}){
+            String options=new JSONObject(OPTIONS).put("clipSeconds",invalid).toString();
+            require(bridge.start("p",HASH,options).startsWith("!")&&!MovieJob.busy());
+        }
+        for(Object invalid:new Object[]{-.001,14400.001,"1.25",false,JSONObject.NULL}){
+            String options=new JSONObject(OPTIONS).put("clipSeconds",30).put("startSeconds",invalid).toString();
+            require(bridge.start("p",HASH,options).startsWith("!")&&!MovieJob.busy());
+        }
+        for(int seconds:new int[]{0,10,30}){
+            JSONObject options=new JSONObject(OPTIONS).put("clipSeconds",seconds);
+            if(seconds==10)options.put("startSeconds",211.4375);
+            if(seconds==30)options.put("startSeconds",14400);
+            MovieJob job=start(bridge,options.toString());
+            JSONObject staged=new JSONObject(job.config);
+            require(staged.getInt("clipSeconds")==seconds);
+            require(staged.optDouble("startSeconds",0)==options.optDouble("startSeconds",0));
+            job.finish("cancelled","Cancelled","",0);
+            require(!MovieJob.busy()&&!job.dir.exists());
+        }
+    }
     public static void main(String[] args)throws Exception{
         Activity activity=new Activity();
         activity.files=new File(args[0]);
@@ -55,6 +76,7 @@ public final class MovieJobTest {
         require(bridge.start("p","invalid",OPTIONS).startsWith("!"));
         require(bridge.start("p",HASH,OPTIONS.replace("1080","512")).startsWith("!"));
         require(bridge.start("p",HASH,OPTIONS.replace("1080","1080.5")).startsWith("!"));
+        testClipOptions(bridge);
         File analysis=new File(AnalysisJobStore.directory(activity.files),"job.json");
         AnalysisJobStore.write(analysis,new JSONObject().put("state","running"),1024);
         require(bridge.start("p",HASH,OPTIONS).startsWith("!")&&!MovieJob.busy());

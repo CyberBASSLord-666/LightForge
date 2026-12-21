@@ -133,3 +133,38 @@ test('main beams and Beat heatmap preserve old choices, recompose offline and un
   assert.equal(beam.checked,false);assert.equal(palette.value,'fire');
  }finally{h.w.close();}
 });
+test('custom heatmap edits preview locally, persist on commit and restore exactly on undo and reset',async()=>{
+ const h=harness({settings:{dance:'off',palette:'heat'},music:fixture()});
+ try{
+  const {state}=h.app,get=id=>h.d.getElementById(id);
+  await h.app.selectProject({id:'saved',duration:24,audioUrl:'song.wav',projectUrl:'project.json'});
+  const before=state.compiled.sha256;
+  assert.equal(get('resetHeat').hidden,true);
+  const initial=get('heatGradient').style.backgroundImage;
+  const waitForRender=async()=>{
+   const until=Date.now()+10000;
+   while(state.composing&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,25));
+   assert.equal(state.composing,false);
+   assert.equal(state.show.validation.valid,true);
+  };
+  const picker=get('heatBeat');
+  picker.value='#20e6ff';picker.oninput();
+  assert.notEqual(get('heatGradient').style.backgroundImage,initial);
+  assert.equal(state.compiled.sha256,before);
+  assert.equal(state.settings.heatColors,undefined);
+  picker.onchange();await waitForRender();
+  const after=state.compiled.sha256;
+  assert.notEqual(before,after);
+  assert.equal(state.settings.heatColors[1],'#20e6ff');
+  assert.equal(h.app.projectJson().settings.heatColors[1],'#20e6ff');
+  assert.equal(get('resetHeat').hidden,false);
+  get('resetHeat').click();await waitForRender();
+  assert.equal(state.compiled.sha256,before);
+  assert.equal(state.settings.heatColors,undefined);
+  assert.equal(picker.value,Engine.defaultHeatColors[1]);
+  await h.app.undo();assert.equal(state.compiled.sha256,after);
+  assert.equal(picker.value,'#20e6ff');
+  await h.app.undo();assert.equal(state.compiled.sha256,before);
+  assert.equal(state.needAnalysis,false);assert.equal(h.calls.length,0);
+ }finally{h.w.close();}
+});

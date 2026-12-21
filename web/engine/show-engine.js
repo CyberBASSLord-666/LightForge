@@ -60,6 +60,73 @@
   const previewCache = new WeakMap();
   const clamp = (x,a=0,b=1) => Math.max(a,Math.min(b,x));
   const finite = x => typeof x === 'number' && Number.isFinite(x);
+  const colorHex=rgb=>'#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join('');
+  const defaultHeatColors=Object.freeze([0,4,8].map(i=>colorHex(PALETTES.heat[i])));
+  function normalizeHeatColors(value){
+    if(!Array.isArray(value)||value.length!==3)return;
+    const colors=[];
+    for(let i=0;i<3;i++){
+      const color=value[i];
+      if(typeof color!=='string'||color.length!==7||!/^#[0-9a-f]{6}$/i.test(color))return;
+      colors.push(color.toLowerCase());
+    }
+    return colors;
+  }
+  // Public-domain Oklab matrices by Björn Ottosson, https://bottosson.github.io/posts/oklab/
+  // Sample one ramp per show. The per-frame loop remains a linear lookup.
+  function oklch(rgb){
+    const [r,g,b]=rgb.map(byte=>{
+      const v=byte/255;
+      return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
+    });
+    const l=Math.cbrt(.4122214708*r+.5363325363*g+.0514459929*b);
+    const m=Math.cbrt(.2119034982*r+.6806995451*g+.1073969566*b);
+    const s=Math.cbrt(.0883024619*r+.2817188376*g+.6299787005*b);
+    const lightness=.2104542553*l+.793617785*m-.0040720468*s;
+    const x=1.9779984951*l-2.428592205*m+.4505937099*s;
+    const y=.0259040371*l+.7827717662*m-.808675766*s;
+    const gray=r===g&&g===b;
+    return {lightness,chroma:gray?0:Math.hypot(x,y),hue:gray?null:Math.atan2(y,x)};
+  }
+  function heatBlend(a,b,t){
+    // Follow the shorter hue arc. A neutral endpoint borrows its neighbor's
+    // hue so a fade to black or white cannot introduce another color.
+    const start=a.hue??b.hue??0,delta=(b.hue??start)-start;
+    const hue=start+t*Math.atan2(Math.sin(delta),Math.cos(delta));
+    const lightness=a.lightness*(1-t)+b.lightness*t;
+    const chroma=a.chroma*(1-t)+b.chroma*t;
+    const x=Math.cos(hue)*chroma,y=Math.sin(hue)*chroma;
+    const linear=scale=>{
+      const l=(lightness+scale*(.3963377774*x+.2158037573*y))**3;
+      const m=(lightness-scale*(.1055613458*x+.0638541728*y))**3;
+      const s=(lightness-scale*(.0894841775*x+1.291485548*y))**3;
+      return [4.0767416621*l-3.3077115913*m+.2309699292*s,
+        -1.2684380046*l+2.6097574011*m-.3413193965*s,
+        -.0041960863*l-.7034186147*m+1.707614701*s];
+    };
+    // Reduce chroma at constant hue and lightness only if outside sRGB.
+    const inGamut=rgb=>rgb.every(v=>v>=-1e-7&&v<=1.0000001);
+    let rgb=linear(1);
+    if(!inGamut(rgb)){
+      let lo=0,hi=1;
+      for(let i=0;i<13;i++){
+        const mid=(lo+hi)/2;
+        if(inGamut(linear(mid)))lo=mid;else hi=mid;
+      }
+      rgb=linear(lo);
+    }
+    return rgb.map(v=>Math.round(255*clamp(v<=.0031308?12.92*v:1.055*v**(1/2.4)-.055)));
+  }
+  function heatStops(colors){
+    if(!colors||colors.every((v,i)=>v===defaultHeatColors[i]))return PALETTES.heat;
+    const rgb=colors.map(v=>[1,3,5].map(i=>parseInt(v.slice(i,i+2),16)));
+    const anchors=rgb.map(oklch);
+    return Array.from({length:33},(_,i)=>{
+      const segment=Math.floor(i/16),weight=(i%16)/16;
+      return weight===0?rgb[segment]:heatBlend(anchors[segment],anchors[segment+1],weight);
+    });
+  }
+  const heatGradient=value=>heatStops(normalizeHeatColors(value)).map(colorHex);
   const quant = (t,step) => Math.floor(t/step+0.5+1e-8);
   const lowerBound = (arr,t,key) => {let l=0,r=arr.length;while(l<r){const m=(l+r)>>>1;if((key?arr[m][key]:arr[m])<t)l=m+1;else r=m;}return l;};
   const nearest = (arr,t) => {if(!arr.length)return t;const i=lowerBound(arr,t);if(!i)return arr[0];if(i===arr.length)return arr[i-1];return t-arr[i-1]<arr[i]-t?arr[i-1]:arr[i];};
@@ -225,6 +292,7 @@
   }
   function normalizeSettings(input) {
     input=input||{};
+    const heatColors=normalizeHeatColors(input.heatColors);
     if(input.stepMs!==undefined&&!FRAME_INTERVALS.includes(Number(input.stepMs)))throw new Error('Choose a 20 ms recommended frame interval or 15 ms precision mode.');
     const number=(key,def,min,max)=>clamp(finite(input[key])?input[key]:def,min,max);
     const calibration=input.vehicleTimingCalibration===undefined?undefined:PROFILE.normalizePerceptualCalibration(input.vehicleTimingCalibration);
@@ -235,6 +303,7 @@
       musicCues:CUES.normalize(input.musicCues),vocalOffsetMs:number('vocalOffsetMs',0,-2000,2000),bassOffsetMs:number('bassOffsetMs',0,-2000,2000),movementDensity:number('movementDensity',.7,0,1),vocalFocus:number('vocalFocus',.85,0,1),bassFocus:number('bassFocus',.9,0,1),vocalRegions:normalizeVocalRegions(input.vocalRegions),downbeatAnchor:finite(input.downbeatAnchor)&&input.downbeatAnchor>=0?input.downbeatAnchor:null,meterOverride:[3,4].includes(input.meterOverride)?input.meterOverride:null,tempoScale:[.5,1,2].includes(input.tempoScale)?input.tempoScale:1,
       dance:['expressive','balanced','off'].includes(input.dance)?input.dance:'expressive',style:['festival','cinematic','pulse'].includes(input.style)?input.style:'festival',
       seed:finite(input.seed)?input.seed>>>0:666,palette:typeof input.palette==='string'&&Object.prototype.hasOwnProperty.call(PALETTES,input.palette)?input.palette:'aurora',
+      ...(heatColors?{heatColors}:{}),
       beatDivision:['auto','quarter','eighth'].includes(input.beatDivision)?input.beatDivision:'auto',offsetMs:number('offsetMs',0,-2000,2000),semanticChoreography:input.semanticChoreography===true,motifEvolution:input.motifEvolution===true,vocalChoreography:input.vocalChoreography===true,
       ...(input.mainBeamAccents===true?{mainBeamAccents:true}:{}),
       ...(input.instrumentDetail===true?{instrumentDetail:true}:{}),
@@ -570,6 +639,8 @@
     // and the final byte review. Manual cues keep ownership of their outputs.
     const targetSalience=measured(timing,'performance.choreography_planning','salience-target-annotation',()=>annotateSalienceTargets(music,lighting.targets,movement.targets,s)),syncLightTargets=targetSalience?targetSalience.syncLightTargets:lighting.targets,syncMovementTargets=targetSalience?targetSalience.syncMovementTargets:movement.targets;
     measured(timing,'performance.vehicle_realization','manual-commands-and-final-off-frame',()=>applyManualCues(show));
+    const beams=lighting.diagnostics.mainBeams;
+    if(beams?.targetFrames)Object.assign(beams,LIGHTS.mainBeamTiming(show,beams,lighting.events).summary);
     show.movements.sort((a,b)=>a.start-b.start||a.channels[0]-b.channels[0]);
     show.lightEvents=lighting.events;
     show.choreography={version:VERSION,analysisVersion:m.analysisVersion,meter:m.meter,meterConfidence:m.meterConfidence,phrases:m.phrases,impacts:m.impacts,targets:movement.targets,lighting:lighting.diagnostics,movement:movement.diagnostics,timing:m.timing,roles:{vocals:{available:m.vocals.available,presence:m.vocals.presence,confidence:m.vocals.confidence,method:m.vocals.method,phrases:m.vocals.phrases,accents:m.vocals.accents},bassNotes:m.bassNotes,bassAnalysis:{method:m.bassAnalysis.method,source:m.bassAnalysis.source,confidence:m.bassAnalysis.confidence,phrases:m.bassAnalysis.phrases}},rhythm:{beats:m.beats,downbeats:m.downbeats,meter:m.meter,bpm:m.bpm,groove:m.groove,correction:m.rhythmCorrection}};
@@ -620,7 +691,7 @@
     }
     const beatFrames=m.beats.map(t=>anchors.get(t)??frameAtTime(t));
     const hits=s.instrumentDetail?m.hits:[];
-    const stops=PALETTES.heat;
+    const stops=heatStops(s.heatColors);
     const follow=(level,target,attack,release)=>level+(target-level)*Math.min(1,step/(target>level?attack:release));
     const envelope=(lane,item,time)=>item.musicalCue?item.strength:ctx.roleEnvelope(lane,time,item.strength);
     let beat=0,hit=0,arrival=0,period=60/m.bpm,decay=0,age=Infinity,beatLevel=0,direction=1;
@@ -990,6 +1061,6 @@
     const sections=show.sections||[],section=sections[Math.max(0,lowerBound(sections,t+1e-10,'start')-1)];
     return {frame,time:t,frameTime,raw,lights,interior,closures,closureState:Object.fromEntries(closures.map(c=>[c.key,c])),section,positionAccuracy:'estimated',lightAccuracy:'command-timed'};
   }
-  const api={version:VERSION,getCapabilities:()=>PROFILE,normalizeSettings,generate,validate,fseq,fseqHeader,preparePreview,stateAt,frameAt,channelMap,groups,COMMAND,palettes:Object.keys(PALETTES),invalidatePreview:show=>{delete show.previewIndex;return previewCache.delete(show);}};
+  const api={version:VERSION,getCapabilities:()=>PROFILE,normalizeSettings,defaultHeatColors,heatGradient,generate,validate,fseq,fseqHeader,preparePreview,stateAt,frameAt,channelMap,groups,COMMAND,palettes:Object.keys(PALETTES),invalidatePreview:show=>{delete show.previewIndex;return previewCache.delete(show);}};
   root.ShowEngine=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

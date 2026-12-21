@@ -805,9 +805,14 @@
     }
     timing?.end(token,{scope});scope='light-planning-diagnostics';token=timing?.begin('performance.choreography_planning');
     const errors=accepted.filter(c=>!c.boundaryClip?.start).map(c=>Math.abs(c.actualStart-c.start)*1000);
+    // Keep the original target clock through collisions, section edits and
+    // calibration. A time shifted outside the export is not a missed hit.
+    const targetFrames=accents.filter(hit=>hit.time+shift>=0&&hit.time+shift<=end-step)
+      .map(hit=>Math.round((hit.time+shift)/step));
     return {context:ctx,targets,events:accepted.sort((a,b)=>a.start-b.start||a.serial-b.serial),diagnostics:{
       candidateCues:scheduledCandidates.length,generatedCandidateCues:candidates.length,acceptedCues:accepted.length,suppressedCollisions:rejected,rescuedCollisions,unresolvedHighSalienceCollisions,collisionResolutions:reportedCollisionResolutions,collisionResolutionTruncated:Math.max(0,collisionResolutions.length-reportedCollisionResolutions.length),
-      ...(s.mainBeamAccents?{mainBeams:{selected:accents.length,realized:new Set(accepted.filter(c=>c.mainAccent).map(c=>c.a)).size}}:{}),
+      ...(s.mainBeamAccents?{mainBeams:{selected:targetFrames.length,realized:new Set(accepted.filter(c=>c.mainAccent).map(c=>c.a)).size,
+        ...(targetFrames.length?{primary,targetFrames}:{})}}:{}),
       ...(semanticDecision&&semanticDecision.diagnostics?{semanticStrategy:semanticDecision.diagnostics}:{}),
       ...(vocalStrategy&&typeof vocalStrategy.diagnostics==='function'?{vocalChoreography:vocalStrategy.diagnostics()}:{}),
       attackCues:accepted.filter(c=>c.kind.startsWith('detected')).length,fadeCues:accepted.filter(c=>c.fade>0||c.release>0).length,
@@ -916,5 +921,41 @@
     lighting.diagnostics.lampTiming=report;
     lighting.diagnostics.timingScope='Frame error compares exported commands with their requested times after lamp correction. Predicted light response uses the configured activation delay. Boundary continuations are excluded.';
   }
-  const api={compose,context,applyLampTiming,version:'2.0.0'};root.LightPlanner=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
+  // Read final bytes, not the allocator's acceptance count. A whole-car
+  // accent can own the same frame as a selected transient. An unrelated
+  // flash, an already lit lamp or another alias of a combined lamp earns
+  // no extra credit. Only a recorded calibration advance moves a target.
+  function mainBeamTiming(show,reference,events=show.lightEvents){
+    const lanes=new Map(),targets=new Set(reference.targetFrames),matches=new Map(),structural=new Set();
+    const calibration=show.settings.applyLampTiming&&show.settings.vehicleTimingCalibration;
+    for(const output of PROFILE.outputs){
+      const bit=output.id==='left-'+reference.primary?1:output.id==='right-'+reference.primary?2:0;
+      if(bit&&output.available&&show.settings.outputEnabled[output.id]!==false)
+        lanes.set(output.id,{bit,channels:output.channels});
+    }
+    for(const cue of events){
+      const lane=lanes.get(cue.id);
+      if(!lane||!cue.mainAccent&&cue.kind!=='musical impact'&&cue.kind!=='movement arrival')continue;
+      const frame=cue.a,correction=cue.lampTiming;
+      let target=frame;
+      if(correction?.advanceFrames){
+        const latency=calibration?.outputs?.[cue.id]?.activationLatencyMs;
+        if(!calibration?.enabled||!(latency>0&&latency<=350)||correction.activationLatencyMs!==latency||
+          correction.calibrationId!==calibration.calibrationId||correction.originalFrame!==frame+correction.advanceFrames||
+          correction.advanceFrames!==Math.min(Math.floor(350/show.stepMs),Math.round(latency/show.stepMs)))continue;
+        target=correction.originalFrame;
+      }
+      if(!targets.has(target)||frame<0||frame>=show.frameCount-1)continue;
+      const start=frame*show.channels;
+      if(!lane.channels.every(ch=>show.frames[start+ch-1]===255)||
+         frame>0&&lane.channels.some(ch=>show.frames[start-show.channels+ch-1]!==0))continue;
+      matches.set(target,(matches.get(target)||0)|lane.bit);
+      if(!cue.mainAccent)structural.add(target);
+    }
+    let paired=0;
+    for(const mask of matches.values())if(mask===3)paired++;
+    return {matches,summary:{matched:matches.size,paired,structural:structural.size,enabledSides:lanes.size}};
+  }
+
+  const api={compose,context,applyLampTiming,mainBeamTiming,version:'2.0.0'};root.LightPlanner=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

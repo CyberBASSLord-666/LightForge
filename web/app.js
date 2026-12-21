@@ -313,12 +313,23 @@ async function restoreSnapshot(saved,{recordHistory=true}={}){
 }
 async function undo(){if(!state.history.length||state.busy||state.loadingProject)return;const saved=state.history.pop();state.future.push(captureSnapshot());trimHistory(state.future);await restoreSnapshot(saved,{recordHistory:false});syncControls();}
 async function redo(){if(!state.future.length||state.busy||state.loadingProject)return;const saved=state.future.pop();state.history.push(captureSnapshot());trimHistory(state.history);await restoreSnapshot(saved,{recordHistory:false});syncControls();}
+const heatInputs=['heatQuiet','heatBeat','heatPeak'];
+function drawHeatGradient(colors){
+ const stops=ShowEngine.heatGradient(colors);
+ $('heatGradient').style.backgroundImage='linear-gradient(90deg,'+stops.join(',')+')';
+}
 function syncRouting(s){
  $('mainBeamAccents').checked=s.mainBeamAccents===true;
  const heat=s.palette==='heat',enabled=!!s.enabled.interior;
  $('heatLegend').hidden=!heat||!enabled;
+ if(heat&&enabled){
+  const colors=ShowEngine.normalizeSettings({heatColors:s.heatColors}).heatColors||ShowEngine.defaultHeatColors;
+  heatInputs.forEach((id,i)=>{$(id).value=colors[i];});
+  drawHeatGradient(colors);
+  $('resetHeat').hidden=colors.every((v,i)=>v===ShowEngine.defaultHeatColors[i]);
+ }
  text($('cabinColorText'),!enabled?'Cabin lights are off. Turn them on in the vehicle controls.':
-  heat?'Colors warm up with the beat and cool between hits.':'The cabin follows your music using the colors you chose.');
+  heat?'Tap a color to change it. The lights follow the music and fade back between hits.':'The cabin follows your music using the colors you chose.');
 }
 function syncControls(){const s=state.settings;syncRouting(s);document.querySelectorAll('[data-style]').forEach(b=>{b.classList.toggle('selected',b.dataset.style===s.style);b.setAttribute('aria-checked',String(b.dataset.style===s.style));});document.querySelectorAll('[data-dance]').forEach(b=>{b.classList.toggle('selected',b.dataset.dance===s.dance);b.setAttribute('aria-checked',String(b.dataset.dance===s.dance));});for(const id of ['intensity','stepMs','sensitivity','beatDivision','offsetMs','palette'])$(id).value=s[id];$('bpmOverride').value=s.bpmOverride||'';$('optionalFog').checked=!!s.optionalFog;const expression=$('musicalExpression');if(expression){expression.checked=musicalExpressionKeys.every(key=>s[key]===true);expression.indeterminate=musicalExpressionKeys.some(key=>s[key]===true)&&!expression.checked;}document.querySelectorAll('[data-feature]').forEach(el=>el.checked=!!s.enabled[el.dataset.feature]);text($('intensityValue'),Math.round(s.intensity*100)+'%');text($('sensitivityValue'),Math.round(s.sensitivity*100)+'%');text($('danceHelp'),s.dance==='off'?'Keep the rhythm in the lights. Powered closures stay still.':s.dance==='balanced'?'Musical gestures with room to breathe between the big moments.':'Coordinated window, mirror, trunk and charge-port moves at musical peaks.');document.querySelectorAll('input[type=range]:not(#seek)').forEach(updateRangeFill);$('undo').disabled=!state.history.length;updateButtons();}
 function updateRangeFill(el){el.style.setProperty('--fill',100*(Number(el.value)-Number(el.min))/(Number(el.max)-Number(el.min))+'%');}
@@ -817,6 +828,22 @@ async function duplicateProject(p){
 }
 $('musicalExpression').onchange=async()=>{const enabled=$('musicalExpression').checked;try{await commitChannelSettings(Object.fromEntries(musicalExpressionKeys.map(key=>[key,enabled])));}catch(error){syncControls();toast(error.message,true);}};
 $('mainBeamAccents').onchange=()=>{snapshot();state.settings.mainBeamAccents=$('mainBeamAccents').checked;settingsChanged();};
+// Preview while the picker is open. One committed color is one undo step.
+const readHeatColors=()=>heatInputs.map(id=>$(id).value);
+function commitHeatColors(colors){
+ if(state.saveBlocked||state.loadingProject||state.busy){syncRouting(state.settings);return;}
+ const defaults=ShowEngine.defaultHeatColors;
+ if(colors.every((v,i)=>v===(state.settings.heatColors||defaults)[i]))return;
+ snapshot();
+ if(colors.every((v,i)=>v===defaults[i]))delete state.settings.heatColors;
+ else state.settings.heatColors=colors;
+ settingsChanged();
+}
+for(const id of heatInputs){
+ $(id).oninput=()=>drawHeatGradient(readHeatColors());
+ $(id).onchange=()=>commitHeatColors(readHeatColors());
+}
+$('resetHeat').onclick=()=>commitHeatColors(ShowEngine.defaultHeatColors);
 $('newProject').onclick=openAudioPicker;$('restoreBackup').onclick=()=>{if(!native())return;state.acceptProgress=true;bridge('pickProjectBackup');};
 
 function safeName(name){return String(name||'My_Show').replace(/[^a-zA-Z0-9_-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,70)||'My_Show';}

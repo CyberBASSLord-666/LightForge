@@ -118,15 +118,21 @@ class WebM{
   await this.destination.patch(prefix(this.bytes-startOfSegment,pos));
  }
 }
-function formatFor({height=1080,fps=30,profile='master'},samples){
+function formatFor({height=1080,fps=30,profile='master',clipSeconds=0,startSeconds=0},sourceSamples){
  if(![1080,2160].includes(height)||![30,60].includes(fps))throw Error('Choose 1080p or 4K and 30 or 60 frames per second.');
  if(!['efficient','master'].includes(profile))throw Error('Choose Efficient or Master video compression.');
- if(!Number.isSafeInteger(samples)||samples<=0||samples>44100*14401)throw Error('No valid soundtrack is available.');
+ if(!Number.isSafeInteger(sourceSamples)||sourceSamples<=0||sourceSamples>44100*14401)throw Error('No valid soundtrack is available.');
+ if(![0,10,30].includes(clipSeconds))throw Error('Choose the whole show, 10 seconds or 30 seconds.');
+ if(!Number.isFinite(startSeconds)||startSeconds<0)throw Error('Choose a valid start time for the clip.');
+ // Resolve the range once on the source clock. A position near the end
+ // backs up just enough for the requested clip, including fractional tails.
+ const samples=clipSeconds?Math.min(sourceSamples,clipSeconds*44100):sourceSamples;
+ const startSample=Math.min(sourceSamples-samples,Math.round(startSeconds*44100));
  const duration=samples/44100,width=height===2160?3840:1920;
  const baseRate=profile==='efficient'?(height===2160?26:10):(height===2160?55:20);
  const frames=Math.ceil(samples*fps/44100),bitrate=baseRate*(fps===60?1500000:1000000);
  const estimatedBytes=Math.ceil(duration*(bitrate+OPUS_RATE)/8);
- return {duration,width,height,frames,fps,bitrate,profile,estimatedBytes};
+ return {startSample,samples,startSeconds:startSample/44100,clipSeconds,duration,width,height,frames,fps,bitrate,profile,estimatedBytes};
 }
 function encoded(chunk){
  const bytes=new Uint8Array(chunk.byteLength);chunk.copyTo(bytes);
@@ -169,9 +175,25 @@ async function stereo48(reader,start,count,padding){
  }
  return data;
 }
-function movieName(project){
- const stem=String(project.name||'').replace(/[^a-zA-Z0-9 -]+/g,' ').trim().replace(/\s+/g,'-').slice(0,60);
- return 'LightForge-'+(stem||'Show')+'.webm';
+// The resampling filter reads both sides of each output sample. Treat a
+// clip exactly like an independent WAV, with silence beyond either edge.
+function clipReader(reader,{startSample,samples}){
+ if(samples===reader.samples)return reader;
+ return {async stereo44100(first,count){
+  const lo=Math.max(first,0),hi=Math.min(first+count,samples);
+  const channels=await reader.stereo44100(startSample+lo,hi-lo);
+  if(hi-lo===count)return channels;
+  return channels.map(channel=>{
+   const padded=new Float32Array(count);
+   padded.set(channel,lo-first);
+   return padded;
+  });
+ }};
+}
+function movieName(project,{clipSeconds,duration}={}){
+ const stem=String(project.name||'').replace(/[^a-zA-Z0-9 -]+/g,' ').trim().replace(/\s+/g,'-')||'Show';
+ const suffix=clipSeconds?(duration===clipSeconds?'-Clip-'+clipSeconds+'s':'-Clip'):'';
+ return 'LightForge-'+stem.slice(0,60-suffix.length)+suffix+'.webm';
 }
 function base64(bytes){
  if(typeof bytes.toBase64==='function')return bytes.toBase64();
@@ -251,10 +273,10 @@ async function exportMovie(options){
  await reader.open();
  const format=formatFor(options,reader.samples);
  const {frames,width,height,fps,bitrate,duration}=format;
- if(reader.rate!==44100||reader.channels!==2||!Number.isFinite(show.duration)||Math.abs(show.duration-duration)>.021)
+ if(reader.rate!==44100||reader.channels!==2||!Number.isFinite(show.duration)||Math.abs(show.duration-reader.samples/44100)>.021)
   throw Error('The original stereo soundtrack and show must have matching durations. Reopen the project.');
  const videoConfig={codec:height===2160?'vp09.00.51.08':'vp09.00.41.08',width,height,bitrate,framerate:fps,latencyMode:'quality'};
- const audioSamples=Math.round(reader.samples*160/147);
+ const audioSource=clipReader(reader,format),audioSamples=Math.round(format.samples*160/147);
  const audioConfig={codec:'opus',numberOfChannels:2,sampleRate:48000,bitrate:OPUS_RATE,opus:{frameDuration:20000,signal:'music',complexity:10}};
  const hardwareConfig={...videoConfig,hardwareAcceleration:'prefer-hardware'};
  const supported=async(encoder,config)=>{
@@ -264,7 +286,7 @@ async function exportMovie(options){
   supported(root.VideoEncoder,videoConfig),supported(root.AudioEncoder,audioConfig)]);
  if(!(hardware||automatic)||!stereo)
   throw Error('This WebView cannot encode the selected VP9 and Opus movie. Choose a supported size or update WebView.');
- const name=movieName(project),service=inService();
+ const name=movieName(project,format),service=inService();
  const progress=detail=>notify(onProgress,'save',.99,detail);
  const dest=await destination(name,'video/webm',format.estimatedBytes,signal,progress);
  let capture,video,audio,opus,failure,started=false,finished=false,hidden=false;
@@ -316,7 +338,7 @@ async function exportMovie(options){
   // packet boundary. Include two silent lookahead packets so the tail after
   // Opus pre-skip is present, then trim only to the original sample count.
   const padding=sample+count===audioSamples?2*960:0;
-  const data=await stereo48(reader,sample,count,padding);
+  const data=await stereo48(audioSource,sample,count,padding);
   verify();
   const input=new root.AudioData({format:'f32-planar',numberOfChannels:2,sampleRate:48000,numberOfFrames:count+padding,
    timestamp:Math.round(sample*US/48000),data});
@@ -391,7 +413,9 @@ async function exportMovie(options){
    for(let f=second*fps;f<end;f++){
     await drain(()=>video.encodeQueueSize>1);
     if(next<second&&encodedFrames>=second*fps)await writeCluster(next++);
-    const canvas=capture.draw(f/fps);
+    // Keep camera paths, lights and movement on absolute show time. Only
+    // the WebM timestamps and the extracted audio start at zero.
+    const canvas=capture.draw((format.startSample+f*(44100/fps))/44100);
     if(canvas.width!==width||canvas.height!==height)throw Error('The graphics device could not maintain the selected resolution.');
     const timestamp=Math.round(f*US/fps);
     // Snapshot in the same task as the draw, before the WebGL buffer clears.
@@ -417,7 +441,7 @@ async function exportMovie(options){
   progress('Preparing the movie for saving…');
   await dest.finish(mux.bytes);
   finished=true;
-  return {name,bytes:mux.bytes,frames,width,height,fps};
+  return {name,bytes:mux.bytes,frames,width,height,fps,startSeconds:format.startSeconds,duration,estimatedBytes:format.estimatedBytes};
  }finally{
   document.removeEventListener('visibilitychange',suspend);
   if(video&&video.state!=='closed')video.close();

@@ -28,7 +28,9 @@
   for(const [i,take] of report.candidates.entries()){
    const row=document.createElement('li');
    const text=take.eligible?take.score.toFixed(2)+' / 100':take.reason;
-   row.textContent=take.name+' · '+text;
+   const beamScore=take.metrics?.mainBeams;
+   const beams=Number.isFinite(beamScore)?' · '+Math.round(beamScore)+'% of planned headlight hits':'';
+   row.textContent=take.name+' · '+text+beams;
    if(report.winner===i)row.className='lf-winner';
    $('bestScores').append(row);
   }
@@ -102,17 +104,40 @@
  $('wrapFile').onchange=()=>{const file=$('wrapFile').files?.[0];if(file)wrap(file);};
  action('clearWrap',()=>wrap(null));
  const film=window.AndroidFilm?.enabled?.()?window.AndroidFilm:null;
- const movieOptions=()=>({height:Number($('movieHeight').value),fps:Number($('movieFPS').value),
-  profile:$('movieProfile').value,view:$('movieView').value==='director'?'director':app.vehiclePreview.view});
+ function movieOptions(){
+  const clipSeconds=Number($('movieClip').value),playhead=$('audio').currentTime;
+  return {height:Number($('movieHeight').value),fps:Number($('movieFPS').value),
+   profile:$('movieProfile').value,view:$('movieView').value==='director'?'director':app.vehiclePreview.view,
+   clipSeconds,startSeconds:clipSeconds&&Number.isFinite(playhead)?Math.max(0,playhead):0};
+ }
+ function movieTime(seconds){
+  const tenths=Math.round(seconds*10);
+  return Math.floor(tenths/600)+':'+String(Math.floor(tenths/10)%60).padStart(2,'0')+'.'+tenths%10;
+ }
+ const rangeText=format=>movieTime(format.startSeconds)+' – '+movieTime(format.startSeconds+format.duration);
  const sizeText=bytes=>bytes>=1e9?(Math.ceil(bytes/1e7)/100).toFixed(2)+' GB':Math.ceil(bytes/1e6)+' MB';
  $('movieMode').textContent=film?'Saves to Downloads → LightForge. You can switch apps once the export starts.':
   'Keep LightForge open and visible until the video is saved.';
  if(film)$('saveMovie').textContent='Render in background';
- function movieNote(){
+ function updateRange(options){
   const samples=Math.round((state.project?.duration||state.show?.duration||0)*44100);
   let format;
-  try{format=LightForgeMovie.formatFor(movieOptions(),samples);}
-  catch{
+  try{format=LightForgeMovie.formatFor(options,samples);}
+  catch{$('movieRange').textContent='';return null;}
+  // The encoder clamps near the end of the song. Show the actual interval
+  // without rounding the start that will be passed to the render service.
+  const range=rangeText(format);
+  if($('movieRange').textContent!==range)$('movieRange').textContent=range;
+  const hint=!options.clipSeconds?'Try a short clip before rendering the full show.':
+   samples<=options.clipSeconds*44100?'The entire song fits in this clip.':
+   format.startSeconds+1/44100<options.startSeconds?'The clip starts earlier so it ends with the song.':
+   'Starts at the current playback position. Move the playback slider to choose another point.';
+  if($('movieClipHelp').textContent!==hint)$('movieClipHelp').textContent=hint;
+  return format;
+ }
+ function movieNote(){
+  const format=updateRange(movieOptions());
+  if(!format){
    $('movieStorage').textContent=$('movieSpace').textContent='—';
    $('movieWork').textContent='';return;
   }
@@ -124,13 +149,32 @@
   $('movieWork').textContent=bitrate/1e6+' Mbps · '+(pixels===1?'Fewest pixels to render.':
    pixels+'× the pixels of 1080p at 30 fps. Allow more time.');
  }
- $('movieHeight').onchange=$('movieFPS').onchange=$('movieProfile').onchange=movieNote;
- let movieProject,starting=false,job=null,pollTimer,cancelling,ignoredId;
+ let movieProject,movieProjectId,retryPlan,starting=false,job=null,pollTimer,cancelling,ignoredId;
  const active=()=>['preparing','rendering','saving'].includes(job?.stage);
+ function followPlayhead(){
+  if(!starting&&!active()&&$('movieTools').open&&$('movieClip').value!=='0')updateRange(movieOptions());
+ }
+ for(const event of ['timeupdate','seeked','pause'])$('audio').addEventListener(event,followPlayhead);
+ $('seek').addEventListener('input',followPlayhead);
+ for(const id of ['movieHeight','movieFPS','movieProfile','movieClip','movieView'])$(id).onchange=()=>{
+  retryPlan=null;$('retryMovieHere').textContent='Render with app open';movieNote();
+ };
+ function retryOptions(){
+  if(!retryPlan||retryPlan.projectId!==state.project?.id||retryPlan.sha!==state.compiled?.sha256)return;
+  // A custom pose belongs to the live preview. Preserve the requested
+  // interval even if the user chose another camera after the failed job.
+  const options=retryPlan.options;
+  return options.view==='custom'?{...options,view:app.vehiclePreview.view}:options;
+ }
  function movieResult(stage='',text=''){
   $('movieResult').textContent=text;$('movieResult').dataset.stage=stage;
   $('movieBadge').textContent=({done:'Saved',failed:'Check export',cancelled:'Cancelled'})[stage]||'';
   $('retryMovieHere').hidden=!(film&&stage==='failed');
+  if(!$('retryMovieHere').hidden){
+   const prior=retryOptions();
+   $('retryMovieHere').textContent=!prior?'Render with app open':
+    prior.clipSeconds?'Retry '+retryPlan.range+' with app open':'Retry with app open';
+  }
  }
  function showOutcome(){
   if(!job?.id||job.projectId!==state.project?.id||active())return;
@@ -141,7 +185,7 @@
  function movieControls(){
   const running=active();
   $('movieSetup').hidden=running;
-  $('movieProfile').disabled=$('movieHeight').disabled=$('movieFPS').disabled=$('movieView').disabled=starting;
+  $('movieClip').disabled=$('movieProfile').disabled=$('movieHeight').disabled=$('movieFPS').disabled=$('movieView').disabled=starting;
   $('wrapFile').disabled=$('clearWrap').disabled=wrapBusy||starting||locked();
   $('saveMovie').disabled=$('retryMovieHere').disabled=running||starting||wrapBusy||!ready();
   $('movieActivity').hidden=!running;
@@ -171,7 +215,7 @@
    if(result.id&&result.id!==ignoredId){
     const wasRunning=active();job=result;
     if(!active()){
-     movieResult();showOutcome();
+     movieResult();showOutcome();followPlayhead();
      if(wasRunning)app.toast(job.stage==='done'?'Video saved to Downloads → LightForge.':job.detail||'Video export stopped.',job.stage==='failed');
     }
    }
@@ -180,7 +224,7 @@
   if(active())pollTimer=setTimeout(pollMovie,1000);
  }
  document.addEventListener('visibilitychange',pollMovie);
- $('movieTools').addEventListener('toggle',movieControls);
+ $('movieTools').addEventListener('toggle',()=>{movieControls();followPlayhead();});
  action('cancelMovie',()=>{
   if(!active()||cancelling===job.id)return;
   film.cancel(job.id);cancelling=job.id;pollMovie();
@@ -213,13 +257,18 @@
    movieResult();pollMovie();
   }finally{if(wrapId)film.abandonWrap(wrapId);}
  }
- async function renderMovie(background){
+ async function renderMovie(background,retry=false){
   if(!ready()||wrapBusy||starting||active())return;
   if(job?.id)ignoredId=job.id;
   job=null;starting=true;movieResult();movieControls();
   try{
-   const options=movieOptions();
-   if(background)return await startMovie(options);
+   const options=(retry&&retryOptions())||movieOptions();
+   const format=updateRange(options);
+   if(!format)throw Error('Select a show with a valid soundtrack.');
+   if(background){
+    retryPlan={options,range:rangeText(format),projectId:state.project.id,sha:state.compiled.sha256};
+    return await startMovie({...options});
+   }
    const result=await app.offlineTask('Rendering video','Checking video and audio support.',task=>LightForgeMovie.exportMovie({
     ...task,...options,preview:app.vehiclePreview,show:state.show,project:state.project
    }));
@@ -227,10 +276,10 @@
   }catch(error){
    if(error.name==='AbortError')movieResult('cancelled','Video export cancelled.');
    else movieResult('failed',error.message);
-  }finally{starting=false;}
+  }finally{starting=false;followPlayhead();}
  }
  action('saveMovie',()=>renderMovie(!!film));
- action('retryMovieHere',()=>renderMovie(false));
+ action('retryMovieHere',()=>renderMovie(false,true));
  const instrumentNames={kick:'Kicks',snare:'Snares',hat:'Hi-hats',crash:'Crashes',fill:'Fills',lead:'Lead notes'};
  $('instrumentDetail').onchange=async()=>{
   try{await app.commitChannelSettings({instrumentDetail:$('instrumentDetail').checked});}
@@ -252,7 +301,11 @@
  }
  let evaluated=null;
  function refresh(){
-  if(movieProject!==state.show){movieProject=state.show;movieResult();movieNote();showOutcome();}
+  const switched=movieProjectId!==state.project?.id;
+  if(switched){
+   movieProjectId=state.project?.id;retryPlan=null;$('movieClip').value='0';
+  }
+  if(switched||movieProject!==state.show){movieProject=state.show;movieResult();movieNote();showOutcome();}
   movieControls();
   $('clearWrap').hidden=!wrapFile;
   $('directorCamera').disabled=locked();
@@ -260,6 +313,14 @@
   sectionState();
   $('bestTake').disabled=!ready();
   if(evaluated?.compiled!==state.compiled)evaluated=null;
+  const feedback=$('beamFeedback'),beams=state.show?.choreography?.lighting?.mainBeams;
+  if(feedback){
+   const visible=app.currentShowMatches()&&state.settings?.mainBeamAccents&&beams?.selected>0&&Number.isInteger(beams.matched);
+   feedback.hidden=!visible;
+   const message=visible?beams.matched+' of '+beams.selected+' planned accents light the main beams'+
+    (beams.enabledSides===2?' · '+beams.paired+' on both sides.':'.'):'';
+   if(feedback.textContent!==message)feedback.textContent=message;
+  }
   renderReport(evaluated?.report||state.show?.choreography?.takeSelection);
  }
  document.addEventListener('lightforge:changed',refresh);

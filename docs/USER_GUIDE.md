@@ -86,10 +86,16 @@ their original frames and colors until you edit them.
   musical attacks, including hits between beats. Bass notes can ring out on the
   tail lights while the headlights go dark before the next accent. The white
   signatures trade vocal phrases. Quieter passages and Cinematic leave more space.
+  The count below the switch checks how many planned accents reached the
+  main beams in the finished show, including how many hit both sides.
+  Manual edits, muted lights and timing adjustments can change this count.
 - Under **Cabin color**, choose **Beat heatmap**. The dashboard and door strips
   move from cool blues and violets through red and amber to warm white as the
   music builds. The display is gentler. The strip peaks follow the lights and
-  the beat, then cool between hits. For a fixed set of colors, choose one of
+  the beat, then cool between hits. Tap **Quiet**, **Beat** or **Peak** to
+  choose your own colors. The strip above the swatches shows the blend.
+  Use **Restore heatmap colors** to return to the defaults without changing
+  your headlight settings. For a fixed set of colors, choose one of
   the five palettes. If the cabin stays dark, check that **Cabin color** is
   enabled in the vehicle controls.
 
@@ -102,7 +108,12 @@ physical response of each lamp.
 
 After the first show is ready, tap **Find best take**. LightForge uses the saved song analysis to compare the current arrangement with up to three alternatives. It checks the finished frames for timing, contrast, pacing and musical coverage. A take that loses protected cues or changes a manual track cannot win. **How the takes compared** explains the choice. Scores are a listening aid. You decide which sounds and looks right.
 
-Use **A** and **B** to compare at the same playback position. Undo restores the previous arrangement. If the current take wins, there is nothing to undo. If the project came from an older engine and its exact frames cannot be regenerated, duplicate it and recreate the copy first.
+With **Main beams on strong hits** enabled, the comparison also protects the
+headlight hits already present on each side. Use **A** and **B** to compare at
+the same playback position. Undo restores the previous arrangement. If the
+current take wins, there is nothing to undo. If the project came from an older
+engine and its exact frames cannot be regenerated, duplicate it and recreate
+the copy first.
 
 ## Time remaining in Studio
 
@@ -125,6 +136,11 @@ rate and compression. **Efficient** uses a lower video bitrate. **Master** keeps
 the original higher bitrates for fine details. Both use the full selected
 resolution and frame rate, VP9 video and stereo Opus audio in a WebM file.
 The USB show still uses the prepared WAV.
+
+To check a drop, move the playhead just before it and change **Video length**
+to 10 or 30 seconds. Check the start and end times shown. Near the end of
+the song, the clip starts earlier to fit. Return to **Full show** when
+you're ready to render the whole performance.
 
 For a smaller file and less rendering work, try **1080p, 30 fps, Efficient**.
 4K at 60 fps renders eight times as many pixels per second. Check both the
