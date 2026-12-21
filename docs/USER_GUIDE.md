@@ -1,12 +1,12 @@
 # LightForge user guide
 
-## Install LightForge 2.4.5
+## Install LightForge 2.4.6
 
-Download **LightForge-2.4.5.apk** from
+Download **LightForge-2.4.6.apk** from
 [GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases).
 LightForge requires Android 8 or newer and a current Android System WebView.
 
-**Already on the official 2.4.4 release?** Keep it installed. Open the
+**Already on official 2.4.4 or 2.4.5?** Keep it installed. Open the
 downloaded APK and choose **Update** to keep your projects and settings.
 If Android reports a conflicting package, stop and check the installed
 version and the source of your download before removing anything.
@@ -23,7 +23,7 @@ a fresh installation. **Uninstalling deletes local projects and settings.**
 2. Open a show, tap **Export** and save the ZIP in Downloads or another
    location outside LightForge. Check that the file is there. Repeat for
    each show you want to keep.
-3. Uninstall the old app, then open the downloaded APK to install 2.4.5.
+3. Uninstall the old app, then open the downloaded APK to install 2.4.6.
 4. Tap **My shows → Restore backup** and select a saved ZIP. Repeat for
    each backup. Review your preferences after the fresh install.
 
@@ -78,9 +78,11 @@ accurate music detection or faster physical movement.
 
 ## Put the headlights and cabin on the music
 
-Open **Customize → What leads the show?** The two controls work independently.
-LightForge uses the analysis already saved with your song. Older shows keep
-their original frames and colors until you edit them.
+New songs default to **Main beams on strong hits** and **Beat heatmap**.
+LightForge can carry your choices forward to the next song. Older shows keep
+their original frames and colors until you edit them. To try either feature
+on an existing show, open **Customize → What leads the show?** Both controls
+use your saved analysis and work independently.
 
 - **Main beams on strong hits** puts the outer headlights together on clear
   musical attacks, including hits between beats. Bass notes can ring out on the
@@ -134,8 +136,8 @@ Unlock a locked motif first. Voice and bass need detected attacks. Moving parts 
 
 In **Lighting and display**, try **Rainy street**, **Garage** or **Photo bay**. **Director camera** uses the song and active lights to choose angles. **Load wrap** accepts a local PNG, JPEG or WebP up to 16 MB. Use a wide 2-to-1 side graphic with transparent areas. Clear it when finished. This temporary design can appear in the movie and stays out of the vehicle files.
 
-Open **Export a video**. Choose the Director or current camera, size, frame
-rate and compression. **Efficient** uses a lower video bitrate. **Master** keeps
+Open **Export a video**. The defaults are Director camera, 1080p, 30 fps
+and **Efficient** compression. **Efficient** uses a lower video bitrate. **Master** keeps
 the original higher bitrates for fine details. Both use the full selected
 resolution and frame rate, VP9 video and stereo Opus audio in a WebM file.
 The USB show still uses the prepared WAV.
@@ -155,8 +157,8 @@ estimated file size and the free space needed for a temporary copy. Actual
 sizes vary with the content and encoder. Every frame follows the show clock,
 even if rendering takes longer than the song.
 
-On Android 10 and newer, tap **Render in background**. Once it starts you can
-switch apps. Edits you make during rendering apply to your next video.
+On supported devices running Android 10 or newer, tap **Render in background**.
+Once it starts you can switch apps. Edits you make during rendering apply to your next video.
 Follow progress or cancel in LightForge or the notification. LightForge
 checks the saved video before making it visible in **Downloads → LightForge**.
 Wait for video export to finish before starting another audio analysis.

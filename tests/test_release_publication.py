@@ -35,6 +35,7 @@ class PublicationTest(unittest.TestCase):
             ('2.4.3', 20403, legacy, True),
             ('2.4.4', 20404, current, False),
             ('2.4.5', 20405, current, True),
+            ('2.4.6', 20406, current, True),
         ):
             with self.subTest(release=name):
                 version = {'name': name, 'code': code}
@@ -51,7 +52,7 @@ class PublicationTest(unittest.TestCase):
                     signing.build_signing(version, signature.replace(expected, other), allow_development=True)
                 with self.assertRaisesRegex(ValueError, 'signing certificate'):
                     signing.verify_signing_receipt(dict(receipt, signing_certificate_sha256=other), version)
-        for name, code in (('2.4.3', 20404), ('2.4.4', 20403), ('2.4.4', 20405), ('2.4.5', 20404)):
+        for name, code in (('2.4.3', 20404), ('2.4.4', 20403), ('2.4.4', 20405), ('2.4.5', 20404), ('2.4.6', 20404)):
             with self.subTest(name=name, code=code), self.assertRaisesRegex(ValueError, 'disagree'):
                 signing.release_signing({'name': name, 'code': code})
 
@@ -60,7 +61,8 @@ class PublicationTest(unittest.TestCase):
         for digest in (signing.SIGNING_SHA256, signing.LEGACY_SIGNING_SHA256, ephemeral):
             listing = 'SHA256: ' + bytes.fromhex(digest).hex(':').upper()
             self.assertIs(signing.contains_release_signer(listing), digest != ephemeral)
-        for version in ({'name': '2.4.4', 'code': 20404}, {'name': '2.4.5', 'code': 20405}):
+        for version in ({'name': '2.4.4', 'code': 20404}, {'name': '2.4.5', 'code': 20405},
+                        {'name': '2.4.6', 'code': 20406}):
             signature = 'Signer #1 certificate SHA-256 digest: ' + ephemeral
             self.assertEqual(signing.build_signing(version, signature, allow_development=True), (ephemeral, False))
             valid = signature.replace(ephemeral, signing.SIGNING_SHA256)

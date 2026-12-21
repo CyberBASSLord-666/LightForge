@@ -119,7 +119,7 @@ class ReleaseQualityGateTest(unittest.TestCase):
         for next_version in ({"name": "2.3.2", "code": 20302}, {"name": "2.4.0", "code": 20400},
                              {"name": "2.4.1", "code": 20401}, {"name": "2.4.2", "code": 20402},
                              {"name": "2.4.3", "code": 20403}, {"name": "2.4.4", "code": 20404},
-                             {"name": "2.4.5", "code": 20405}):
+                             {"name": "2.4.5", "code": 20405}, {"name": "2.4.6", "code": 20406}):
             next_declaration = dict(declaration, release=next_version)
             self.assertEqual(gate.validate_release_declaration(next_declaration, version=next_version), next_declaration)
         for version in (
@@ -140,7 +140,9 @@ class ReleaseQualityGateTest(unittest.TestCase):
             {"name": "2.4.4", "code": 20405},
             {"name": "2.4.5", "code": 20404},
             {"name": "2.4.5", "code": 20406},
-            {"name": "2.4.6", "code": 20406},
+            {"name": "2.4.6", "code": 20405},
+            {"name": "2.4.6", "code": 20407},
+            {"name": "2.4.7", "code": 20407},
             {"name": "2.5.0", "code": 20500},
         ):
             with self.subTest(version=version):
@@ -163,7 +165,7 @@ class ReleaseQualityGateTest(unittest.TestCase):
 
     def test_updated_apk_policy_preserves_fresh_gates_and_unverified_claims(self):
         for version in ({"name": "2.4.3", "code": 20403}, {"name": "2.4.4", "code": 20404},
-                        {"name": "2.4.5", "code": 20405}):
+                        {"name": "2.4.5", "code": 20405}, {"name": "2.4.6", "code": 20406}):
             with self.subTest(version=version):
                 self.check_updated_apk_policy(version)
 
@@ -172,7 +174,7 @@ class ReleaseQualityGateTest(unittest.TestCase):
         self.assertEqual(gate.validate_release_declaration(declaration, version=version), declaration)
         self.assertEqual(declaration["requirement"], "automated_verification_only")
         self.assertEqual(declaration["classification"], "performance")
-        if version["code"] == 20405:
+        if version["code"] in (20405, 20406):
             self.assertIn("2.4.4 signing certificate", declaration["reason"])
         if version["code"] == 20404:
             for constraint in ("fresh install", "new signing lineage", "pinned 2.4.4 signing certificate",
@@ -192,6 +194,7 @@ class ReleaseQualityGateTest(unittest.TestCase):
             ("2.2.5", 20205), ("2.3.0", 20300), ("2.3.1", 20301),
             ("2.3.2", 20302), ("2.4.0", 20400), ("2.4.1", 20401),
             ("2.4.2", 20402), ("2.4.3", 20403), ("2.4.4", 20404), ("2.4.5", 20405),
+            ("2.4.6", 20406),
         }))
         version = {"name": "2.4.2", "code": 20402}
         declaration = json.loads((ROOT / "releases/v2.4.2/quality-gate-declaration.json").read_text())
@@ -216,7 +219,7 @@ class ReleaseQualityGateTest(unittest.TestCase):
                         {"name": "2.4.0", "code": 20400},
                         {"name": "2.4.1", "code": 20401}, {"name": "2.4.2", "code": 20402},
                         {"name": "2.4.3", "code": 20403}, {"name": "2.4.4", "code": 20404},
-                        {"name": "2.4.5", "code": 20405}):
+                        {"name": "2.4.5", "code": 20405}, {"name": "2.4.6", "code": 20406}):
             with self.subTest(version=version):
                 self.version = version
                 self.declaration.update(release=version, requirement="automated_verification_only")

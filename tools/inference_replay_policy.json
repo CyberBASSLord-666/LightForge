@@ -4,13 +4,13 @@
   "baselineSourceCommit": "214b8f868ab3b412ebf4d57f75f3ba4b1863272b",
   "baselinePolicySha256": "af4ac4c7706fde42abd99a92c583565206a1e07b2d80810a1e5db01bf7a60af1",
   "targetRelease": {
-    "name": "2.4.5",
-    "code": 20405
+    "name": "2.4.6",
+    "code": 20406
   },
   "permittedMetadataChanges": [
     ".github/workflows/verify-v2.yml",
     "version.json"
   ],
   "currentWorkflowSha256": "cd9d79b0694578aabdfe156bfe391455af015835024a8059138c4f9303bb048b",
-  "scope": "Immutable 2.4.2 bounded-host timing replay for the byte-identical Deux numerical source/model/runtime/class set in 2.4.5. Within the original 27-file closure, only release metadata and the reviewed verification entrypoint differ. Not a new measurement, Android or whole-analysis speedup, or a substitute for fresh app/Android/signing gates."
+  "scope": "Immutable 2.4.2 bounded-host timing replay for the byte-identical Deux numerical source/model/runtime/class set in 2.4.6. Within the original 27-file closure, only release metadata and the reviewed verification entrypoint differ. Not a new measurement, Android or whole-analysis speedup, or a substitute for fresh app/Android/signing gates."
 }

@@ -1,60 +1,63 @@
-# LightForge 2.4.5
+# LightForge 2.4.6
 
-Compare arrangements, rework part of a song and film the result. LightForge
-runs offline on Android with no account, subscription or API key.
+Time the main beams to musical accents, shape the cabin colors and save a
+short video of your favorite passage. Everything runs offline on Android
+without an account, subscription or API key.
 
 ## Install or update
 
-Download **LightForge-2.4.5.apk** from the assets on this release.
+Download **LightForge-2.4.6.apk** from the assets on this release.
 
-- **Official 2.4.4** — Open the APK and choose **Update**. Keep 2.4.4
-  installed. Both releases use the same signing certificate.
-- **2.4.3 or earlier** — **Uninstalling erases local projects and settings.**
-  Before removing the old app, download the new APK and use **Export** to
-  save each show's ZIP outside LightForge. Confirm the copies are there.
-  Uninstall the old version, install 2.4.5, then use **My shows → Restore
-  backup** for each ZIP.
-- **First installation** — Open the APK and choose **Install**. LightForge
-  requires Android 8 or newer and a current Android System WebView.
+- **Official 2.4.4 or 2.4.5** — Keep the app installed. Open the APK and
+  choose **Update** to keep your projects and settings.
+- **2.4.3 or earlier** — **Uninstalling deletes local projects and settings.**
+  Download the new APK first. Use **Export** to save each show's ZIP outside
+  LightForge and check your copies. Then uninstall the old app, install
+  2.4.6 and use **My shows → Restore backup** for each ZIP.
+- **First installation** — Open the APK and choose **Install**. You'll need
+  Android 8 or newer and a current Android System WebView.
 
-## What to try first
+## Try the new lighting
 
-1. **Find best take** compares your current arrangement with up to three
-   alternatives using the saved analysis. Review the scores and tradeoffs,
-   then switch between **A** and **B** to hear the difference.
-2. **Studio** reduces audio transfers and can reuse verified separation
-   work across compatible updates. The time estimate uses newly processed
-   passages and covers the current stage. The first analysis after upgrading
-   may still need a fresh pass.
-3. **Edit show** lets you redo one section. Pick one of six directions and
-   audition up to three variations on a loop. LightForge checks that the
-   frames outside the passage stay identical.
-4. **Director camera** follows the music and active lamps. Try Gallery,
-   Rainy street, Garage or Photo bay, load a temporary wrap, or inspect
-   individual lights in **Close-up**. **Export a video** renders a WebM
-   with stereo audio at 1080p or 4K, 30 or 60 fps on supported devices.
-   Keep LightForge visible while it renders. Use **Export** for the car.
-5. **Follow drums and melody** adds accents for estimated drum hits, fills
-   and a lead line. It starts enabled on new songs. Existing projects keep
-   their saved arrangements.
-6. **Match timing to my car** uses a local recording of a separate test
-   show to estimate lamp delay and movement. Review the measurements before
-   applying them. The app retains minimum travel allowances and keeps the
-   recording out of the project.
+New shows default to **Main beams on strong hits** and **Beat heatmap**.
+Existing shows keep their saved arrangements. Open **Customize → What leads
+the show?** to try either change with the analysis you already have.
 
-Android now checks the saved ZIP against the prepared copy before confirming
-export. If the check fails, you can retry the save.
+- **Main beams on strong hits** pairs the headlights on strong attacks,
+  including hits between beats. The rear lights can sustain bass notes while
+  the headlights go dark before the next accent. See how many planned hits
+  reached the main beams. **Find best take** protects those hits.
+- **Cabin color → Beat heatmap** follows the music across six interior zones.
+  Choose **Quiet**, **Beat** and **Peak** colors or keep a preset palette.
+  The changes carry through to the 3D preview, video and USB show.
+- **Loop a highlight** offers up to three timestamps. Tap one to watch and
+  hear the passage on repeat.
+
+## Export a video
+
+**Export a video → Video length → Rehearsal loop** saves one pass between
+A and B. You can also render 10 or 30 seconds from the playhead or save
+the full show. Use **Export** for the USB show.
+
+Start with **1080p, 30 fps, Efficient** for smaller files. Choose **Master**
+for a higher bitrate. Both keep the selected resolution and frame rate.
+Check the file size and free space estimates before rendering.
+
+On supported devices running Android 10 or newer, **Render in background**
+lets you switch apps. Track progress or cancel from the notification or in
+LightForge. The app checks the WebM before it appears in **Downloads →
+LightForge**. If background rendering fails, try **Retry with app open**.
+Keep LightForge visible on Android 8 and 9.
 
 ## Verification
 
-Android version code **20405**. Signing certificate SHA-256
+Android version code **20406**. Signing certificate SHA-256
 `d2c8a645083928fc4e54611af51a28bba10296192cf4109b970f6720986c87ca`.
 
-The release includes **SHA256SUMS.txt** for the APK and
-**release-verification.json** for the checks and their scope.
-Whole-song speed, thermal behavior, rendering support on individual phones
-and physical vehicle timing remain unverified. Instrument estimates can
-miss overlapping sounds. Camera frame rate and audio timing affect calibration.
+See **SHA256SUMS.txt** for the APK checksum and **release-verification.json**
+for the scope of automated checks. Beat detection can miss sounds. Export
+time and encoder support depend on the phone. Physical lamp timing depends
+on the vehicle.
 
-See the [user guide](https://github.com/CyberBASSLord-666/LightForge/blob/v2.4.5/docs/USER_GUIDE.md)
-for recording instructions, backup and USB setup.
+[User guide](https://github.com/CyberBASSLord-666/LightForge/blob/v2.4.6/docs/USER_GUIDE.md)
+· [Previous release](https://github.com/CyberBASSLord-666/LightForge/releases/tag/v2.4.5)

@@ -45,12 +45,12 @@ For local production builds, supply `lightforge-release.jks` and
 Verify the public certificate fingerprint for the target version against
 [VERSIONING.md](VERSIONING.md). Stop on a mismatch.
 
-**2.4.5 supports an in-place update from the official 2.4.4 release.**
+**2.4.6 supports an in-place update from the official 2.4.4 and 2.4.5 releases.**
 The Android package and signing certificate stay the same and the version
-code increases to 20405. Users on 2.4.3 or earlier need a fresh installation
+code increases to 20406. Users on 2.4.3 or earlier need a fresh installation
 because the signer changed at 2.4.4. Uninstalling deletes local projects
 and settings. Download the new APK and follow the
-[backup instructions](docs/USER_GUIDE.md#install-lightforge-245) first.
+[backup instructions](docs/USER_GUIDE.md#move-from-243-or-earlier) first.
 
 ### Private release signing from 2.4.4 onward
 
@@ -62,8 +62,8 @@ branch and requires the repository owner's approval. Repository readers cannot
 retrieve these values. GitHub does not offer a plaintext download of a stored
 secret.
 
-For 2.4.5, merging the preparation request on main starts the existing index
-job. After it succeeds, the Sign verified LightForge 2.4.5 workflow presents
+For 2.4.6, merging the preparation request on main starts the existing index
+job. After it succeeds, the Sign verified LightForge 2.4.6 workflow presents
 the candidate SHA-256 and immutable build identity in its review summary.
 Check these and the workflow revision before approving the deployment in
 GitHub. The job checks the same identity again, signs on a disposable runner
@@ -98,7 +98,7 @@ Local builds still require the full publication checks.
 
 ## Bounded host proof and current-build admission
 
-The 2.4.5 consumer uses [the reviewed replay policy](tools/inference_replay_policy.json)
+The 2.4.6 consumer uses [the reviewed replay policy](tools/inference_replay_policy.json)
 and `tools/replay_inference_proof.py`. It preserves the original 2.4.2 producer,
 request, registration, proof, verifier and QA protocol. Only release metadata
 and the explicitly pinned current verification workflow may differ from the
@@ -109,7 +109,7 @@ overwriting the current checkout.
 
 This is reuse of the original measured result, with a fresh current
 commit/tree/session admission. It does not allocate another timing campaign or
-claim another speedup. Current 2.4.5 browser, actual-model, Android, source,
+claim another speedup. Current 2.4.6 browser, actual-model, Android, source,
 release-signature and payload checks still run. CI supplies its scoped
 `GITHUB_TOKEN` for independent Actions/proof retrieval; a standalone local
 replay also needs authenticated access and a fresh evidence session. A copied
@@ -363,7 +363,7 @@ identity; it does not report a new timing result or a whole-analysis gain.
 The [2.4.4 / 20404 declaration](releases/v2.4.4/quality-gate-declaration.json)
 introduced the current signing certificate and the one-time fresh install.
 
-The [2.4.5 / 20405 declaration](releases/v2.4.5/quality-gate-declaration.json)
+The [2.4.6 / 20406 declaration](releases/v2.4.6/quality-gate-declaration.json)
 continues the version-specific automated checks. Verification uses a fresh
 Android 15 emulator with Mesa software graphics. Reconstruction uses the
 same Ubuntu 24.04 decoder setup as verification. Publication requires the

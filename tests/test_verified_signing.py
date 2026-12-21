@@ -22,7 +22,7 @@ REPO = 'CyberBASSLord-666/LightForge'
 VERIFY = '.github/workflows/verify-v2.yml'
 SHA = 'a' * 40
 TREE = 'b' * 40
-VERSION = {'name': '2.4.5', 'code': 20405}
+VERSION = {'name': '2.4.6', 'code': 20406}
 APK = 'LightForge-' + VERSION['name'] + '.apk'
 
 
