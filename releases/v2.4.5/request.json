@@ -1,15 +1,15 @@
 {
-  "version": {
-    "name": "2.4.5",
-    "code": 20405
-  },
-  "source_commit": "6bd23de5747afbc9fd796e5f481d6525358649de",
-  "run_id": 50764221164,
+  "delta_sha256": "91e901313a9a1fc7a543a1db0f21dc92bf7bea8cb85a0ddb1b8e961325619059",
   "quality_gate_policy": {
+    "declaration_sha256": "e16313be56d6a096890c394c069c7d506f681ea2974ad8f2530ea574b9bd667f",
     "schema_version": 1,
     "source_commit": "6bd23de5747afbc9fd796e5f481d6525358649de",
-    "source_tree_sha": "d129b109acb4e250f793c732c5cae0230b132bbb",
-    "declaration_sha256": "e16313be56d6a096890c394c069c7d506f681ea2974ad8f2530ea574b9bd667f"
+    "source_tree_sha": "d129b109acb4e250f793c732c5cae0230b132bbb"
   },
-  "delta_sha256": "91e901313a9a1fc7a543a1db0f21dc92bf7bea8cb85a0ddb1b8e961325619059"
+  "run_id": 50764221164,
+  "source_commit": "6bd23de5747afbc9fd796e5f481d6525358649de",
+  "version": {
+    "code": 20405,
+    "name": "2.4.5"
+  }
 }
