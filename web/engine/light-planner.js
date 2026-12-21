@@ -211,7 +211,9 @@
     const voiceSide=side=>voicePair[side?voicePair.length-1:0];
     const bassSide=left=>route(left?['left-outer','right-outer','left-tail','brakes']:['right-outer','left-outer','right-tail','brakes']);
     const sceneAt=t=>{const section=ctx.sectionAt(t);return show.sections[section.index]||{style:s.style,intensity:s.intensity};};
-    const accents=s.mainBeamAccents&&!m.silent?mainAccents(m,s,ctx,sceneAt):[];
+    const primary=['outer','inner','combined'].find(lens=>enabled('left-'+lens)||enabled('right-'+lens));
+    const onPrimary=id=>id==='left-'+primary||id==='right-'+primary;
+    const accents=s.mainBeamAccents&&!m.silent&&primary?mainAccents(m,s,ctx,sceneAt):[];
     const accentedSections=new Set(accents.map(a=>ctx.sectionAt(a.time).index));
     const leadBeams=t=>accentedSections.size>0&&accentedSections.has(ctx.sectionAt(t).index);
     const nearAccent=(time,radius)=>{
@@ -379,14 +381,14 @@
       // Preserve manual gestures, source roles and whole-car arrivals.
       if(!details.role&&!details.mainAccent&&!absolute&&priority<55&&leadBeams(musicTime)){
         const near=nearAccent(musicTime,.095);
-        ids=ids.filter(id=>!id.endsWith('-outer')&&(!near||!id.endsWith('-inner')&&!id.endsWith('-combined')));
+        ids=ids.filter(id=>!onPrimary(id)&&(!near||!FRONT.includes(id)));
       }
       // Closure arrivals and broad energy crests sometimes lag the sharp
       // attack by 50–150 ms. Keep the arrival on the other fixtures and
       // reserve the main pair for the measured attack, whenever possible.
       if((kind==='movement arrival'||kind==='musical impact'&&strength<=.78)&&leadBeams(musicTime)
-        &&nearAccent(musicTime,.18)&&!nearAccent(musicTime,.02)&&ids.some(id=>!id.endsWith('-outer')&&enabled(id))){
-        ids=ids.filter(id=>!id.endsWith('-outer'));
+        &&nearAccent(musicTime,.18)&&!nearAccent(musicTime,.02)&&ids.some(id=>!onPrimary(id)&&enabled(id))){
+        ids=ids.filter(id=>!onPrimary(id));
       }
       const requested=new Set(ids.filter(enabled)),suppressed=new Set(),pairs=new Map(),gestureId=gestureSerial++;
       // A requested bilateral gesture is a single spatial decision. Reserve
@@ -456,8 +458,8 @@
       // inner pair reinforces downbeats and full-band drops. Between those
       // arrivals, side-to-side detail can move on the smaller optics.
       for(const a of accents){
-        const ids=['left-outer','right-outer'];
-        if(a.down||a.broad&&a.low||!ids.some(enabled))ids.push('left-inner','right-inner');
+        const ids=['left-'+primary,'right-'+primary];
+        if(primary==='outer'&&(a.down||a.broad&&a.low))ids.push('left-inner','right-inner');
         flash(ids,a.time,a.width,57+a.score,'main beam accent',clamp(a.score),false,
           {mainAccent:true,sourceEventTime:a.time,semanticRole:a.beat==null?'mix':'rhythm',
            ...(a.beat==null?{}:{rhythmAnchorTime:a.beat})});

@@ -196,3 +196,19 @@ test('rests clear heat and motion. Muted attacks cannot bleed into a quiet picku
   }
   assert.ok(generate(fixture({waveform:[0]})).frames.every(v=>v===0));
 });
+
+test('the first beat after a rest can round onto the preceding command boundary',()=>{
+ for(const stepMs of [15,20]){
+  const beats=[.106,.606,1.106,1.606,2.106,2.606,3.106,3.606];
+  const m=fixture({beats,downbeats:[.106,2.106],activityRanges:[{start:.106,end:1.4},{start:2.106,end:4}],
+   onsets:beats.flatMap(time=>['bass','mid','high'].map(band=>({time,band,strength:1})))});
+  const show=generate(m,{stepMs,mainBeamAccents:true});
+  for(const t of [.106,2.106]){
+   const f=Math.round(t*1000/stepMs);
+   assert.equal(show.frames[f*200],255);
+   assert.deepEqual(zone(show,f-1),[0,0,0]);
+   const light=i=>zone(show,i).reduce((total,c)=>total+c,0);
+   assert.ok(light(f)>=light(f+1)&&light(f)>0);
+  }
+ }
+});

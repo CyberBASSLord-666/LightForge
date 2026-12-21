@@ -67,3 +67,14 @@ test('disabled outputs and authored dark spans take precedence, with an inner pa
  assert.equal(lamp(manual,1.16,1),0);
  assert.equal(lamp(manual,1.16,2),255);
 });
+
+test('combined beam aliases remain usable when the dedicated beams are disabled',()=>{
+ const outputEnabled={'left-outer':false,'right-outer':false,'left-inner':false,'right-inner':false};
+ const show=engine.generate(song(),{...settings,outputEnabled});
+ for(const time of hits)for(const channel of [7,8,9,10,11,12])assert.equal(lamp(show,time,channel),255);
+ assert.ok(accents(show).every(c=>c.id.endsWith('-combined')));
+ outputEnabled['left-combined']=outputEnabled['right-combined']=false;
+ const disabled=engine.generate(song(),{...settings,outputEnabled});
+ assert.deepEqual(disabled.choreography.lighting.mainBeams,{selected:0,realized:0});
+ assert.equal(accents(disabled).length,0);
+});

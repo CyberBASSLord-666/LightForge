@@ -627,7 +627,8 @@
     let energy=0,voice=0,bass=0,pitch=0,pulse=0,kick=0,frontHit=0,impact=0;
     const drumDecay=Math.exp(-step/.105),impactDecay=Math.exp(-step/.155);
     for(let f=0;f<frameCount-1;f++){
-      const time=f*step-shift;
+      let time=f*step-shift;
+      let attackFrame=accents.has(f)||arrivals[arrival]?.a===f;
       pulse*=decay;kick*=drumDecay;frontHit*=drumDecay;impact*=impactDecay;
       // Each event stream advances once, even across silent gaps and offsets.
       while(beat<beatFrames.length&&beatFrames[beat]<=f){
@@ -638,12 +639,13 @@
         const attack=Math.max(ctx.energyAt(t),ctx.energyAt(t+step));
         beatLevel=(.45+.4*attack+(slot===0?.15:0))*(.74+.26*m.beatConfidence);
         direction=slot===0?0:(slot+bar+scene.variant)%2?1:-1;
-        age=0;pulse=beatLevel;
+        attackFrame=true;age=0;pulse=beatLevel;
         decay=Math.exp(-step/clamp(period*(scene.style==='cinematic'?.52:.33),.08,.35));
       }
       while(hit<hits.length&&frameAtTime(hits[hit].time)<=f){
         const h=hits[hit++];
         if(frameAtTime(h.time)!==f||h.confidence<.6||!ctx.active(h.time))continue;
+        attackFrame=true;
         const strength=h.strength*h.confidence;
         if(h.kind==='kick')kick=Math.max(kick,strength);
         else frontHit=Math.max(frontHit,strength*(h.kind==='hat'?.25:h.kind==='fill'?.5:.85));
@@ -653,6 +655,10 @@
         const cue=arrivals[arrival++];
         if(cue.a===f)impact=.45+.55*cue.strength;
       }
+      // The nearest command frame can start just before a silent gap
+      // ends. Match the exterior's midpoint check for an actual attack,
+      // without allowing a decaying envelope to leak into a silent frame.
+      if(attackFrame&&!ctx.active(time))time+=step*.5;
       if(!ctx.active(time)){
         energy=voice=bass=pitch=pulse=kick=frontHit=impact=beatLevel=0;age=Infinity;
         continue;
