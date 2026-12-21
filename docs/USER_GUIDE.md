@@ -72,9 +72,31 @@ remain in its temporary storage after a project is removed.
 
 After the first analysis, switch between Festival, Cinematic and Pulse without analyzing the song again. Fine tune offers
 light intensity, movement frequency, timing offsets, rhythm interpretation,
-interior palettes, voice/bass emphasis and individual section edits. The export
+voice and bass emphasis, and individual section edits. The export
 frame interval is 15 or 20 ms. Finer command placement does not imply equally
 accurate music detection or faster physical movement.
+
+## Put the headlights and cabin on the music
+
+Open **Customize → What leads the show?** The two controls work independently.
+LightForge uses the analysis already saved with your song. Older shows keep
+their original frames and colors until you edit them.
+
+- **Main beams on strong hits** puts the outer headlights together on clear
+  musical attacks, including hits between beats. Bass notes can ring out on the
+  tail lights while the headlights go dark before the next accent. The white
+  signatures trade vocal phrases. Quieter passages and Cinematic leave more space.
+- Under **Cabin color**, choose **Beat heatmap**. The dashboard and door strips
+  move from cool blues and violets through red and amber to warm white as the
+  music builds. The display is gentler. The strip peaks follow the lights and
+  the beat, then cool between hits. For a fixed set of colors, choose one of
+  the five palettes. If the cabin stays dark, check that **Cabin color** is
+  enabled in the vehicle controls.
+
+Try one change at a time and replay a passage you know well. **Undo** takes you
+back to the previous arrangement. These edits affect the 3D preview, exported
+video and the actual light commands in the USB show. The car determines the
+physical response of each lamp.
 
 ## Compare arrangements
 
@@ -98,9 +120,29 @@ Unlock a locked motif first. Voice and bass need detected attacks. Moving parts 
 
 In **Lighting and display**, try **Rainy street**, **Garage** or **Photo bay**. **Director camera** uses the song and active lights to choose angles. **Load wrap** accepts a local PNG, JPEG or WebP up to 16 MB. Use a wide 2-to-1 side graphic with transparent areas. Clear it when finished. This temporary design can appear in the movie and stays out of the vehicle files.
 
-Open **Export a video**, choose the Director or current view, 1080p or 4K UHD, and 30 or 60 frames per second. Tap **Render video**. Keep the app visible and leave space for both staging and the saved file. The app renders each scheduled frame from the show clock. Rendering can take longer than the song. Unsupported codecs, frame sizes or insufficient resources can stop export. Choose another setting to try again.
+Open **Export a video**. Choose the Director or current camera, size, frame
+rate and compression. **Efficient** uses a lower video bitrate. **Master** keeps
+the original higher bitrates for fine details. Both use the full selected
+resolution and frame rate, VP9 video and stereo Opus audio in a WebM file.
+The USB show still uses the prepared WAV.
 
-The movie is a WebM with VP9 video and a stereo Opus copy of the mix. For the car, use the regular USB export with the original prepared WAV. If saving to a folder fails during copying, remove any incomplete destination file before retrying.
+For a smaller file and less rendering work, try **1080p, 30 fps, Efficient**.
+4K at 60 fps renders eight times as many pixels per second. Check both the
+estimated file size and the free space needed for a temporary copy. Actual
+sizes vary with the content and encoder. Every frame follows the show clock,
+even if rendering takes longer than the song.
+
+On Android 10 and newer, tap **Render in background**. Once it starts you can
+switch apps. Edits you make during rendering apply to your next video.
+Follow progress or cancel in LightForge or the notification. LightForge
+checks the saved video before making it visible in **Downloads → LightForge**.
+Wait for video export to finish before starting another audio analysis.
+Force-stopping the app or Android interrupting the service can stop an export.
+If background rendering fails on your device, choose **Retry with app open**.
+
+On older Android versions or in a browser, tap **Render video** and keep the
+app visible until saving finishes. Codec and maximum resolution support vary
+by device.
 
 ## Follow drums and melody
 

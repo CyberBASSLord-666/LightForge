@@ -46,6 +46,7 @@ public final class MainActivity extends Activity {
     }
     private volatile WebView web;
     private MovieExportBridge movieExport;
+    private MovieJobBridge movieJobs;
     private volatile long previewGeneration;
     private FrameLayout previewRoot;
     private volatile boolean foreground;
@@ -141,6 +142,8 @@ public final class MainActivity extends Activity {
         projects=new File(getFilesDir(),"projects");exports=new File(getFilesDir(),"prepared-exports");
         projects.mkdirs();exports.mkdirs();
         startupRecovery=worker.submit(()-> {
+            try{MovieJob.recover(getFilesDir());}
+            catch(IOException error){AppDiagnostics.record(this,"movie-recovery",error);}
             try{ProjectStore.recover(projects);AnalysisService.recoverIfStopped(this);}catch(Exception e){AppDiagnostics.record(this,"startup-recovery",e);runOnUiThread(()->Toast.makeText(this,"Project recovery: "+e.getMessage(),Toast.LENGTH_LONG).show());}
         });
         try {
@@ -185,6 +188,9 @@ public final class MainActivity extends Activity {
         created.addJavascriptInterface(new Bridge(created,createdGeneration),"Android");
         movieExport=new MovieExportBridge(this,created);
         created.addJavascriptInterface(movieExport,"AndroidMovie");
+        movieJobs=new MovieJobBridge(this,created,()->web==created&&created!=completedRestoreTerminatingWebView
+            &&previewGeneration==createdGeneration&&!isFinishing()&&!isDestroyed(),()->foreground);
+        created.addJavascriptInterface(movieJobs,"AndroidFilm");
         created.setWebChromeClient(new WebChromeClient(){
             @Override public boolean onShowFileChooser(WebView owner,ValueCallback<Uri[]> reply,FileChooserParams params){
                 if(owner!=web||mediaCallback!=null||params.getMode()!=FileChooserParams.MODE_OPEN||
@@ -591,6 +597,8 @@ public final class MainActivity extends Activity {
         if(previous==null||!retiredWebViews.add(previous))return;
         if(movieExport!=null&&movieExport.owns(previous)){movieExport.dispose();movieExport=null;}
         try{previous.removeJavascriptInterface("AndroidMovie");}catch(RuntimeException error){AppDiagnostics.record(this,"movie-bridge-cleanup",error);}
+        if(movieJobs!=null&&movieJobs.owns(previous)){movieJobs.dispose();movieJobs=null;}
+        try{previous.removeJavascriptInterface("AndroidFilm");}catch(RuntimeException error){AppDiagnostics.record(this,"film-bridge-cleanup",error);}
         if(mediaOwner==previous)finishMediaPick(null);
         try{ViewParent parent=previous.getParent();if(parent instanceof ViewGroup)((ViewGroup)parent).removeView(previous);}
         catch(RuntimeException error){AppDiagnostics.record(this,"preview-detach",error);}
@@ -818,7 +826,11 @@ public final class MainActivity extends Activity {
         private String beginAnalysis(String projectId,boolean fresh){
             try{
                 if(!foreground||importing||exporting)throw new IOException("Open LightForge and finish the current file operation before starting analysis.");
-                final JSONObject job=AnalysisJobStore.prepare(getFilesDir(),projectId,appVersion(),fresh);
+                final JSONObject job;
+                synchronized(AnalysisJobStore.class){
+                    if(MovieJob.busy())throw new IOException("Finish or cancel your video before starting analysis.");
+                    job=AnalysisJobStore.prepare(getFilesDir(),projectId,appVersion(),fresh);
+                }
                 getPreferences(0).edit().putString("lastProjectId",projectId).apply();
                 runOnUiThread(()->{
                     try{

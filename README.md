@@ -34,10 +34,16 @@ Deux separation. Balanced offers a lighter MDX alternative. Both
 estimate rhythm and sung notes. Drum and lead detection can help place
 additional accents. The app does not align lyrics.
 
+In **Customize → What leads the show?**, try **Main beams on strong hits**
+and **Cabin color → Beat heatmap**. Both work with a completed song analysis.
+You can change the headlight arrangement independently of the cabin colors.
+
 Use **Find best take** to compare up to four arrangements. In **Edit show**,
 try three variations of a single passage and play the loop to compare them.
 **Director camera** follows the active lights through the song. **Export a
-video** makes a 1080p or 4K WebM on supported devices. For calibration, use
+video** estimates file size for Efficient and Master compression. Android 10
+and newer can render in the background and save a verified WebM in
+**Downloads → LightForge** on supported devices. For calibration, use
 [Match timing to my car](docs/USER_GUIDE.md#measure-the-car) with a local
 recording of the separate test show.
 

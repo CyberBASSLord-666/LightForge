@@ -18,7 +18,8 @@ class NativeGamePassageCleanupTest(unittest.TestCase):
         application = manifest.find("application")
         self.assertEqual(application.get(ANDROID + "name"), ".LightForgeApplication")
         services = application.findall("service")
-        self.assertEqual([s.get(ANDROID + "name") for s in services], [".AnalysisService", ".StudioLookaheadService"])
+        self.assertEqual([s.get(ANDROID + "name") for s in services],
+                         [".AnalysisService", ".StudioLookaheadService", ".MovieRenderService"])
         self.assertEqual([e for e in manifest.iter() if ANDROID + "process" in e.attrib], [services[1]])
         self.assertEqual(services[1].get(ANDROID + "process"), ":studio")
         self.assertEqual(services[1].get(ANDROID + "exported"), "false")

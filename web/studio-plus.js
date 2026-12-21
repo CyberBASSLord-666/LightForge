@@ -88,41 +88,149 @@
  }
  $('takeIntent').onchange=sectionState;
  $('sectionList').addEventListener('click',()=>queueMicrotask(sectionState));
- let wrapBusy=false,wrapLoaded=false;
+ let wrapBusy=false,wrapFile=null;
  async function wrap(file){
-  if(wrapBusy||locked())return;
+  if(wrapBusy||starting||locked())return;
   wrapBusy=true;refresh();
   try{
    const size=await app.vehiclePreview.setWrap(file);
-   wrapLoaded=!!size;
+   wrapFile=size?file:null;
    $('wrapNote').textContent=size?'Wrap applied · '+size.width+' × '+size.height+' · Temporary preview':'Wrap cleared. Use a 2∶1 image to try another design.';
   }catch(error){app.toast(error.message,true);}
   finally{wrapBusy=false;$('wrapFile').value='';refresh();}
  }
  $('wrapFile').onchange=()=>{const file=$('wrapFile').files?.[0];if(file)wrap(file);};
  action('clearWrap',()=>wrap(null));
+ const film=window.AndroidFilm?.enabled?.()?window.AndroidFilm:null;
+ const movieOptions=()=>({height:Number($('movieHeight').value),fps:Number($('movieFPS').value),
+  profile:$('movieProfile').value,view:$('movieView').value==='director'?'director':app.vehiclePreview.view});
+ const sizeText=bytes=>bytes>=1e9?(Math.ceil(bytes/1e7)/100).toFixed(2)+' GB':Math.ceil(bytes/1e6)+' MB';
+ $('movieMode').textContent=film?'Saves to Downloads → LightForge. You can switch apps once the export starts.':
+  'Keep LightForge open and visible until the video is saved.';
+ if(film)$('saveMovie').textContent='Render in background';
  function movieNote(){
-  const minutes=(state.show?.duration||0)/60;
-  const megabits=($('movieHeight').value==='2160'?55:20)*($('movieFPS').value==='60'?1.5:1)+.32;
-  const mb=Math.max(1,Math.ceil(minutes*7.5*megabits));
-  $('movieStorage').textContent='Plan for about '+(mb>=1000?(mb/1000).toFixed(1)+' GB':mb+' MB')+' plus temporary space. Keep LightForge open. Device codec support varies.';
- }
- $('movieHeight').onchange=$('movieFPS').onchange=movieNote;
- let movieProject;
- action('saveMovie',async()=>{
-  if(!ready()||wrapBusy)return;
-  $('movieResult').textContent='';
-  try{
-   const result=await app.offlineTask('Rendering video','Checking video and audio support.',options=>LightForgeMovie.exportMovie({
-    ...options,preview:app.vehiclePreview,show:state.show,project:state.project,
-    height:Number($('movieHeight').value),fps:Number($('movieFPS').value),
-    view:$('movieView').value==='director'?'director':undefined
-   }));
-   $('movieResult').textContent=result.name+' · '+result.width+' × '+result.height+' · '+result.frames+' frames';
-  }catch(error){
-   $('movieResult').textContent=error.name==='AbortError'?'Video export cancelled.':error.message;
+  const samples=Math.round((state.project?.duration||state.show?.duration||0)*44100);
+  let format;
+  try{format=LightForgeMovie.formatFor(movieOptions(),samples);}
+  catch{
+   $('movieStorage').textContent=$('movieSpace').textContent='—';
+   $('movieWork').textContent='';return;
   }
+  const {height,fps,estimatedBytes,bitrate}=format;
+  $('movieStorage').textContent=sizeText(estimatedBytes);
+  // Allow for the temporary file plus the verified copy, as in MovieFile.
+  $('movieSpace').textContent=sizeText(2*estimatedBytes+16*1024*1024);
+  const pixels=(height===2160?4:1)*fps/30;
+  $('movieWork').textContent=bitrate/1e6+' Mbps · '+(pixels===1?'Fewest pixels to render.':
+   pixels+'× the pixels of 1080p at 30 fps. Allow more time.');
+ }
+ $('movieHeight').onchange=$('movieFPS').onchange=$('movieProfile').onchange=movieNote;
+ let movieProject,starting=false,job=null,pollTimer,cancelling,ignoredId;
+ const active=()=>['preparing','rendering','saving'].includes(job?.stage);
+ function movieResult(stage='',text=''){
+  $('movieResult').textContent=text;$('movieResult').dataset.stage=stage;
+  $('movieBadge').textContent=({done:'Saved',failed:'Check export',cancelled:'Cancelled'})[stage]||'';
+  $('retryMovieHere').hidden=!(film&&stage==='failed');
+ }
+ function showOutcome(){
+  if(!job?.id||job.projectId!==state.project?.id||active())return;
+  if(job.stage==='done')movieResult('done','Saved to Downloads → LightForge · '+job.name+' · '+sizeText(job.bytes));
+  else if(job.stage==='cancelled')movieResult('cancelled','Video export cancelled.');
+  else movieResult('failed',job.detail||'Video export stopped. Please try again.');
+ }
+ function movieControls(){
+  const running=active();
+  $('movieSetup').hidden=running;
+  $('movieProfile').disabled=$('movieHeight').disabled=$('movieFPS').disabled=$('movieView').disabled=starting;
+  $('wrapFile').disabled=$('clearWrap').disabled=wrapBusy||starting||locked();
+  $('saveMovie').disabled=$('retryMovieHere').disabled=running||starting||wrapBusy||!ready();
+  $('movieActivity').hidden=!running;
+  if(!running)return;
+  // Keep one cancel control accessible even after switching to another show.
+  const inline=state.view==='studio'&&$('movieTools').open&&!$('results').hidden;
+  const dock=$(inline?'movieDock':'movieShelf');
+  if($('movieActivity').parentElement!==dock)dock.append($('movieActivity'));
+  const fraction=Math.max(0,Math.min(1,Number(job.progress)||0));
+  const percent=Math.min(99,Math.floor(fraction*100))+'%';
+  const elapsed=Math.max(0,Math.floor((Date.now()-job.startedAt)/1000)||0);
+  const time=Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0');
+  const eta=elapsed>=10&&fraction>=.01&&job.stage==='rendering'?Math.ceil(elapsed*(1-fraction)/fraction/60):0;
+  const stopping=job.id===cancelling;
+  $('movieBadge').textContent=percent;
+  $('movieStage').textContent=stopping?'Cancelling video…':({preparing:'Preparing video',rendering:'Rendering video',saving:'Saving video'})[job.stage]+' · '+percent;
+  $('movieProgress').value=fraction;
+  $('movieClock').textContent=time+' elapsed'+(eta?' · about '+eta+' min left':'');
+  $('movieDetail').textContent=job.detail||'Working in the background. You can switch apps.';
+  $('cancelMovie').disabled=stopping;
+ }
+ function pollMovie(){
+  clearTimeout(pollTimer);
+  if(!film||document.hidden)return;
+  try{
+   const result=JSON.parse(film.status());
+   if(result.id&&result.id!==ignoredId){
+    const wasRunning=active();job=result;
+    if(!active()){
+     movieResult();showOutcome();
+     if(wasRunning)app.toast(job.stage==='done'?'Video saved to Downloads → LightForge.':job.detail||'Video export stopped.',job.stage==='failed');
+    }
+   }
+  }catch{if(active())job.detail='Checking the background export…';}
+  movieControls();
+  if(active())pollTimer=setTimeout(pollMovie,1000);
+ }
+ document.addEventListener('visibilitychange',pollMovie);
+ $('movieTools').addEventListener('toggle',movieControls);
+ action('cancelMovie',()=>{
+  if(!active()||cancelling===job.id)return;
+  film.cancel(job.id);cancelling=job.id;pollMovie();
  });
+ async function startMovie(options){
+  const {project,show,compiled,selection}=state,preview=app.vehiclePreview,file=wrapFile;
+  const current=()=>project===state.project&&show===state.show&&compiled===state.compiled&&selection===state.selection&&ready();
+  Object.assign(options,{stage:preview.stage,paint:preview.paint??null,zoom:preview.zoom||1});
+  if(options.view==='custom')options.camera={position:preview.camera.position.toArray(),
+   target:preview.controls.target.toArray(),cutaway:!!preview._cutaway,zoom:preview.camera.zoom||1};
+  movieResult('preparing','Saving your show for export…');
+  if(!await app.saveProject())throw Error('Save your project before rendering the video.');
+  let wrapId;
+  try{
+   if(file){
+    const token=film.beginWrap(file.size);
+    if(!token||token.startsWith('!'))throw Error(token?.slice(1)||'Could not prepare your wrap.');
+    options.wrapId=wrapId=token;
+    const chunk=192*1024;
+    for(let i=0;i<file.size;i+=chunk){
+     const bytes=new Uint8Array(await file.slice(i,i+chunk).arrayBuffer());
+     if(!current()||!film.appendWrap(wrapId,LightForgeMovie.base64(bytes)))throw Error('Could not copy your wrap. Please try again.');
+    }
+   }
+   if(!current()||document.hidden)throw Error('Return to your show to start the export.');
+   const id=film.start(project.id,compiled.sha256,JSON.stringify(options));
+   if(!id||id.startsWith('!'))throw Error(id?.slice(1)||'Could not start the background export.');
+   wrapId=null;cancelling=ignoredId=null;
+   job={id,projectId:project.id,stage:'preparing',startedAt:Date.now()};
+   movieResult();pollMovie();
+  }finally{if(wrapId)film.abandonWrap(wrapId);}
+ }
+ async function renderMovie(background){
+  if(!ready()||wrapBusy||starting||active())return;
+  if(job?.id)ignoredId=job.id;
+  job=null;starting=true;movieResult();movieControls();
+  try{
+   const options=movieOptions();
+   if(background)return await startMovie(options);
+   const result=await app.offlineTask('Rendering video','Checking video and audio support.',task=>LightForgeMovie.exportMovie({
+    ...task,...options,preview:app.vehiclePreview,show:state.show,project:state.project
+   }));
+   movieResult('done',result.name+' · '+result.width+' × '+result.height+' · '+sizeText(result.bytes));
+  }catch(error){
+   if(error.name==='AbortError')movieResult('cancelled','Video export cancelled.');
+   else movieResult('failed',error.message);
+  }finally{starting=false;}
+ }
+ action('saveMovie',()=>renderMovie(!!film));
+ action('retryMovieHere',()=>renderMovie(false));
  const instrumentNames={kick:'Kicks',snare:'Snares',hat:'Hi-hats',crash:'Crashes',fill:'Fills',lead:'Lead notes'};
  $('instrumentDetail').onchange=async()=>{
   try{await app.commitChannelSettings({instrumentDetail:$('instrumentDetail').checked});}
@@ -144,10 +252,9 @@
  }
  let evaluated=null;
  function refresh(){
-  if(movieProject!==state.show){movieProject=state.show;$('movieResult').textContent='';movieNote();}
-  $('saveMovie').disabled=wrapBusy||!ready();
-  $('wrapFile').disabled=$('clearWrap').disabled=wrapBusy||locked();
-  $('clearWrap').hidden=!wrapLoaded;
+  if(movieProject!==state.show){movieProject=state.show;movieResult();movieNote();showOutcome();}
+  movieControls();
+  $('clearWrap').hidden=!wrapFile;
   $('directorCamera').disabled=locked();
   instrumentStatus();
   sectionState();
@@ -156,5 +263,6 @@
   renderReport(evaluated?.report||state.show?.choreography?.takeSelection);
  }
  document.addEventListener('lightforge:changed',refresh);
+ pollMovie();
  refresh();
 })();

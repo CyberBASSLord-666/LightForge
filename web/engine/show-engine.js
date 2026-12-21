@@ -49,7 +49,14 @@
   const RAMP = new Set([3,4,5,6,7,8,9,10,11,12,13,14]);
   const RAMP_CODES = new Set([0,26,51,77,178,204,230,255]);
   const CLOSURES = [35,36,37,38,39,40,41,46];
-  const PALETTES = Object.freeze({aurora:[[0,220,255],[230,10,255],[0,255,150]],neon:[[25,150,255],[255,20,165],[110,255,40]],fire:[[255,55,10],[255,185,5],[255,10,75]],ice:[[65,225,255],[115,100,255],[195,255,255]],monochrome:[[255,255,255],[125,155,195],[220,240,255]]});
+  const PALETTES = Object.freeze({
+    aurora:[[0,220,255],[230,10,255],[0,255,150]],neon:[[25,150,255],[255,20,165],[110,255,40]],
+    fire:[[255,55,10],[255,185,5],[255,10,75]],ice:[[65,225,255],[115,100,255],[195,255,255]],
+    monochrome:[[255,255,255],[125,155,195],[220,240,255]],
+    // Continuous scale of increasing lightness. Reserve warm white for arrivals.
+    heat:[[8,6,62],[32,24,167],[98,28,222],[162,28,202],[218,33,134],
+      [249,64,60],[255,125,26],[255,190,66],[255,247,188]]
+  });
   const previewCache = new WeakMap();
   const clamp = (x,a=0,b=1) => Math.max(a,Math.min(b,x));
   const finite = x => typeof x === 'number' && Number.isFinite(x);
@@ -227,8 +234,9 @@
     return {stepMs:Number(input.stepMs)||20,sensitivity:number('sensitivity',.8,0,1),intensity:number('intensity',.85,0,1),
       musicCues:CUES.normalize(input.musicCues),vocalOffsetMs:number('vocalOffsetMs',0,-2000,2000),bassOffsetMs:number('bassOffsetMs',0,-2000,2000),movementDensity:number('movementDensity',.7,0,1),vocalFocus:number('vocalFocus',.85,0,1),bassFocus:number('bassFocus',.9,0,1),vocalRegions:normalizeVocalRegions(input.vocalRegions),downbeatAnchor:finite(input.downbeatAnchor)&&input.downbeatAnchor>=0?input.downbeatAnchor:null,meterOverride:[3,4].includes(input.meterOverride)?input.meterOverride:null,tempoScale:[.5,1,2].includes(input.tempoScale)?input.tempoScale:1,
       dance:['expressive','balanced','off'].includes(input.dance)?input.dance:'expressive',style:['festival','cinematic','pulse'].includes(input.style)?input.style:'festival',
-      seed:finite(input.seed)?input.seed>>>0:666,palette:PALETTES[input.palette]?input.palette:'aurora',
+      seed:finite(input.seed)?input.seed>>>0:666,palette:typeof input.palette==='string'&&Object.prototype.hasOwnProperty.call(PALETTES,input.palette)?input.palette:'aurora',
       beatDivision:['auto','quarter','eighth'].includes(input.beatDivision)?input.beatDivision:'auto',offsetMs:number('offsetMs',0,-2000,2000),semanticChoreography:input.semanticChoreography===true,motifEvolution:input.motifEvolution===true,vocalChoreography:input.vocalChoreography===true,
+      ...(input.mainBeamAccents===true?{mainBeamAccents:true}:{}),
       ...(input.instrumentDetail===true?{instrumentDetail:true}:{}),
       ...(input.applyLampTiming===true?{applyLampTiming:true}:{}),
       enabled:Object.assign({windows:true,mirrors:true,trunk:true,charge:true,interior:true},input.enabled||{}),optionalFog:false,
@@ -543,7 +551,7 @@
         legacyFallback();
       }
     }
-    if(!m.silent&&s.enabled.interior)measured(timing,'performance.vehicle_realization','interior-commands',()=>paintInterior(show,m,s,lighting.context));
+    if(!m.silent&&s.enabled.interior)measured(timing,'performance.vehicle_realization','interior-commands',()=>paintInterior(show,m,s,lighting.context,lighting.events));
     const adjustLamps=s.applyLampTiming&&s.vehicleTimingCalibration?.enabled;
     let compareTake;
     if(show.sections.some(section=>s.sectionOverrides[section.index]?.take!==undefined)){
@@ -598,7 +606,95 @@
     return show;
     }finally{if(planningToken!==undefined)timing?.end(planningToken,{scope:'show-input-and-strategy-planning'});}
   }
-  function paintInterior(show,m,s,ctx){
+  function paintBeatHeat(show,m,s,ctx,events){
+    const {frames,frameCount,stepMs}=show,step=stepMs/1000,shift=s.offsetMs/1000;
+    const frameAtTime=t=>Math.round((t+shift)/step);
+    // Use the same attack as the exterior when it found a nearby real onset.
+    // Capture these anchors before calibrated lamp pre-roll, on the music clock.
+    const anchors=new Map(),arrivals=[],accents=new Map();
+    for(const cue of events){
+      if(finite(cue.rhythmAnchorTime)&&(cue.mainAccent||!anchors.has(cue.rhythmAnchorTime)))
+        anchors.set(cue.rhythmAnchorTime,cue.a);
+      if(cue.kind==='musical impact'&&arrivals.at(-1)?.a!==cue.a)arrivals.push(cue);
+      if(cue.mainAccent)accents.set(cue.a,.38+.40*cue.strength);
+    }
+    const beatFrames=m.beats.map(t=>anchors.get(t)??frameAtTime(t));
+    const hits=s.instrumentDetail?m.hits:[];
+    const stops=PALETTES.heat;
+    const follow=(level,target,attack,release)=>level+(target-level)*Math.min(1,step/(target>level?attack:release));
+    const envelope=(lane,item,time)=>item.musicalCue?item.strength:ctx.roleEnvelope(lane,time,item.strength);
+    let beat=0,hit=0,arrival=0,period=60/m.bpm,decay=0,age=Infinity,beatLevel=0,direction=1;
+    let energy=0,voice=0,bass=0,pitch=0,pulse=0,kick=0,frontHit=0,impact=0;
+    const drumDecay=Math.exp(-step/.105),impactDecay=Math.exp(-step/.155);
+    for(let f=0;f<frameCount-1;f++){
+      const time=f*step-shift;
+      pulse*=decay;kick*=drumDecay;frontHit*=drumDecay;impact*=impactDecay;
+      // Each event stream advances once, even across silent gaps and offsets.
+      while(beat<beatFrames.length&&beatFrames[beat]<=f){
+        const i=beat++,t=m.beats[i];
+        if(beatFrames[i]!==f||!ctx.active(t))continue;
+        const {slot,bar}=ctx.beatInfo(i),scene=show.sections[ctx.sectionAt(t).index];
+        period=ctx.periodAt(i);
+        const attack=Math.max(ctx.energyAt(t),ctx.energyAt(t+step));
+        beatLevel=(.45+.4*attack+(slot===0?.15:0))*(.74+.26*m.beatConfidence);
+        direction=slot===0?0:(slot+bar+scene.variant)%2?1:-1;
+        age=0;pulse=beatLevel;
+        decay=Math.exp(-step/clamp(period*(scene.style==='cinematic'?.52:.33),.08,.35));
+      }
+      while(hit<hits.length&&frameAtTime(hits[hit].time)<=f){
+        const h=hits[hit++];
+        if(frameAtTime(h.time)!==f||h.confidence<.6||!ctx.active(h.time))continue;
+        const strength=h.strength*h.confidence;
+        if(h.kind==='kick')kick=Math.max(kick,strength);
+        else frontHit=Math.max(frontHit,strength*(h.kind==='hat'?.25:h.kind==='fill'?.5:.85));
+      }
+      impact=Math.max(impact,accents.get(f)||0);
+      while(arrival<arrivals.length&&arrivals[arrival].a<=f){
+        const cue=arrivals[arrival++];
+        if(cue.a===f)impact=.45+.55*cue.strength;
+      }
+      if(!ctx.active(time)){
+        energy=voice=bass=pitch=pulse=kick=frontHit=impact=beatLevel=0;age=Infinity;
+        continue;
+      }
+      const scene=show.sections[ctx.sectionAt(time).index],level=ctx.energyAt(time);
+      energy=follow(energy,level,.13,.24);
+      const vocal=s.vocalFocus&&ctx.vocalAt(time),note=s.bassFocus&&ctx.bassAt(time);
+      const uncertain=vocal?.evidenceMode==='separation-led';
+      voice=vocal?follow(voice,envelope(m.vocals,vocal,time)*s.vocalFocus*(uncertain?.62:1),.045,.13):0;
+      bass=note?follow(bass,envelope(m.bassAnalysis,note,time)*s.bassFocus,.035,.12):0;
+      const contour=m.vocals.pitchContour,ci=contour?Math.floor((time-(m.vocals.pitchOffset||0))/contour.step):-1;
+      const midi=vocal?.musicalCue?vocal.midi:vocal&&!uncertain&&m.vocals.sourceSeparated?
+        (contour?.confidence[ci]>=.45&&contour.midi[ci]>0?contour.midi[ci]:ctx.vocalNoteAt(time)?.midi):null;
+      pitch=follow(pitch,finite(midi)?clamp((midi-63)/18,-1,1):0,.10,.10);
+      // Recede briefly before a structural hit. The dash attacks on the beat,
+      // then a moving crest passes the front doors and reaches the rear doors.
+      const lead=arrival<arrivals.length?(arrivals[arrival].a-f)*step:Infinity;
+      const contrast=.28+.72*clamp(lead/Math.min(period*.65,.26));
+      const body=.76*energy+.24*scene.energy;
+      const gain=(.3+.7*scene.intensity)*contrast;
+      for(let zone=0;zone<6;zone++){
+        const rear=zone===1||zone===5,center=zone===0||zone===3;
+        const side=center?0:zone<3?1:-1;
+        const role=rear?bass:voice*(.87+.13*side*pitch);
+        const crest=(rear?.38:.18)-side*direction*.065;
+        const wave=center?0:clamp(1-Math.abs(age-crest)/.18);
+        const sweep=wave*wave*(3-2*wave)*beatLevel;
+        // A coincident kick, snare and beat share one peak. Extra evidence
+        // shapes the strip spatially without flattening it to clipped white.
+        const attack=center?pulse:Math.max(pulse*(rear?.67:.81),rear?kick:frontHit);
+        const heat=clamp(.035+.30*body+.15*role+.17*sweep+Math.max(.46*attack,.78*impact));
+        const power=clamp(.08+.54*body+.15*role+.24*sweep+Math.max(.47*attack,.8*impact));
+        const scale=gain*power*(zone===0?.26:1);
+        const x=heat*(stops.length-1),i=Math.min(Math.floor(x),stops.length-2),mix=x-i;
+        const start=f*CHANNELS+groups.interior[zone]-1;
+        for(let c=0;c<3;c++)frames[start+c]=Math.round((stops[i][c]*(1-mix)+stops[i+1][c]*mix)*scale);
+      }
+      age+=step/period;
+    }
+  }
+  function paintInterior(show,m,s,ctx,events){
+    if(s.palette==='heat')return paintBeatHeat(show,m,s,ctx,events);
     const {frames,frameCount,stepMs}=show,step=stepMs/1000,palette=PALETTES[s.palette],separatedVoice=m.vocals.sourceSeparated===true;
     // Compile beat anchors once onto the same nearest-frame command clock used
     // by exterior cues. Sampling unquantized time rounded RGB attacks upward,

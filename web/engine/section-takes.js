@@ -71,6 +71,19 @@
     (!cue.semanticTier||['micro','secondary'].includes(cue.semanticTier))&&
     (cue.kind==='offbeat detail'||cue.kind.startsWith('detected '));
   const beatCue=cue=>finite(cue.rhythmAnchorTime)||cue.kind==='musical impact'||cue.kind==='movement arrival';
+  // A voice or bass take can start one frame after the main lamps. Preserve
+  // the dashboard and display peak through its first release frame, easing
+  // the variation back in between hits. The doors keep the full arrangement.
+  function centerVariation(events,step){
+    const peaks=events.filter(c=>c.mainAccent||finite(c.rhythmAnchorTime)||c.kind==='musical impact');
+    let next=0;
+    return frame=>{
+      while(next<peaks.length&&peaks[next].a<frame)next++;
+      const distance=Math.min((peaks[next]?.a??Infinity)-frame,frame-(peaks[next-1]?.a??-Infinity));
+      const mix=Math.min(1,Math.max(0,(distance-1)*step/.12));
+      return mix*mix*(3-2*mix);
+    };
+  }
   const bilateral=id=>['left-'+id,'right-'+id];
   const pairs=['combined','front-turn','tail','repeater','rear-turn','inner'].map(bilateral);
   const zones=profile.outputs.filter(out=>out.kind==='rgb');
@@ -214,6 +227,7 @@
     }:undefined;
     const editable=id=>outputs.get(id)?.available===true&&!manual.has(id)&&s.outputEnabled[id]!==false;
     const safeZones=s.enabled.interior?zones.filter(o=>editable(o.id)):[];
+    const center=s.palette==='heat'&&safeZones.length?centerVariation(lighting.events,step):null;
     const recovery=Math.ceil(.08*rate-1e-8);
     const excluded=new Set(),added=[],baseMoves=show.movements.slice(),episodes=[];
     const limits=s.vehicleTimingCalibration?.enabled?s.vehicleTimingCalibration.outputs:{};
@@ -363,6 +377,7 @@
         const edge=Math.min(1,(f-a)/(.16*rate),(b-1-f)/(.16*rate));
         if(edge<=0)continue;
         const response=envelope[f-a],phase=2*Math.PI*beatAt(f*step-shift)/(variation===2?4:2);
+        const centerEdge=center?edge*center(f):edge;
         for(const zone of safeZones){
           const z=zones.indexOf(zone);
           let gain;
@@ -374,7 +389,8 @@
           }else gain=.78+.33*Math.cos(phase+(variation===1?1:-1)*z*Math.PI/3)+.17*response;
           const offset=f*200+zone.channels[0]-1;
           const peak=Math.max(show.frames[offset],show.frames[offset+1],show.frames[offset+2]);
-          const scale=Math.min(1+edge*(gain-1),255/Math.max(peak,1));
+          const weight=z===0||z===3?centerEdge:edge;
+          const scale=Math.min(1+weight*(gain-1),255/Math.max(peak,1));
           for(const ch of zone.channels)write(f,ch,Math.min(255,Math.round(show.frames[f*200+ch-1]*scale)));
         }
       }

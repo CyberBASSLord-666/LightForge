@@ -98,3 +98,38 @@ test('new-project recommended settings activate instrumental hierarchy and prese
   assert.equal(h.calls.length,1,'toggle reuses analyzed evidence rather than rerunning models');
  }finally{h.w.close();}
 });
+test('main beams and Beat heatmap preserve old choices, recompose offline and undo without analysis',async()=>{
+ const raw=fixture();
+ raw.onsets=[.5,1,1.68,2,2.5,3].flatMap(time=>['bass','mid','high'].map(band=>({time,band,strength:1})));
+ const h=harness({settings:{dance:'off',palette:'fire'},music:raw});
+ try{
+  const {state}=h.app,beam=h.d.getElementById('mainBeamAccents'),palette=h.d.getElementById('palette');
+  assert.equal(beam.checked,true);
+  assert.equal(palette.value,'heat');
+  await h.app.selectProject({id:'saved',duration:24,audioUrl:'song.wav',projectUrl:'project.json'});
+  assert.equal(beam.checked,false);
+  assert.equal(palette.value,'fire');
+  assert.equal(Object.hasOwn(state.settings,'mainBeamAccents'),false);
+  const before=state.compiled.sha256;
+  beam.checked=true;beam.onchange();
+  const waitForRender=async()=>{
+   const until=Date.now()+10000;
+   while(state.composing&&Date.now()<until)await new Promise(resolve=>setTimeout(resolve,25));
+   assert.equal(state.composing,false);
+   assert.equal(state.show.validation.valid,true);
+  };
+  await waitForRender();
+  assert.ok(state.show.lightEvents.some(cue=>cue.mainAccent));
+  const after=state.compiled.sha256;
+  assert.notEqual(after,before);
+  palette.value='heat';palette.onchange();await waitForRender();
+  assert.equal(state.show.settings.palette,'heat');
+  assert.equal(h.d.getElementById('heatLegend').hidden,false);
+  assert.notEqual(state.compiled.sha256,after);
+  assert.equal(state.needAnalysis,false);
+  assert.equal(h.calls.length,0);
+  await h.app.undo();assert.equal(state.compiled.sha256,after);
+  await h.app.undo();assert.equal(state.compiled.sha256,before);
+  assert.equal(beam.checked,false);assert.equal(palette.value,'fire');
+ }finally{h.w.close();}
+});

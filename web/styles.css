@@ -483,3 +483,12 @@ dialog h2 { font-weight:580; }
 dialog { max-height:calc(100vh - 32px); max-height:calc(100dvh - 32px); overflow-y:auto; overscroll-behavior:contain; overflow-wrap:anywhere; }
 .saved-show-copy:focus-visible,textarea:focus-visible { outline:2px solid var(--cyan); outline-offset:4px; border-radius:8px; }
 @media (max-height:540px) { .processing-dialog,.success-dialog { padding:20px; } .neural-orb { margin-top:0; margin-bottom:12px; } }
+
+.music-routing{margin:16px 0 20px;padding:0 14px 13px;background:#080f186b;border:1px solid #a5d9ed24;border-radius:16px}
+.music-routing .toggle{padding:14px 0;gap:12px;margin:0 0 12px;border-bottom:1px solid #a5d9ed1f}
+.music-routing .toggle small{font-size:12px;line-height:1.5;margin-top:5px}
+.music-routing label[for=palette]{display:block;font-size:13px;font-weight:650;margin:0 0 8px}
+.music-routing select{width:100%;max-width:100%;min-width:0;min-height:46px;font-size:14px}
+.music-routing .heat-gradient{height:6px;background:linear-gradient(90deg,#183dff,#9136ed 28%,#fb204c 53%,#ffa321 79%,#fff4cd);border-radius:6px}
+.music-routing .range-ends{margin:6px 0 8px;color:#bacbd9}
+.music-routing .field-note{margin:12px 0 0;font-size:12px;line-height:1.5}

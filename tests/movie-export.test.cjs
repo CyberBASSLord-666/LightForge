@@ -18,6 +18,19 @@ test('native movie dimensions and exact frame clock follow the imported music',(
  assert.match(movieName({name:'../my-track🎧'}),/^LightForge-my-track\.webm$/);
 });
 
+test('Efficient changes only the target bitrate, and both estimates include stereo audio',()=>{
+ const samples=10270720;
+ for(const [height,fps,master,efficient] of [[1080,30,20,10],[1080,60,30,15],[2160,30,55,26],[2160,60,82.5,39]]){
+  const standard=formatFor({height,fps},samples);
+  assert.deepEqual(standard,formatFor({height,fps,profile:'master'},samples));
+  const smaller=formatFor({height,fps,profile:'efficient'},samples);
+  assert.equal(standard.bitrate,master*1e6);assert.equal(smaller.bitrate,efficient*1e6);
+  for(const f of [standard,smaller])assert.equal(f.estimatedBytes,Math.ceil(samples/44100*(f.bitrate+320000)/8));
+  assert.deepEqual({...smaller,bitrate:standard.bitrate,profile:'master',estimatedBytes:standard.estimatedBytes},standard);
+ }
+ assert.throws(()=>formatFor({profile:'quick'},samples),/Efficient/);
+});
+
 test('WebM writer reserves a large segment, precise Opus delay and bounded offsets',()=>{
  assert.deepEqual([...sizeOf(126)],[254]);
  assert.deepEqual([...sizeOf(127)],[64,127]);
@@ -50,8 +63,10 @@ test('stereo resampling has no startup shift or seams between overlapping reads'
 });
 
 function harness(tweak={}){
- const h={times:[],data:[],saveCount:0,closed:0,aborted:0,finish:0,audioFrames:0,events:new Set(),samples:97874,...tweak};
- const document={hidden:false,addEventListener:(_,cb)=>h.events.add(cb),removeEventListener:(_,cb)=>h.events.delete(cb)};
+ const h={times:[],data:[],saveCount:0,closed:0,aborted:0,finish:0,audioFrames:0,events:new Set(),samples:97874,
+  videos:[],flushes:[],delay:0,encoded:0,...tweak};
+ const document={hidden:!!h.hidden,addEventListener:(_,cb)=>h.events.add(cb),removeEventListener:(_,cb)=>h.events.delete(cb)};
+ h.hide=()=>{document.hidden=true;for(const notify of h.events)notify();};
  const preview={startCapture:async({width,height,view})=>{
   h.view=view;
   return {draw(time){h.times.push(time);return {width,height:height-(h.downscale?1:0)};},close(){h.closed++;}};
@@ -60,7 +75,7 @@ function harness(tweak={}){
  const show={duration:h.samples/44100,validation:{valid:true}};
  const controller=new AbortController();
  const {signal}=controller;
- const makeChunk=(timestamp,type,duration)=>({type,timestamp,duration,byteLength:4,copyTo(bytes){bytes.set([8,9,10,11]);}});
+ const makeChunk=(timestamp,type,duration,size=4)=>({type,timestamp,duration,byteLength:size,copyTo(bytes){bytes.set([8,9,10,11]);}});
  class Encoder{
   static async isConfigSupported(){return {supported:!h.noCodec};}
   constructor(api){this.api=api;this.encodeQueueSize=0;}
@@ -74,7 +89,8 @@ function harness(tweak={}){
  }
  const context={
   document,location:new URL('https://appassets.androidplatform.net/index.html'),URL,Blob,TextEncoder,btoa,Uint8Array,
-  DOMException,performance,setTimeout,clearTimeout,
+  DOMException,performance,MessageChannel,setTimeout,clearTimeout,
+  AndroidFilmWorker:h.service?{cancelled:()=>!!h.stop}:undefined,
   AndroidMovie:{
    begin(name,expected){h.name=name;h.expected=expected;return 'token';},
    append(id,bytes){assert.equal(id,'token');h.data.push(Buffer.from(bytes,'base64'));return true;},
@@ -89,11 +105,32 @@ function harness(tweak={}){
   },
   AudioData:Input,VideoFrame:Input,
   VideoEncoder:class extends Encoder{
+   static async isConfigSupported(config){
+    if(config.hardwareAcceleration&&h.noHardware)return {supported:false};
+    return super.isConfigSupported();
+   }
+   configure(config){
+    h.videos.push(config);
+    if(config.hardwareAcceleration&&h.busy)queueMicrotask(()=>this.api.error(Error('Hardware busy')));
+    this.pending=[];
+    super.configure(config);
+   }
    encode(frame,{keyFrame}){
-    if(!h.drop||frame.timestamp>0)this.api.output(makeChunk(frame.timestamp,keyFrame?'key':'delta',frame.duration));
+    h.encoded++;
+    if(h.stall){this.encodeQueueSize=2;setImmediate(h.cancel);return;}
+    if(h.drop&&!frame.timestamp||h.lastMissing&&h.encoded===Math.ceil(h.samples*this.options.framerate/44100))return;
+    this.pending.push(makeChunk(frame.timestamp,keyFrame?'key':'delta',frame.duration,h.packetSize));
+    if(this.pending.length>h.delay)this.api.output(this.pending.shift());
+   }
+   flush(){
+    h.flushes.push(h.encoded);
+    if(h.busy&&this.options.hardwareAcceleration)return new Promise((_,reject)=>setImmediate(()=>reject(Error('Stale flush'))));
+    while(this.pending.length)this.api.output(this.pending.shift());
+    return Promise.resolve();
    }
   },
   AudioEncoder:class extends Encoder{
+   configure(config){h.audio=config;super.configure(config);}
    encode(input){
     this.frames=(this.frames||0)+input.numberOfFrames;
     this.packets=this.packets||0;
@@ -141,6 +178,54 @@ test('unsupported encoders and mismatched soundtracks leave the viewer untouched
  assert.equal(h.saveCount,0);assert.equal(h.closed,0);
  const changed=harness();changed.samples=88200;await assert.rejects(changed.run(),/matching durations/);
  assert.equal(changed.closed,0);
+});
+test('hardware negotiation falls back on an unsupported or busy encoder without changing quality',async()=>{
+ for(const opts of [{},{noHardware:true},{busy:true}]){
+  const h=harness({...opts,samples:44100});
+  const result=await h.run({profile:'efficient'});
+  const cfg=h.videos.at(-1);
+  assert.equal(h.videos.length,opts.busy?2:1);
+  assert.equal(cfg.hardwareAcceleration,opts.busy||opts.noHardware?undefined:'prefer-hardware');
+  assert.equal(cfg.latencyMode,'quality');assert.equal(cfg.bitrate,10000000);
+  assert.equal(h.audio.bitrate,320000);assert.equal(h.audio.opus.complexity,10);
+  assert.equal(result.frames,30);assert.equal(h.encoded,30);assert.equal(h.saveCount,1);
+  assert.equal(h.expected,h.module.formatFor({profile:'efficient'},h.samples).estimatedBytes);
+ }
+});
+test('delayed codecs produce identical clusters, bounded lookahead and a final frame check',async()=>{
+ const baseline=harness({samples:44100*4+1});
+ await baseline.run();
+ assert.deepEqual(baseline.flushes.filter(Boolean),[121]);
+ for(const delay of [3,30,65]){
+  const h=harness({delay,samples:baseline.samples});
+  await h.run();
+  assert.deepEqual(Buffer.concat(h.data),Buffer.concat(baseline.data));
+  assert.deepEqual(h.flushes.filter(Boolean),delay>30?[60,120,121]:[121]);
+ }
+ const missing=harness({delay:4,lastMissing:true});
+ await assert.rejects(missing.run(),/frames were lost/);
+ assert.equal(missing.aborted,1);assert.equal(missing.saveCount,0);
+});
+test('only service jobs can render hidden and use the larger bridge, with no change to the film',async()=>{
+ const setup={samples:44100,packetSize:11000};
+ const visible=harness(setup),worker=harness({...setup,service:true,hidden:true});
+ await visible.run();
+ await worker.run({onProgress:o=>assert.doesNotMatch(o.detail,/Keep LightForge open|Choose a folder/)});
+ assert.deepEqual(Buffer.concat(worker.data),Buffer.concat(visible.data));
+ assert.equal(Math.max(...visible.data.map(b=>b.length)),48*1024);
+ assert.equal(Math.max(...worker.data.map(b=>b.length)),192*1024);
+ assert.ok(worker.data.length<visible.data.length);
+ const page=harness();
+ await assert.rejects(page.run({background:true,onProgress:o=>{if(o.progress>0)page.hide();}}),/Keep LightForge open/);
+ assert.equal(page.aborted,1);assert.equal(page.events.size,0);assert.equal(page.closed,1);
+ const stopped=harness({service:true,hidden:true});
+ await assert.rejects(stopped.run({onProgress:o=>{if(o.progress>0)stopped.stop=true;}}),{name:'AbortError'});
+ assert.equal(stopped.aborted,1);assert.equal(stopped.saveCount,0);assert.equal(stopped.closed,1);
+});
+test('cancelling an encoder stuck at backpressure releases file, frame and codecs',async()=>{
+ const h=harness({stall:true});
+ await assert.rejects(h.run(),{name:'AbortError'});
+ assert.equal(h.aborted,1);assert.equal(h.closed,1);assert.equal(h.finish,2);assert.equal(h.events.size,0);
 });
 test('calibration ZIP uses a separate fixed name and writes in bounded chunks',async()=>{
  const h=harness(),bytes=new Uint8Array(130000);bytes.set([80,75,3,4]);
