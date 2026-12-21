@@ -372,6 +372,10 @@ public final class AnalysisService extends Service {
             try{if(ownerGame==null||!owns(id))throw new IOException("Native transcription is unavailable.");return ownerGame.append(id,token,chunk);}
             catch(Exception error){AppDiagnostics.record(AnalysisService.this,"native-game-append",error);return bridgeError(error);}
         }
+        @JavascriptInterface public String nativeGameAppendGroup(String id,String token,String chunk){
+            try{if(ownerGame==null||!owns(id))throw new IOException("Native transcription is unavailable.");return ownerGame.appendGroup(id,token,chunk);}
+            catch(Exception error){AppDiagnostics.record(AnalysisService.this,"native-game-append-group",error);return bridgeError(error);}
+        }
         @JavascriptInterface public String nativeGameRun(String id,String token){
             try{if(ownerGame==null||!owns(id))throw new IOException("Native transcription is unavailable.");return ownerGame.run(id,token);}
             catch(Exception error){AppDiagnostics.record(AnalysisService.this,"native-game-run",error);return bridgeError(error);}

@@ -11,6 +11,11 @@
  const percussionKinds=new Set(['kick','snare','clap','hat','crash','tom','fill']);
  const percussionType=kind=>'percussion_'+kind;
  const MAX_KICK_BASS_OFFSET=.06,MIX_ESTIMATE_SOURCE='mix-feature-estimate',MIX_ESTIMATE_SALIENCE_CAP=.41;
+ // Accompaniment contains more than one source. Keep automatic drums
+ // below primary even where they coincide with a bass note from that mix.
+ function cappedDrums(estimated,source){
+  return estimated&&(source===MIX_ESTIMATE_SOURCE||source==='accompaniment-transients-v1');
+ }
  function bassProvenance(music,item){
   const analysis=music?.bassAnalysis||{};
   // A vocal-separated accompaniment is still an instrument mixture. Isolation
@@ -32,7 +37,16 @@
   return analysis.events.filter(value=>validPercussionEvent(value,duration)).slice().sort((a,b)=>a.time-b.time||a.kind.localeCompare(b.kind)||(finite(a.duration)?a.duration:0)-(finite(b.duration)?b.duration:0)||scalar(a.confidence)-scalar(b.confidence)||scalar(a.strength)-scalar(b.strength)||String(a.id||'').localeCompare(String(b.id||'')));
  }
  function coincidentBass(kick,bassEvents){
-  const matching=bassEvents.filter(value=>kick.time>=value.event.time-MAX_KICK_BASS_OFFSET&&kick.time<=value.event.time+value.event.duration+MAX_KICK_BASS_OFFSET);
+  // Only notes whose lifetime could contain this hit can match. The prefix
+  // maximum retains held notes beneath shorter, overlapping notes.
+  let lo=0,hi=bassEvents.length;
+  while(lo<hi){const mid=(lo+hi)>>>1;if(bassEvents[mid].endBefore<kick.time)lo=mid+1;else hi=mid;}
+  const matching=[];
+  for(let i=lo;i<bassEvents.length;i++){
+   const value=bassEvents[i],note=value.event;
+   if(kick.time<note.time-MAX_KICK_BASS_OFFSET)break;
+   if(kick.time<=note.time+note.duration+MAX_KICK_BASS_OFFSET)matching.push(value);
+  }
   matching.sort((a,b)=>Math.abs(kick.time-a.event.time)-Math.abs(kick.time-b.event.time)||a.event.time-b.event.time||a.event.id.localeCompare(b.event.id));return matching[0]||null;
  }
  function locate(spans,time){let low=0,high=spans.length-1;while(low<=high){const mid=(low+high)>>1,s=spans[mid];if(time<s.start)high=mid-1;else if(time>=s.end)low=mid+1;else return mid;}return -1;}
@@ -75,12 +89,20 @@
   for(const phrase of bassAnalysis.phrases||[])if(validSpan(phrase,duration)){const provenance=bassProvenance(music,phrase);add('bass_phrase',phrase.start,phrase.end-phrase.start,'bass',{confidence:phrase.confidence,strength:phrase.strength,midi:phrase.midi,frequency:phrase.frequency,sourceSeparated:provenance.instrumentSeparated,instrumentSeparated:provenance.instrumentSeparated,inputStem:provenance.inputStem,inputStemSeparated:provenance.inputStemSeparated,estimated:phrase.estimated!==false});}
   const percussionAnalysis=music.percussionAnalysis,percussionEvents=[],kickBassPairs=[];
   for(const hit of orderedPercussionEvents(percussionAnalysis,duration)){
-   const provenance=percussionProvenance(percussionAnalysis,hit),estimated=hit.estimated!==false&&percussionAnalysis?.estimated!==false,cautiousMixEstimate=estimated&&provenance.analysisSource===MIX_ESTIMATE_SOURCE,event=add(percussionType(hit.kind),hit.time,finite(hit.duration)?hit.duration:0,'drums',{confidence:hit.confidence,strength:hit.strength,kind:hit.kind,estimated,manual:hit.manual===true?true:undefined,salienceCap:cautiousMixEstimate?MIX_ESTIMATE_SALIENCE_CAP:undefined,...provenance});
+   const provenance=percussionProvenance(percussionAnalysis,hit),estimated=hit.estimated!==false&&percussionAnalysis?.estimated!==false,cautiousMixEstimate=cappedDrums(estimated,provenance.analysisSource),event=add(percussionType(hit.kind),hit.time,finite(hit.duration)?hit.duration:0,'drums',{confidence:hit.confidence,strength:hit.strength,kind:hit.kind,estimated,manual:hit.manual===true?true:undefined,salienceCap:cautiousMixEstimate?MIX_ESTIMATE_SALIENCE_CAP:undefined,...provenance});
    if(event)percussionEvents.push({event,hit});
+  }
+  if(percussionEvents.length&&bassEvents.length){
+   bassEvents.sort((a,b)=>a.event.time-b.event.time);
+   let end=-Infinity;
+   for(const value of bassEvents){
+    const note=value.event;
+    value.endBefore=end=Math.max(end,note.time+note.duration+MAX_KICK_BASS_OFFSET);
+   }
   }
   for(const kick of percussionEvents){
    if(kick.hit.kind!=='kick')continue;const bass=coincidentBass(kick.event,bassEvents);if(!bass)continue;
-   const cautiousMixEstimate=kick.event.estimated===true&&kick.event.analysisSource===MIX_ESTIMATE_SOURCE,event=add('kick_bass_coincidence',kick.event.time,0,'drums',{confidence:Math.min(kick.event.confidence,bass.event.confidence),strength:Math.max(kick.event.intensity,bass.event.intensity),kind:'kick+bass',estimated:kick.event.estimated!==false||bass.event.estimated!==false,manual:kick.event.manual===true&&bass.event.manual===true?true:undefined,salienceCap:cautiousMixEstimate?MIX_ESTIMATE_SALIENCE_CAP:undefined});
+   const cautiousMixEstimate=cappedDrums(kick.event.estimated===true,kick.event.analysisSource),event=add('kick_bass_coincidence',kick.event.time,0,'drums',{confidence:Math.min(kick.event.confidence,bass.event.confidence),strength:Math.max(kick.event.intensity,bass.event.intensity),kind:'kick+bass',estimated:kick.event.estimated!==false||bass.event.estimated!==false,manual:kick.event.manual===true&&bass.event.manual===true?true:undefined,salienceCap:cautiousMixEstimate?MIX_ESTIMATE_SALIENCE_CAP:undefined});
    if(!event)continue;
    const pair={kickEventId:kick.event.id,bassEventId:bass.event.id,timingOffsetMs:round((kick.event.time-bass.event.time)*1000)};
    event.relationships.kickBass=pair;event.relationships.coincidentEventIds=[kick.event.id,bass.event.id];
@@ -88,10 +110,17 @@
    kick.event.relationships.coincidentEventIds.push(bass.event.id);bass.event.relationships.coincidentEventIds.push(kick.event.id);kickBassPairs.push(pair);
   }
   events.sort((a,b)=>a.time-b.time||b.salience-a.salience||a.type.localeCompare(b.type));
+  const inferredBackingKit=percussionAnalysis?.source==='accompaniment-transients-v1';
   for(let i=0;i<events.length;i++){
    const current=events[i],explicitIds=Array.isArray(current.relationships.coincidentEventIds)?current.relationships.coincidentEventIds:[],related=[];for(let j=i-1;j>=0&&current.time-events[j].time<=.055;j--)related.push(events[j]);for(let j=i+1;j<events.length&&events[j].time-current.time<=.055;j++)related.push(events[j]);
    const stems=new Set(related.filter(x=>x.source!==current.source).map(x=>x.source));
    if(current.relationships.kickBass)stems.add('bass');else if(Array.isArray(current.relationships.kickBassCoincidenceIds)&&current.relationships.kickBassCoincidenceIds.length)stems.add(current.source==='bass'?'drums':'bass');stems.delete(current.source);
+   // Keep timing links for inspection without counting multiple readings
+   // of the very same accompaniment as independent agreement.
+   if(inferredBackingKit){
+    stems.delete('drums');
+    if(current.source==='drums')stems.delete('bass');
+   }
    current.relationships.crossStemAgreement=clamp(stems.size/3);current.relationships.coincidentEventIds=Array.from(new Set([...explicitIds,...related.filter(x=>x.source!==current.source).map(x=>x.id)])).filter(id=>id!==current.id).slice(0,8);
    current.salience=Math.min(clamp(current.salience+.12*current.relationships.crossStemAgreement),finite(current.salienceCap)?current.salienceCap:1);current.tier=tier(current.salience);
   }

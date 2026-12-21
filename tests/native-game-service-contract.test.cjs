@@ -51,13 +51,13 @@ test('GAME task allocation respects the frozen WASM fence in both quality modes'
 });
 
 test('every GAME bridge operation checks renderer generation and task ownership',()=>{
- for(const name of ['Availability','Begin','BeginBatch','Append','Run','Status','Release']){
+ for(const name of ['Availability','Begin','BeginBatch','Append','AppendGroup','Run','Status','Release']){
   const start=service.indexOf('public String nativeGame'+name+'(');
   assert.ok(start>=0,name+' bridge method exists');
   const end=service.indexOf('@JavascriptInterface',start+1);
   const method=service.slice(start,end<0?undefined:end);
   assert.match(method,/ownerGame==null\|\|!owns\(id\)/,name+' checks current renderer owner');
-  const call=name==='Release'?'releaseIdle':name==='BeginBatch'?'beginBatch':name.toLowerCase();
+  const call=name==='Release'?'releaseIdle':name[0].toLowerCase()+name.slice(1);
   assert.ok(method.includes('ownerGame.'+call+'(id'),name+' forwards owner to task');
  }
  assert.match(service,/nativeGameBegin\(String id,long bytes,int language,long seed\)/,'unsigned JavaScript seed must fit Java long');

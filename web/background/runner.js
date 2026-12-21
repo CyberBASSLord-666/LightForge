@@ -128,6 +128,7 @@
   const bassAnalysis=music.bassAnalysis&&typeof music.bassAnalysis==='object'?{...music.bassAnalysis,phrases:normalizeSpanObjects(music.bassAnalysis.phrases,sourceDuration,duration)}:music.bassAnalysis;
   const percussionAnalysis=music.percussionAnalysis&&typeof music.percussionAnalysis==='object'?{...music.percussionAnalysis,events:normalizePointObjects(music.percussionAnalysis.events,sourceDuration,duration)}:music.percussionAnalysis;
   const normalized={...music,duration,sections:normalizeSections(music.sections,sourceDuration,duration),phrases:normalizeSpanObjects(music.phrases,sourceDuration,duration),beats:normalizeTimes(music.beats,sourceDuration,duration),downbeats:normalizeTimes(music.downbeats,sourceDuration,duration),beatDetails:normalizePointObjects(music.beatDetails,sourceDuration,duration),impacts:normalizePointObjects(music.impacts,sourceDuration,duration),onsets:normalizePointObjects(music.onsets,sourceDuration,duration),bassNotes:normalizeSpanObjects(music.bassNotes,sourceDuration,duration),vocals,bassAnalysis,percussionAnalysis};
+  if(music.leadAnalysis?.notes)normalized.leadAnalysis={...music.leadAnalysis,notes:normalizeSpanObjects(music.leadAnalysis.notes,sourceDuration,duration)};
   return Number(normalized.analysisVersion)===8?rebuildCanonicalContracts(normalized):normalized;
  }
 
@@ -165,7 +166,7 @@
    if(forceWasm&&!validAttempt)throw Error('The persisted native fallback lineage is invalid. Start a fresh analysis again.');
    const baseAnalysisOptions={projectId,analysisIdentity:request.analysisIdentity,analysisUrl:new URL(base+'analysis.wav',location.href).href,sensitivity:settings.sensitivity,
     bpmOverride:settings.bpmOverride||undefined,analysisQuality:settings.analysisQuality,
-    vocalSemanticEnrichment:settings.vocalSemanticEnrichment===true,recurrenceAnalysis:settings.recurrenceAnalysis===true};
+    vocalSemanticEnrichment:settings.vocalSemanticEnrichment===true,recurrenceAnalysis:settings.recurrenceAnalysis===true,...(settings.instrumentDetail===true?{instrumentDetail:true}:{})};
    for(const key of ['studioPcmSha256','studioRhythmSha256'])
     if(own(request,key)&&typeof request[key]==='string'&&/^[a-f0-9]{64}$/.test(request[key]))baseAnalysisOptions[key]=request[key];
    let expectedCacheIdentity=null;

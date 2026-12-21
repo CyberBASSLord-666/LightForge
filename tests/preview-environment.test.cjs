@@ -33,3 +33,36 @@ for(const [name,bytes] of [['truncated output',zlib.gzipSync(Buffer.alloc(4))],[
 }
 test('missing lighting fails without falling back to the blocking GPU convolution',async()=>{await assert.rejects(harness({ok:false}).loadStudioEnvironment(),/could not be read/);});
 test('unavailable or incorrectly sized atlas cannot be uploaded',()=>{const h=harness();for(const value of [null,new Uint16Array(2),new Uint8Array(6291456)])assert.throws(()=>h.createStudioEnvironmentTexture(value),/unavailable/);});
+
+test('Highland visibility fits every GLB component and rejects a changed vertex layout',()=>{
+ const src=name=>fs.readFileSync(path.join(root,'web/preview/src',name+'.js'),'utf8');
+ const model=fs.readFileSync(path.join(root,'web/preview/models/highland.glb'));
+ const glb=JSON.parse(model.toString('utf8',20,20+model.readUInt32LE(12)));
+ const hash=crypto.createHash('sha256').update(model).digest('hex');
+ for(const name of ['occlusion-data','ground-contact'])assert.ok(src(name).includes(hash+'  highland.glb'));
+ const context={atob,Uint8Array,BufferAttribute:class{
+  constructor(array,size,normalized){Object.assign(this,{array,size,normalized});}
+ }};
+ const code=(src('occlusion-data')+'\n'+src('baked-occlusion')).replace(/^import .*;$/gm,'').replace(/^export /gm,'');
+ vm.runInNewContext(code+'\nthis.apply=applyBakedOcclusion;',context);
+ const meshes=glb.nodes.filter(node=>node.mesh!=null).map(node=>{
+  const {POSITION}=glb.meshes[node.mesh].primitives[0].attributes;
+  const count=glb.accessors[POSITION].count;
+  return {isMesh:true,userData:node.extras,geometry:{attributes:{position:{count}},setAttribute(k,v){this.attributes[k]=v;}}};
+ });
+ const scene={traverse:fn=>meshes.forEach(fn)};
+ context.apply(scene);
+ let total=0,dark=0;
+ for(const {geometry:{attributes:{position,cavity}},userData} of meshes){
+  assert.equal(cavity.array.length,position.count);assert.equal(cavity.size,1);assert.equal(cavity.normalized,true);
+  assert.ok(cavity.array.every(v=>v%17===0));
+  if([5,7,8].includes(userData.sourceMesh))assert.ok(cavity.array.every(v=>v===0),'Transparent lenses must not darken');
+  total+=position.count;
+  if(cavity.array.some(v=>v>0))dark++;
+ }
+ assert.equal(total,158250);assert.ok(dark>0);
+ meshes.reverse();
+ assert.throws(()=>context.apply(scene),/geometry do not match/);
+ meshes.reverse()[0].geometry.attributes.position.count++;
+ assert.throws(()=>context.apply(scene),/geometry do not match/);
+});

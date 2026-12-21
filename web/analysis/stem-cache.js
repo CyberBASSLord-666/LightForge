@@ -128,7 +128,12 @@ class DownsampleWriter{
 }
 // Bounded reusable encoding storage; writes complete before the next refill.
 class FloatWriter{
- constructor(stream,digest=new Sha256(),telemetry=null){this.stream=stream;this.digest=digest;this.telemetry=telemetry;this.bytes=new Uint8Array(65536);this.view=new DataView(this.bytes.buffer);this.floats=new Float32Array(this.bytes.buffer);}
+ constructor(stream,digest=new Sha256(),telemetry=null,accelerate=false){
+  this.stream=stream;this.digest=digest;this.telemetry=telemetry;
+  // Amortize OPFS calls when Android has admitted the high-memory tier.
+  this.bytes=new Uint8Array(accelerate===true?262144:65536);
+  this.view=new DataView(this.bytes.buffer);this.floats=new Float32Array(this.bytes.buffer);
+ }
  async push(pcm){
   for(let start=0;start<pcm.length;start+=this.bytes.length/4){
    const count=Math.min(this.bytes.length/4,pcm.length-start);
@@ -145,7 +150,7 @@ class FloatWriter{
   }
  }
 }
-async function create(key,sampleCount,config,sourceId='',telemetry=null){
+async function create(key,sampleCount,config,sourceId='',telemetry=null,accelerate=false){
  if(!validKey(key)||!Number.isSafeInteger(sampleCount)||sampleCount<44100||sampleCount>44100*14400+3)throw Error('Invalid separated-audio cache request.');
  const expected=Math.ceil(sampleCount/2),needed=132+expected*8+sampleCount*4;
  await prune(key,needed);const space=await navigator.storage.estimate().catch(()=>({}));if(space.quota&&space.quota-(space.usage||0)<needed+16*1024*1024)throw Error('Free some device storage before analyzing this song. Its separated audio needs temporary space.');
@@ -158,7 +163,7 @@ async function create(key,sampleCount,config,sourceId='',telemetry=null){
   for(const name of ['vocals','accompaniment']){const stream=await(await dir.getFileHandle(name+'.wav',{create:true})).createWritable(),digest=new Sha256(),initial=header(expected);await stream.write(initial);digest.update(initial);digests[name]=digest;writers[name]=new DownsampleWriter(stream,config.resampleHalfFIR,sampleCount,digest,telemetry);}
   full=await(await dir.getFileHandle('voice-full.wav',{create:true})).createWritable();fullDigest=new Sha256();const fullHeader=header(sampleCount,44100);await full.write(fullHeader);fullDigest.update(fullHeader);
  }catch(e){for(const writer of Object.values(writers))await writer.stream.abort().catch(()=>{});if(full)await full.abort().catch(()=>{});await discard(key);throw e;}
- const fullWriter=new FloatWriter(full,fullDigest,telemetry);let finished=false;
+ const fullWriter=new FloatWriter(full,fullDigest,telemetry,accelerate);let finished=false;
  return {key,async append(chunk){if(finished)throw Error('Analysis audio is already complete.');if(chunk.sampleRate!==44100)throw Error('Separated audio has an unsupported sample rate.');if(!(chunk.vocals instanceof Float32Array)||!(chunk.accompaniment instanceof Float32Array)||chunk.vocals.length!==chunk.accompaniment.length)throw Error('Separated audio layers must have matching sample counts.');
   // Independent OPFS handles. Drain all writes before reusing buffers,
   // aborting the transaction, or publishing a completion marker.

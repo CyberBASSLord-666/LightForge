@@ -11,4 +11,8 @@
 
 LightForge changes: independent connected geometry components separated for lighting and articulation; axes baked to meters with 4.72 m body length, driver side negative X, up positive Y, and front negative Z. Original geometry detail, normals, UV coordinates and embedded textures retained. Runtime materials, light bindings and animation are configured by LightForge.
 
+At runtime LightForge changes the paint, glass and interior shading and recesses the hidden hood liner to avoid surface overlap. The cabin cutaway also hides roof trim, visors and the mirror assembly and widens five illuminated strips for visibility. These effects leave the stored model and its textures unchanged.
+
+LightForge also derives the vehicle and ground visibility maps from the credited model. The preview adds procedural lamp optics, wheel hardware, upholstery, paint and glass finishes at runtime. The original model file in this directory is unchanged by these additions.
+
 The asset depicts the facelift/Highland generation; it is an artistic visualization and is not a Tesla-certified dimensional or mechanical model. Attribution does not imply endorsement by Tesla, the original artist, or the publisher.

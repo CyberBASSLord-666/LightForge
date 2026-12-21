@@ -41,6 +41,8 @@ final class NativeGameTask implements AutoCloseable {
     private static final String JSON_PAIR=JSON_PASSAGE+JSON_SPACE+","+JSON_SPACE+JSON_PASSAGE;
     private static final Pattern BATCH_JSON=Pattern.compile(JSON_SPACE+"\\["+JSON_SPACE+JSON_PAIR+"(?:"+JSON_SPACE+","+JSON_SPACE+JSON_PAIR+")?"+JSON_SPACE+"\\]"+JSON_SPACE);
     private static final int MAX_CHUNK=64*1024;
+    // Four Float32- and Base64-aligned transfers in one WebView call.
+    private static final int MAX_PCM_GROUP=4*65532;
     private static final String UUID_PATTERN="[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
     // Shared with service admission. Only process death can prove that unknown
     // native handles no longer overlap a replacement native or WASM analysis.
@@ -105,7 +107,7 @@ final class NativeGameTask implements AutoCloseable {
             .put("batchProtocol",BATCH_PROTOCOL).put("maxBatchPassages",MAX_BATCH_PASSAGES).put("maxBatchInputBytes",MAX_BATCH_INPUT_BYTES);
         quadAdvertised=available&&NativeGame.deviceThreads(context)==8;
         if(quadAdvertised)result.put("quadProtocol",QUAD_PROTOCOL).put("maxQuadPassages",MAX_QUAD_PASSAGES)
-                .put("maxQuadInputBytes",MAX_QUAD_INPUT_BYTES);
+                .put("maxQuadInputBytes",MAX_QUAD_INPUT_BYTES).put("maxPcmGroupBytes",MAX_PCM_GROUP);
         if(!available)result.put("reason","previous-native-crash").put("message","Compatibility processing enabled after a native crash. The same singing model is used; analysis may take longer.");
         return result.toString();
     }
@@ -171,11 +173,22 @@ final class NativeGameTask implements AutoCloseable {
 
     synchronized String append(String owner,String current,String encoded)throws Exception {
         owns(owner);
+        return appendBytes(owner,current,encoded,MAX_CHUNK);
+    }
+
+    synchronized String appendGroup(String owner,String current,String encoded)throws Exception {
+        owns(owner);
+        if(!quadAdvertised)throw new IOException("Grouped singing input is unavailable.");
+        return appendBytes(owner,current,encoded,MAX_PCM_GROUP);
+    }
+
+    private String appendBytes(String owner,String current,String encoded,int limit)throws Exception {
         if(!same(current)||!"uploading".equals(state))throw new IOException("The native singing passage is no longer accepting input.");
-        if(encoded==null||encoded.length()>((MAX_CHUNK+2)/3)*4+8)throw new IOException("The native singing input chunk is too large.");
+        if(encoded==null||encoded.length()>((limit+2)/3)*4+8)throw new IOException("The native singing input chunk is too large.");
         byte[] bytes;
         try{bytes=Base64.decode(encoded,Base64.DEFAULT);}catch(IllegalArgumentException error){throw new IOException("The native singing input chunk is invalid.",error);}
-        if(bytes.length<1||bytes.length>MAX_CHUNK||received+bytes.length>expectedBytes)throw new IOException("The native singing input size is invalid.");
+        if(bytes.length<1||bytes.length>limit||received+bytes.length>expectedBytes||
+                (limit==MAX_PCM_GROUP&&bytes.length%4!=0))throw new IOException("The native singing input size is invalid.");
         if(inputStream==null)throw new IOException("The native singing input stream is unavailable.");
         inputStream.write(bytes);received+=bytes.length;
         return status(owner,current);

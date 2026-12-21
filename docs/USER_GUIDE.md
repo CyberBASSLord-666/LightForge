@@ -64,6 +64,51 @@ interior palettes, voice/bass emphasis and individual section edits. The export
 frame interval is 15 or 20 ms. Finer command placement does not imply equally
 accurate music detection or faster physical movement.
 
+## Compare arrangements
+
+After the first show is ready, tap **Find best take**. LightForge uses the saved song analysis to compare the current arrangement with up to three alternatives. It checks the finished frames for timing, contrast, pacing and musical coverage. A take that loses protected cues or changes a manual track cannot win. **How the takes compared** explains the choice. Scores are a listening aid. You decide which sounds and looks right.
+
+Use **A** and **B** to compare at the same playback position. Undo restores the previous arrangement. If the current take wins, there is nothing to undo. If the project came from an older engine and its exact frames cannot be regenerated, duplicate it and recreate the copy first.
+
+## Time remaining in Studio
+
+Keep **Studio** selected for full processing. While separation or vocal analysis is running, a time range appears once several newly computed passages establish the pace on your device. This estimate covers the current stage. Cached results and stale timing are excluded.
+
+Compatible, verified native separation windows produced by this version can be used again after an update. The track, model and runtime identity, processing settings and stored bytes must still match. Old or damaged entries can require a fresh pass. Leave the analysis cache enabled when retrying a song.
+
+## Redo one section
+
+Choose a section in **Edit show**. Pick another pattern, more drama, a stronger voice or bass focus, more movement or a calmer passage. Try **Take 1**, **Take 2** or **Take 3**, then play the loop and switch between A and B. LightForge checks every frame outside the section before applying the edit.
+
+Unlock a locked motif first. Voice and bass need detected attacks. Moving parts need time to complete the move and return. When a version would touch a protected edit or has no room to make a change, choose another direction. Clearing a take keeps your other section settings.
+
+## Film a preview
+
+In **Lighting and display**, try **Rainy street**, **Garage** or **Photo bay**. **Director camera** uses the song and active lights to choose angles. **Load wrap** accepts a local PNG, JPEG or WebP up to 16 MB. Use a wide 2-to-1 side graphic with transparent areas. Clear it when finished. This temporary design can appear in the movie and stays out of the vehicle files.
+
+Open **Export a video**, choose the Director or current view, 1080p or 4K UHD, and 30 or 60 frames per second. Tap **Render video**. Keep the app visible and leave space for both staging and the saved file. The app renders each scheduled frame from the show clock. Rendering can take longer than the song. Unsupported codecs, frame sizes or insufficient resources can stop export. Choose another setting to try again.
+
+The movie is a WebM with VP9 video and a stereo Opus copy of the mix. For the car, use the regular USB export with the original prepared WAV. If saving to a folder fails during copying, remove any incomplete destination file before retrying.
+
+## Follow drums and melody
+
+**Follow drums and melody** is enabled for new songs. On a saved project, enable it under **What leads the show?** and follow the prompt if the song needs another analysis. The app reads the separated backing track for kicks, snares, hi-hats, crashes, fills and a dominant melodic line. The counts show how many estimates became accents after reserving space for existing cues.
+
+Overlapping instruments and distortion can confuse the detector. The feature estimates timing and pitch from the backing track. It cannot identify every instrument or provide isolated drum and lead recordings. Turn it off to restore the arrangement without these extra accents.
+
+## Measure the car
+
+**Match timing to my car** is optional. Start with one lamp. The app never connects to the vehicle.
+
+1. Pick an output and save its short test show. Unzip the **LightShow** folder to a separate prepared USB drive. Keep the test pair together.
+2. Follow the [Tesla Light Show instructions](https://github.com/teslamotors/light-show). Park outdoors with clear space, unplug charging equipment and keep everyone clear of moving parts. For motion tests, check the start position shown in the app. Do not run a test if the path is obstructed.
+3. Film at normal speed with sound. Start before the three tones, hold the camera still and lock exposure if possible. Include the entire test through the final resting position. Stay clear of the beam. A single short, locally stored clip works best.
+4. Choose the recording, pause and tap the area to measure. Use the box and arrows to cover the lamp or moving edge. If the device cannot read its audio, enter the video time of the first tone only if you know it precisely.
+5. Tap **Measure timing**. Compare a second recording before accepting. Sound propagation, camera synchronization, exposure and frame rate affect these estimates. Reject anything inconsistent. **Use in this show** applies the result and Undo reverses the edit.
+6. Repeat for other outputs. **Save on device** keeps a local timing profile for reuse. **Use saved timing** replaces that project's timing. **Reset this show** removes the active corrections. **Forget saved timing** removes the separate device copy. The app does not save your recording in the project.
+
+LightForge measures repeated lamp on and off delays and, on ramp-capable channels, shows the observed 10–90% fade duration. It advances eligible automatic lamp cues by the measured on delay rounded to whole frames, up to 350 ms, keeping the programmed fade and hold lengths intact. A protected edit, a boundary or a short gap can prevent an advance. Movement planning uses opening and closing estimates and can extend the built-in travel allowances. The preview and estimates cannot certify actual vehicle response.
+
 ## Musical expression
 
 **Follow musical expression** is recommended for new shows. It gives detected
@@ -90,6 +135,11 @@ and platform time limits can interrupt a job; no unlimited execution is promised
 completed checkpoints. Matching work can be reused; a damaged or interrupted
 passage is recomputed. The last saved show remains available after cancellation
 or failure. Import/export document pickers still require returning to the app.
+
+**Retrying vocal analysis** means LightForge is switching to its offline
+fallback for singing. During the same run it checks the separated audio and
+reuses it when possible. Leave the analysis running. A damaged file or an
+interrupted process can require separation to run again.
 
 ## Review and correct synchronization
 
@@ -134,11 +184,39 @@ prepare, travel and return; the editor/compiler checks prerequisites and command
 budgets. Mirror Dance is unavailable. A Dance command does not expose control of
 each physical stroke's cadence.
 
-The preview visualizes the compiled sequence and estimated movement state on the
-Highland Model 3 model. Camera, stage and preview-quality choices do not change
-exported commands. Model geometry, lamp glow and travel envelopes are not physical
-vehicle calibration. Inspect the actual vehicle in safe conditions before relying
-on its behavior; do not operate a light show while driving.
+### Inspect the 3D preview
+
+Tap **Front**, **Rear** or **Driver** to check the exterior lamps. **Cabin**
+cuts away the roof so you can see the six interior lighting zones. **Orbit**
+rotates with the show, so seeking back returns to the same angle. With reduced
+motion enabled the camera stays still. Drag the car to check a particular angle.
+
+Tap **Close-up** in the preview to inspect either headlight, taillight or
+lower rear lamp cluster, the front wheel or the charge port. Pause and drag
+the timeline to check individual flashes. With the trunk up, use the lower
+rear views to distinguish the red, amber and white lamps. Choose **Full car**
+or tap **Front** to pull back.
+
+Open **Lighting and display**. Use **Studio** to see body details, **Night**
+to check where light falls on the ground, or **Gallery** to see the car in a
+window-lit room with a polished floor. Look for the headlight beams in Night
+and Gallery. Choose a **Preview paint** swatch to see Graphite, Pearl white,
+Black, Deep blue, Crimson or Copper. LightForge remembers the lighting and
+finish on this device.
+
+Some shadows are traced from the model in advance. The viewer combines
+them with live reflections and simulated lamp brightness. The preview runs
+offline. These display settings leave your show and exported files unchanged.
+
+Leave **Render quality** on **Auto** to adapt to playback performance. For a
+closer look, select **High**. Try **Balanced** if playback stutters or **Battery**
+to reduce rendering work. All three levels keep lamp glow and edge smoothing.
+Changing the camera, lighting, paint or quality leaves the exported commands
+untouched.
+
+The preview uses the compiled sequence. Geometry, brightness, reflections and
+motor travel are estimates. Check the actual car in safe conditions before
+relying on its behavior. Never operate a light show while driving.
 
 ## Projects, backup and cache
 
@@ -168,6 +246,12 @@ only copy of the saved show.
 Select **Export** beside the player or **Export USB-ready show** in the editor and choose a location in Android's Save dialog.
 The exporter validates FSEQ bytes against the soundtrack, checks movement budgets,
 and verifies ZIP-entry sizes and CRCs before presenting the completed archive.
+
+Wait for confirmation after **Checking the saved ZIP**. LightForge reopens the
+copy and checks it against the prepared archive. If the location blocks
+verification or a save stops early, tap **Save prepared ZIP** and choose a new
+file in **Downloads**. Use the confirmed copy for your car. The earlier
+destination may still contain an incomplete file.
 
 | Path in the exported ZIP | Purpose |
 | --- | --- |

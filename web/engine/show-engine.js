@@ -20,6 +20,7 @@
   const PROFILE = root.VehicleProfile || (typeof require === 'function' ? require('./vehicle-profile.js') : null);
   const LIGHTS = root.LightPlanner || (typeof require === 'function' ? require('./light-planner.js') : null);
   const MOVEMENT = root.MovementPlanner || (typeof require === 'function' ? require('./movement-planner.js') : null);
+  const SECTION_TAKES = root.SectionTakes || (typeof require === 'function' ? require('./section-takes.js') : null);
   const CHANNELS = 200;
   const FRAME_INTERVALS = Object.freeze([15,20]);
   const COMMAND = Object.freeze({Idle: 0, Open: 63, Dance: 127, Close: 191, Stop: 255});
@@ -98,7 +99,21 @@
     const vocals={available:voice.available===true,presence:['detected','not_detected','uncertain'].includes(voice.presence)?voice.presence:'uncertain',method:String(voice.method||'unavailable').slice(0,200),model:voice.model||null,source:separatedVoice?'separated-vocals':'mixture-estimate',sourceSeparated:separatedVoice,lyricsAligned:false,confidence:clamp(finite(voice.confidence)?voice.confidence:0,0,1),phrases:vocalPhrases,notes:separatedVoice?roleEvents(voice.notes).filter(x=>finite(x.midi)&&x.end-x.start>=.10).map(x=>({...x,type:x.end-x.start>=.35?'held-note':'note',estimated:true})):[],accents:Array.from(voice.accents||[]).filter(x=>x&&finite(x.time)&&x.time>=0&&x.time<duration&&finite(x.confidence)&&finite(x.strength)).map(x=>({time:x.time,confidence:clamp(x.confidence,0,1),strength:clamp(x.strength,0,1),estimated:true,source:separatedVoice&&x.source==='separated-vocals'?'separated-vocals':'mixture-estimate',kind:['entrance','syllabic-accent'].includes(x.kind)?x.kind:'contour'})).sort((a,b)=>a.time-b.time),pitchContour:separatedVoice?{step:contourStep,midi:Array.from(contour.midi||[]).slice(0,Math.ceil(duration/contourStep)+1).map(x=>finite(x)?clamp(x,0,127):0),confidence:envelope(contour.confidence,contourStep)}:null,envelope:envelope(voice.envelope,vocalStep),envelopeStep:vocalStep,timing:voice.timing||{}};
     const bass=music.bassAnalysis&&typeof music.bassAnalysis==='object'?music.bassAnalysis:{},bassStep=finite(bass.envelopeStep)&&bass.envelopeStep>=.005?bass.envelopeStep:.02;
     const bassNotes=roleEvents(music.bassNotes).filter(x=>finite(x.midi)||finite(x.frequency)&&x.frequency>0),bassAnalysis={method:String(bass.method||'unavailable').slice(0,200),source:String(bass.source||'mixture-estimate').slice(0,100),confidence:clamp(finite(bass.confidence)?bass.confidence:0,0,1),phrases:roleEvents(bass.phrases),envelope:envelope(bass.envelope,bassStep),envelopeStep:bassStep};
-    return {duration,bpm,beats,downbeats,groove,vocals,bassNotes,bassAnalysis,onsets,waveform,sections,silent,beatConfidence:confidence,meter,meterConfidence:clamp(music.meterConfidence||0,0,1),phrases,impacts,activityRanges:ranges,energy,energyStep,beatDetails,analysisVersion:Number(music.analysisVersion)||1,timing:music.timing||{}};
+    // A legacy original-mix estimate must never silently gain authority to
+    // drive the new instrument lanes. Accept only this worker's evidence.
+    const kit=music.percussionAnalysis,melody=music.leadAnalysis;
+    const fromBacking=(row,source)=>row?.source===source&&row.schemaVersion===1&&row.estimated===true&&
+      row.inputStem==='accompaniment'&&row.inputStemSeparated===true&&row.instrumentSeparated===false&&row.sourceSeparated===false;
+    const hits=fromBacking(kit,'accompaniment-transients-v1')&&Array.isArray(kit.events)&&kit.events.length<=8192?
+      kit.events.filter(x=>x?.estimated===true&&finite(x.time)&&x.time>=0&&x.time<duration&&
+        ['kick','snare','hat','crash','fill'].includes(x.kind)&&finite(x.confidence)&&x.confidence>=0&&x.confidence<=1&&
+        finite(x.strength)&&x.strength>=0&&x.strength<=1).map(x=>({kind:x.kind,time:x.time,
+         duration:finite(x.duration)?clamp(x.duration,0,Math.min(.75,duration-x.time)):0,
+         confidence:x.confidence,strength:x.strength})).sort((a,b)=>a.time-b.time):[];
+    const melodyNotes=fromBacking(melody,'accompaniment-melody-v1')&&Array.isArray(melody.notes)&&melody.notes.length<=4096?
+      roleEvents(melody.notes.filter(n=>n?.estimated===true&&finite(n.midi)&&n.midi>=45&&n.midi<=100&&
+       finite(n.strength)&&n.strength>=0&&n.strength<=1&&n.confidence>=0&&n.confidence<=1)):[];
+    return {duration,bpm,beats,downbeats,groove,vocals,bassNotes,bassAnalysis,hits,melodyNotes,onsets,waveform,sections,silent,beatConfidence:confidence,meter,meterConfidence:clamp(music.meterConfidence||0,0,1),phrases,impacts,activityRanges:ranges,energy,energyStep,beatDetails,analysisVersion:Number(music.analysisVersion)||1,timing:music.timing||{}};
   }
   const SALIENCE_TIERS=new Set(['micro','secondary','primary','phrase','structural','climax']);
   function semanticTimelineFingerprint(timeline){
@@ -134,9 +149,20 @@
   }
   function nearestSalienceEvent(events,time,role,windowSeconds){
     if(!finite(time))return null;
+    // The timeline validator guarantees chronological order. Compare deltas
+    // directly so rounding time - radius cannot drop an event on the edge.
+    const radius=windowSeconds+1e-9;
+    let lo=0,hi=events.length;
+    while(lo<hi){
+      const mid=lo+Math.floor((hi-lo)/2);
+      if(time-events[mid].time>radius)lo=mid+1;else hi=mid;
+    }
     const preferred=role==='vocals'?'vocals':role==='bass'?'bass':null;let best=null;
-    for(const event of events){
-      const distance=Math.abs(event.time-time);if(distance>windowSeconds+1e-9||preferred&&event.source!==preferred)continue;
+    for(let i=lo;i<events.length;i++){
+      const event=events[i],delta=event.time-time;
+      if(delta>radius)break;
+      if(preferred&&event.source!==preferred)continue;
+      const distance=Math.abs(delta);
       const candidate={event,distance,preferred:preferred&&event.source===preferred?0:1};
       if(!best||candidate.distance<best.distance-1e-9||Math.abs(candidate.distance-best.distance)<=1e-9&&(candidate.preferred<best.preferred||candidate.preferred===best.preferred&&(candidate.event.score>best.event.score+1e-9||Math.abs(candidate.event.score-best.event.score)<=1e-9&&(candidate.event.time<best.event.time-1e-9||Math.abs(candidate.event.time-best.event.time)<=1e-9&&candidate.event.id<best.event.id))))best=candidate;
     }
@@ -194,15 +220,21 @@
     input=input||{};
     if(input.stepMs!==undefined&&!FRAME_INTERVALS.includes(Number(input.stepMs)))throw new Error('Choose a 20 ms recommended frame interval or 15 ms precision mode.');
     const number=(key,def,min,max)=>clamp(finite(input[key])?input[key]:def,min,max);
+    const calibration=input.vehicleTimingCalibration===undefined?undefined:PROFILE.normalizePerceptualCalibration(input.vehicleTimingCalibration);
+    if(input.applyLampTiming===true&&calibration?.enabled&&PROFILE.outputs.some(o=>o.kind==='light'&&
+      o.available!==false&&input.outputEnabled?.[o.id]!==false&&calibration.outputs[o.id]?.activationLatencyMs>350))
+      throw new Error('Lamp activation delay must be 350 ms or less. Check the measurement before applying it.');
     return {stepMs:Number(input.stepMs)||20,sensitivity:number('sensitivity',.8,0,1),intensity:number('intensity',.85,0,1),
       musicCues:CUES.normalize(input.musicCues),vocalOffsetMs:number('vocalOffsetMs',0,-2000,2000),bassOffsetMs:number('bassOffsetMs',0,-2000,2000),movementDensity:number('movementDensity',.7,0,1),vocalFocus:number('vocalFocus',.85,0,1),bassFocus:number('bassFocus',.9,0,1),vocalRegions:normalizeVocalRegions(input.vocalRegions),downbeatAnchor:finite(input.downbeatAnchor)&&input.downbeatAnchor>=0?input.downbeatAnchor:null,meterOverride:[3,4].includes(input.meterOverride)?input.meterOverride:null,tempoScale:[.5,1,2].includes(input.tempoScale)?input.tempoScale:1,
       dance:['expressive','balanced','off'].includes(input.dance)?input.dance:'expressive',style:['festival','cinematic','pulse'].includes(input.style)?input.style:'festival',
       seed:finite(input.seed)?input.seed>>>0:666,palette:PALETTES[input.palette]?input.palette:'aurora',
       beatDivision:['auto','quarter','eighth'].includes(input.beatDivision)?input.beatDivision:'auto',offsetMs:number('offsetMs',0,-2000,2000),semanticChoreography:input.semanticChoreography===true,motifEvolution:input.motifEvolution===true,vocalChoreography:input.vocalChoreography===true,
+      ...(input.instrumentDetail===true?{instrumentDetail:true}:{}),
+      ...(input.applyLampTiming===true?{applyLampTiming:true}:{}),
       enabled:Object.assign({windows:true,mirrors:true,trunk:true,charge:true,interior:true},input.enabled||{}),optionalFog:false,
       outerBeamRamping:input.outerBeamRamping===true,outputEnabled:normalizeOutputEnabled(input.outputEnabled),manualCues:normalizeManualCues(input.manualCues,input.outerBeamRamping===true),
       sectionOverrides:input.sectionOverrides&&typeof input.sectionOverrides==='object'?input.sectionOverrides:{},
-      ...(input.vehicleTimingCalibration===undefined?{}:{vehicleTimingCalibration:PROFILE.normalizePerceptualCalibration(input.vehicleTimingCalibration)}),
+      ...(calibration===undefined?{}:{vehicleTimingCalibration:calibration}),
       ...(input.collisionAllocation===undefined?{}:{collisionAllocation:normalizeCollisionAllocation(input.collisionAllocation)})};
   }
   function calibratedFeasibilityKinds(calibration){
@@ -428,7 +460,9 @@
       const seed=finite(o.seed)?o.seed>>>0:sceneSeed(s.seed,key),variant=Math.floor(random(seed)()*6);
       return {style:['festival','cinematic','pulse'].includes(o.style)?o.style:s.style,intensity:finite(o.intensity)?clamp(o.intensity,0,1):s.intensity,variant,seed,locked:finite(o.seed),motifGroup:key};
     });
-    const semantic=matchingSemanticSalience(music);
+    // Only the opt-in planner needs this early validation. Annotation below
+    // obtains its own validated copy, isolated from optional planner callbacks.
+    const semantic=s.semanticChoreography?matchingSemanticSalience(music):null;
     let semanticStrategy=null;
     if(s.semanticChoreography&&semantic&&SEMANTIC_CHOREOGRAPHY&&typeof SEMANTIC_CHOREOGRAPHY.create==='function'){
       // A module defect must not turn optional semantic planning into a
@@ -509,8 +543,24 @@
         legacyFallback();
       }
     }
-    const targetSalience=measured(timing,'performance.choreography_planning','salience-target-annotation',()=>annotateSalienceTargets(music,lighting.targets,movement.targets,s)),syncLightTargets=targetSalience?targetSalience.syncLightTargets:lighting.targets,syncMovementTargets=targetSalience?targetSalience.syncMovementTargets:movement.targets;
     if(!m.silent&&s.enabled.interior)measured(timing,'performance.vehicle_realization','interior-commands',()=>paintInterior(show,m,s,lighting.context));
+    const adjustLamps=s.applyLampTiming&&s.vehicleTimingCalibration?.enabled;
+    let compareTake;
+    if(show.sections.some(section=>s.sectionOverrides[section.index]?.take!==undefined)){
+      if(!SECTION_TAKES)throw Error('Section editing tools are unavailable. Reopen the app.');
+      measured(timing,'performance.vehicle_realization','section-takes',()=>{
+        const baseline=adjustLamps?LIGHTS.applyLampTiming(show,lighting,{project:true}):null;
+        compareTake=SECTION_TAKES.apply(show,m,lighting,movement,baseline);
+      });
+    }
+    if(adjustLamps)measured(timing,'performance.vehicle_realization','lamp-timing',()=>{
+      LIGHTS.applyLampTiming(show,lighting);
+      compareTake?.();
+      compareTake=null;
+    });
+    // Section movement proposals must be included in the annotated targets
+    // and the final byte review. Manual cues keep ownership of their outputs.
+    const targetSalience=measured(timing,'performance.choreography_planning','salience-target-annotation',()=>annotateSalienceTargets(music,lighting.targets,movement.targets,s)),syncLightTargets=targetSalience?targetSalience.syncLightTargets:lighting.targets,syncMovementTargets=targetSalience?targetSalience.syncMovementTargets:movement.targets;
     measured(timing,'performance.vehicle_realization','manual-commands-and-final-off-frame',()=>applyManualCues(show));
     show.movements.sort((a,b)=>a.start-b.start||a.channels[0]-b.channels[0]);
     show.lightEvents=lighting.events;

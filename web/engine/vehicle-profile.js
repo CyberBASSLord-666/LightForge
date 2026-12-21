@@ -194,9 +194,8 @@
       const commandLatencyMs=entry&&entry.commandLatencyMs||0,activationLatencyMs=entry&&entry.activationLatencyMs||0,deactivationLatencyMs=entry&&entry.deactivationLatencyMs||0;
       const openTravelMs=spec?(entry&&entry.openTravelMs!==undefined?entry.openTravelMs:spec.travel*1000):null;
       const closeTravelMs=spec?(entry&&entry.closeTravelMs!==undefined?entry.closeTravelMs:spec.closeTravel*1000):null;
-      // Only closure commands have a validated realization path today.
-      // Light/RGB entries remain diagnostic evidence until a dedicated output
-      // path has passed the perceptual timing quality gate.
+      // This resolver adjusts closure travel only. The light planner separately
+      // checks opt-in lamp timing against manual tracks, cues and free frames.
       const leadAdjusted=!!entry&&!!spec&&(commandLatencyMs>0||activationLatencyMs>0||deactivationLatencyMs>0||openTravelMs>spec.travel*1000||closeTravelMs>spec.closeTravel*1000);
       resolved[output.id]=Object.freeze({
         outputId:output.id,kind:output.kind,calibrationConfigured:!!entry,leadAdjusted,

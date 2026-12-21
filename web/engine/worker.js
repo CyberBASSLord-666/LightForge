@@ -1,6 +1,6 @@
 /* Cancellable composition and durable frame snapshots, isolated from the UI. */
 'use strict';
-importScripts('../version.js','../analysis/resource-diagnostics.js','../analysis/telemetry.js','../analysis/semantic-timeline.js','../analysis/vocal-semantics.js','../analysis/salience.js','../analysis/recurrence.js','vehicle-profile.js','movement-planner.js','light-planner.js','music-cues.js','sync-review.js','choreography-quality.js','semantic-choreography.js','motif-evolution.js','vocal-choreography.js','perceptual-validation.js','show-engine.js');
+importScripts('../version.js','../analysis/resource-diagnostics.js','../analysis/telemetry.js','../analysis/semantic-timeline.js','../analysis/vocal-semantics.js','../analysis/salience.js','../analysis/recurrence.js','vehicle-profile.js','movement-planner.js','light-planner.js','music-cues.js','sync-review.js','choreography-quality.js','semantic-choreography.js','motif-evolution.js','vocal-choreography.js','perceptual-validation.js','section-takes.js','show-engine.js','take-selection.js');
 const MAX_FRAMES=960000, CHANNELS=200;
 const canonical=value=>JSON.stringify(value,(_,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
 const progress=(value,detail)=>postMessage({type:'progress',value:{progress:value,stage:'generate',detail}});
@@ -87,6 +87,17 @@ const compilerProfile=(timing,action,outcome)=>timing.snapshot({action:action===
  progress(.04,data.action==='restore'?'Verifying your saved arrangement…':'Planning musical phrases and movement arrivals…');
  let show,compiled;
  if(data.action==='restore'){compiled=data.compiled;show=await restore(compiled,data.music,data.settings,(phase,completed,total)=>restoreEvent(lease,'restore-pulse',{phase,completed,total}),timing);restoreEvent(lease,'restore-verified',{sha256:compiled.sha256});}
+ else if(data.action==='select'){
+  const original=ShowEngine.generate(data.music,data.settings,timing);
+  if(!data.expectedHash||await digest(original.frames)!==data.expectedHash)
+   throw Error('Your saved version uses a different arrangement. Duplicate it and recreate the copy before comparing takes.');
+  const chosen=TakeSelection.select(data.music,data.settings,{original,timing,
+   onProgress:(f,message)=>progress(.08+.66*f,message)});
+  show=chosen.show;
+  progress(.78,'Checking the selected arrangement…');
+  compiled=await encode(show,data.music,chosen.settings);
+  data.chosenSettings=chosen.settings;
+ }
  else{show=ShowEngine.generate(data.music,data.settings,timing);progress(.78,'Saving an exact, checked copy of your arrangement…');compiled=await encode(show,data.music,data.settings);}
- const header=ShowEngine.fseqHeader(show,'lightshow.wav',timing),profile=compilerProfile(timing,data.action,'completed');progress(1,'Arrangement ready');postMessage({type:'result',value:{show,compiled,header,profile}},[show.frames.buffer,header.buffer]);
+ const header=ShowEngine.fseqHeader(show,'lightshow.wav',timing),profile=compilerProfile(timing,data.action,'completed');progress(1,'Arrangement ready');postMessage({type:'result',value:{show,compiled,header,profile,...(data.action==='select'?{settings:data.chosenSettings}:{})}},[show.frames.buffer,header.buffer]);
 }catch(error){const message=String(error.message||error).slice(0,3072);if(lease)restoreEvent(lease,'restore-error',{message});postMessage({type:'error',message,stack:typeof error.stack==='string'?error.stack.slice(0,8192):undefined,profile:compilerProfile(timing,data.action,'failed')});}};

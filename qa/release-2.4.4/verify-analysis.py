@@ -25,12 +25,12 @@ HISTORICAL_OUT = 'qa/release-2.2.4/'
 # This digest pins the original v2.2.4 runtime comparison as historical context.
 COMPARISON_SHA256 = 'e74c12ca08132182f7cb971a98a6280401fcbfb5220a403e690e276c21c91712'
 # Reviewed current source inventory: exact manifest remains pinned.
-# Current JavaScript includes bounded GAME pairing and PCM/rhythm changes.
+# Current JavaScript also verifies separated audio before a vocal retry.
 # Original graph and runtime bytes remain unchanged.
 # Historical receipts stay immutable. This source inventory is not execution evidence.
 # Original model/runtime assets and all source-bound verification gates remain mandatory.
-ASSET_MANIFEST_SHA256 = 'a8765d59619ee30e5e6f8abb5689ede1c5ce0a56277b8b683793204194017fcc'
-ASSET_MANIFEST_ENTRY_COUNT = 86
+ASSET_MANIFEST_SHA256 = '1e6f39ae76fe629432457d6420f34da25c45473cd13fdad5708720325d8d154e'
+ASSET_MANIFEST_ENTRY_COUNT = 88
 OLD_RUNTIME_SHA256 = 'e0ab4a1af57d2da09097202f2dfd691e390c82e81183314788ccde4cf7c3cc38'
 NEW_RUNTIME_SHA256 = '749793ebed63743fec853d093da7987a86ea5cd592d54fba898cd3233100c381'
 SAMPLES = 573300

@@ -27,6 +27,19 @@ function fullResolutionStemClock(stemCache){
  if(!Number.isSafeInteger(samples)||!Number.isFinite(duration)||Math.abs(samples/44100-duration)>1/44100)throw Error('Re-analyze to recover full-resolution voice audio.');
  return {samples,duration:samples/44100};
 }
+// Bind the singing stage to this release and one committed set of WAVs.
+// A new generation cannot inherit partial classifier or GAME records, even
+// if a rebuilt separator produced byte-identical files.
+const validStudioGeneration=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
+async function studioVoiceStore(options,meta,telemetry,readOnly=false){
+ if(meta?.sourceId!==options.studioSeparationId||meta.version!==2||meta.key!==options.cacheKey||
+    !meta.files||!Number.isSafeInteger(meta.fullSamples)||!validStudioGeneration(meta.studioGeneration))
+  throw Error('Studio voice source changed.');
+ const id=await LightForgeAnalysisStore.contentAddress('native-deux-voice',{
+  version:1,studio:options.studioWorkId,stems:meta.sourceId,files:meta.files,samples:meta.fullSamples,generation:meta.studioGeneration
+ });
+ return LightForgeAnalysisStore.open(id,{sourceId:id,resourceDiagnostics:telemetry.resource,readOnly});
+}
 // Only the finished, project-independent voice evidence can survive a stem
 // repair. The original Studio store binds it to the PCM, models and execution
 // profile. Never carry classifier, GAME or project-stage records across a fence.
@@ -41,7 +54,7 @@ async function studioVoiceCandidate(store,cached,studio,options){
     transcription.runtime!==(options.supportsNativeGame?'onnxruntime-android-cpu':undefined)||
     !Array.isArray(vocals.warnings)||!Array.isArray(vocals.phrases)||!Array.isArray(vocals.accents)||
     !LightForgeGAME.validNotes(transcription.notes,meta.fullSamples)||!LightForgeGAME.validNotes(vocals.notes,meta.fullSamples))return null;
- return {meta,model,vocals};
+ return {meta,model,vocals,revision:voice.studioRevision};
 }
 function identicalStudioRepair({meta,model},{stemCache,separation}){
  // createdAt changes on a repair. Both sample clocks, the execution path and
@@ -52,6 +65,33 @@ function identicalStudioRepair({meta,model},{stemCache,separation}){
    const before=meta.files?.[name],after=stemCache.files?.[name];
    return before&&after&&before.bytes===after.bytes&&before.sha256===after.sha256;
   });
+}
+// The retry is allowed to consume a completed separator, never a native
+// classifier, note passage or whole-result checkpoint. Check the donor before
+// opening the retry store, even on a downstream cache hit. fullVoice verifies
+// both half-rate stems and the full-rate voice in this new worker.
+async function verifyVoiceRetry(options,result,telemetry,quality){
+ const source=options.voiceRetrySource,meta=result?.stemCache,model=result?.separation;
+ report(.82,'Retrying vocal analysis','Checking the saved separation before retrying singing');
+ try{
+  if(meta?.version!==2||meta.key!==options.cacheKey||meta.sourceId!==source.sourceId||
+     meta.sampleRate!==22050||!Number.isSafeInteger(meta.fullSamples)||meta.fullSamples<44100||
+     meta.duration!==meta.fullSamples/44100||meta.samples!==Math.ceil(meta.fullSamples/2)||
+     options.supportsNativeGame||!model?.sourceSeparated||model.sampleRate!==44100)throw Error('Invalid separated audio.');
+  const studio=quality==='precision';
+  const manifest=await(await fetch(studio?'models/deux/manifest.json':'models/separator-mdx-model.json')).json();
+  if(model.modelId!==manifest.id||model.modelSha256!==(studio?manifest.checkpointSHA256:manifest.sha256))
+   throw Error('Separation model changed.');
+  const donor=await LightForgeAnalysisStore.open(source.workId,{sourceId:source.sourceId,readOnly:true,resourceDiagnostics:telemetry.resource});
+  await LightForgeStemCache.fullVoice(meta,telemetry,options.androidThreads===8);
+  const saved=await donor?.read('separation');
+  if(!saved||JSON.stringify(saved.stemCache)!==JSON.stringify(meta)||JSON.stringify(saved.separation)!==JSON.stringify(model))
+   throw Error('Separation checkpoint changed.');
+ }catch(error){
+  if(error?.name==='AbortError'||error?.code==='analysis-cache-stale')throw error;
+  throw Object.assign(Error('Rebuilding unverified separation for the vocal retry.'),{code:'voice-retry-unavailable'});
+ }
+ report(.82,'Retrying vocal analysis','Reusing '+model.chunks+' separated '+(model.chunks===1?'passage':'passages')+' and retrying singing on this device');
 }
 function safeValidation(api,value,context){
  // Checkpoints are persisted independently from the worker script. Treat a
@@ -469,11 +509,15 @@ self.onmessage=async e=>{
  if(!['rhythm','separation','voice','bass','recurrence'].includes(stage))throw Error('Invalid music analysis stage.');
  const cacheKey=options.cacheKey,quality=options.analysisQuality==='balanced'?'balanced':'precision';
  const telemetry=createTelemetry(stage,{quality});
+ if(stage==='voice'&&options.voiceRetrySource)await verifyVoiceRetry(options,e.data.value,telemetry,quality);
  const storeOpen=telemetry.begin('store.open');
- const studio=quality==='precision'&&typeof options.studioWorkId==='string'&&/^[a-f0-9]{64}$/.test(options.studioWorkId)?options.studioWorkId:null;
+ let studio=quality==='precision'&&typeof options.studioWorkId==='string'&&/^[a-f0-9]{64}$/.test(options.studioWorkId)?options.studioWorkId:null;
+ const portable=studio&&options.supportsNativeDeux===true&&/^[a-f0-9]{64}$/.test(options.studioSeparationId||'')?options.studioSeparationId:null;
+ if(portable&&stage==='separation')studio=portable;
  const shared=studio&&(stage==='separation'||stage==='voice');
  const sourceId=shared?studio:options.projectId||'';
- const store=await LightForgeAnalysisStore.open(shared?studio:options.workId,{sourceId,resourceDiagnostics:telemetry.resource});
+ const store=portable&&stage==='voice'?await studioVoiceStore(options,e.data.value?.stemCache,telemetry):
+  await LightForgeAnalysisStore.open(shared?studio:options.workId,{sourceId,resourceDiagnostics:telemetry.resource});
  telemetry.end(storeOpen);
  if(stage==='recurrence'){
   if(!self.LightForgeRecurrence)importScripts('recurrence.js');
@@ -499,16 +543,35 @@ self.onmessage=async e=>{
  const cacheRead=telemetry.begin('cache.read');
  let result=e.data.value||{};
  clearRecurrenceAnalysis(result);
- let cached=await store.read(stage),voiceRepair=null;
+ let cached=await store.read(stage),voiceRepair=null,repairDonor=null;
  telemetry.end(cacheRead,{hit:!!cached});
  if(cached&&stage==='separation')try{
   const meta=cached.stemCache;
   if(shared&&(meta?.version!==2||meta.key!==cacheKey||meta.sourceId!==studio))throw Error('Studio stem identity changed.');
-  await LightForgeStemCache.files(meta,options.androidThreads===8);
+  if(portable){
+   const manifest=await(await fetch('models/deux/manifest.json')).json(),m=cached.separation;
+   if(m?.runtime!=='onnxruntime-android-cpu'||m.sourceSeparated!==true||m.sourceChannels!==2||
+      m.modelId!==manifest.id||m.modelSha256!==manifest.checkpointSHA256||m.sampleRate!==44100||
+      m.contextSeconds!==13||m.coreSeconds!==10||m.overlapSeconds!==5||
+      !validStudioGeneration(meta.studioGeneration)||meta.sampleRate!==22050||!Number.isSafeInteger(meta.fullSamples)||meta.fullSamples<44100||
+      meta.samples!==Math.ceil(meta.fullSamples/2)||meta.duration!==meta.fullSamples/44100||
+      m.chunks!==1+Math.max(0,Math.ceil((meta.fullSamples-441000)/220500)))throw Error('Studio separator identity changed.');
+   cached={separation:m,stemCache:meta};
+  }else await LightForgeStemCache.files(meta,options.androidThreads===8);
+  // fullVoice reopens and verifies both half-rate WAVs as well as the
+  // full-rate one. No extra pass over the portable files is needed.
   await LightForgeStemCache.fullVoice(meta,null,options.androidThreads===8);
  }catch(error){
   if(error?.name==='AbortError'||error?.code==='analysis-cache-stale')throw error;
-  if(shared)voiceRepair=await studioVoiceCandidate(store,cached,studio,options);
+  if(portable){
+   try{
+    repairDonor=await studioVoiceStore(options,cached.stemCache,telemetry,true);
+    if(repairDonor)voiceRepair=await studioVoiceCandidate(repairDonor,cached,studio,options);
+   }catch(donorError){
+    if(donorError?.name==='AbortError'||donorError?.code==='analysis-cache-stale')throw donorError;
+    // An absent or damaged voice donor can always be rebuilt.
+   }
+  }else if(shared)voiceRepair=await studioVoiceCandidate(store,cached,studio,options);
   cached=null;telemetry.cache(stage,'corrupt');
  }
  if(stage==='separation'&&!cached){telemetry.cache(stage,'invalidate');await store.invalidate(['separation','voice','vocal-semantics','game','bass','recurrence']);}
@@ -519,6 +582,12 @@ self.onmessage=async e=>{
  if(cached&&studio&&stage==='bass'&&(!result.studioRevision||cached.studioRevision!==result.studioRevision||
     JSON.stringify(cached.stemCache)!==JSON.stringify(result.stemCache))){
   telemetry.cache(stage,'invalidate');await store.invalidate(['bass','vocal-semantics','recurrence']);cached=null;
+ }
+ if(stage==='bass'&&options.instrumentDetail===true){
+  if(!self.LightForgeInstruments)importScripts('percussion.js');
+  if(cached&&!LightForgeInstruments.valid(cached)){
+   telemetry.cache(stage,'invalidate');await store.invalidate(['bass','recurrence']);cached=null;
+  }
  }
  if(cached){
   telemetry.cache(stage,'restore');
@@ -645,7 +714,7 @@ self.onmessage=async e=>{
  await LightForgeStemCache.prune(cacheKey,storagePlan.stemBytes);
  await store.reserve({...storagePlan,onProgress:(done,total)=>report(.405,'Checking saved analysis storage','Verified '+done+' / '+total+' passage checkpoints')});
  report(.41,'Separating voice and instruments','Recoverable passages • your music stays on this device');
- cacheWriter=await LightForgeStemCache.create(cacheKey,sourceReader.samples,config,sourceId,telemetry);
+ cacheWriter=await LightForgeStemCache.create(cacheKey,sourceReader.samples,config,sourceId,telemetry,options.androidThreads===8);
  const markNativeDeuxFallback=()=>{
   if(nativeDeuxFence)return nativeDeuxFence;
   nativeDeuxFencing=true;
@@ -684,6 +753,7 @@ self.onmessage=async e=>{
  if(nativeDeuxFallback)throw nativeDeuxFallbackError();
  if(nativeMdxFallback)throw nativeMdxFallbackError();
  result.stemCache=await cacheWriter.finish();cacheWriter=null;
+ if(portable)result.stemCache.studioGeneration=crypto.randomUUID();
 
    await store.write(stage,{separation:result.separation,stemCache:result.stemCache});
    if(voiceRepair&&identicalStudioRepair(voiceRepair,result)){
@@ -691,7 +761,11 @@ self.onmessage=async e=>{
     // Use the original store handle so a concurrent invalidation blocks the
     // write. A new revision forces each project to rebuild its own bass result.
     await LightForgeStemCache.fullVoice(result.stemCache,telemetry,options.androidThreads===8);
-    await store.write('voice',{vocals:voiceRepair.vocals,studioRevision:crypto.randomUUID()});
+    const target=portable?await studioVoiceStore(options,result.stemCache,telemetry):store;
+    if(portable&&((await repairDonor.read('voice'))?.studioRevision!==voiceRepair.revision||
+        (await store.read('separation'))?.stemCache?.studioGeneration!==result.stemCache.studioGeneration))
+     throw Object.assign(Error('Saved Studio work changed. Resume to use the current files.'),{code:'analysis-cache-stale'});
+    await target.write('voice',{vocals:voiceRepair.vocals,studioRevision:crypto.randomUUID()});
     telemetry.cache('voice','write',{repaired:true});
    }
    report(.82,'Separating voice and instruments','Progress saved',{checkpointSaved:true,analysisStage:stage});
@@ -728,7 +802,18 @@ self.onmessage=async e=>{
   }else{
    const stems=await LightForgeStemCache.readers(result.stemCache,telemetry,options.androidThreads===8);
  report(.985,'Following bass notes','Listening beneath the separated singing');
- const bass=await LightForgeBass.analyze(stems.accompaniment,config,{telemetry,onProgress:p=>report(.985+.014*p,'Following bass notes','Distinguishing sustained low notes from brief drum attacks')});
+ const instruments=options.instrumentDetail===true?LightForgeInstruments.create({duration:stems.accompaniment.duration,telemetry}):null;
+ const bass=await LightForgeBass.analyze(stems.accompaniment,config,{
+  telemetry,onAccompaniment:instruments?.consume,
+  onProgress:p=>report(.985+.014*p,instruments?'Following drums, bass and melody':'Following bass notes',
+   instruments?'Checking the backing track for drum attacks and sustained pitches':'Distinguishing sustained low notes from brief drum attacks')
+ });
+ if(instruments){
+  Object.assign(result,instruments.finish(bass.notes,result.duration));
+  // Stale timelines may have come from the optional original-mix heuristic.
+  // A changed event map requires fresh semantic and salience evidence.
+  delete result.semanticTimeline;delete result.musicSalience;
+ }
  const {notes,...bassAnalysis}=bass;result.bassNotes=notes;result.bassAnalysis={...bassAnalysis,source:'accompaniment-mixture-estimate',inputStem:'accompaniment',inputStemSeparated:true,instrumentSeparated:false,sourceSeparated:false,limitations:[...(bassAnalysis.limitations||[]),'Bass notes are estimated from a vocal-separated accompaniment mixture, not an isolated bass stem.']};
  normalizeBassProvenance(result);
  result.analysisVersion=8;
@@ -736,6 +821,7 @@ self.onmessage=async e=>{
  for(const warning of [...(result.vocals.warnings||[]),...(result.separation.limitations||[])])if(!result.warnings.includes(warning))result.warnings.push(warning);
   const engineTiming=workerClock.measure(started);
   result.engine={name:'Beat This! '+(quality==='precision'?'full + Deux':'compact + MDX')+' + GAME Large',neural:true,detail:'Bundled pretrained rhythm transformer, stereo vocal separation, isolated-voice singing and speech classification, GAME Large neural sung-note transcription, measured source expression, and independent accompaniment bass tracking. All audio stays on this device.',model:selected.model,modelId:selected.id,modelSha256:selected.sha256,frontendSha256:models.frontend.sha256,vocalModel:result.vocals.model,noteModel:result.vocals.transcription.model,separationModel:result.separation,bassMethod:result.bassAnalysis.method,quality,runtime:(result.separation.nativeModelPasses>0||result.separation.runtime==='onnxruntime-android-cpu'||result.vocals.transcription.runtime==='onnxruntime-android-cpu')?'ONNX Runtime Android CPU + ONNX Runtime Web 1.20.1':'ONNX Runtime Web 1.20.1',analysisSeconds:Math.round(workerTimingSeconds(engineTiming)*10)/10};
+ if(instruments)result.engine.detail+=' Drum classes and a dominant instrumental line are estimated from the accompaniment.';
  const vocalSemantics=await ensureVocalSemantics(result,options,store,telemetry);
  const stemRoutingPhase=telemetry.begin('stem.routing');
  const stemRouting=ensureStemRouting(result);

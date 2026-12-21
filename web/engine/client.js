@@ -46,5 +46,7 @@
   };
   signal?.addEventListener('abort',abort,{once:true});start();
  });}
- root.ShowCompiler={generate:(music,settings,onProgress,signal)=>run({action:'generate',music,settings},onProgress,signal),restore:(compiled,music,settings,onProgress,signal,options)=>run({action:'restore',compiled,music,settings},onProgress,signal,options),version:root.LightForgeVersion.name};
+ root.ShowCompiler={
+  select:(music,settings,expectedHash,onProgress,signal)=>run({action:'select',music,settings,expectedHash},onProgress,signal),
+  generate:(music,settings,onProgress,signal)=>run({action:'generate',music,settings},onProgress,signal),restore:(compiled,music,settings,onProgress,signal,options)=>run({action:'restore',compiled,music,settings},onProgress,signal,options),version:root.LightForgeVersion.name};
 })(window);

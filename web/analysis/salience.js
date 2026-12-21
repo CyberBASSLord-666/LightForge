@@ -72,7 +72,9 @@
   const structural=evidence(select(event=>event.source==='structure'||event.type==='section'||event.type==='phrase'),2);
   const density=round(events.length/duration),rhythmicEvidence=Math.max(rhythm,percussion),strongest=Math.max(vocal,bass,rhythmicEvidence);
   let profile='balanced';
-  if(density<.12&&strongest<.58)profile='sparse';
+  // The displayed event density includes all estimates. A busy decoration
+  // track alone cannot change an otherwise sparse arrangement's profile.
+  if(strongest<.58&&round(events.reduce((n,e)=>n+Number(trusted(e)),0)/duration)<.12)profile='sparse';
   else if(vocal>=.65&&vocal>=rhythmicEvidence*.85&&vocal>=bass*.95)profile='vocal-led';
   else if(bass>=.65&&bass>=vocal*1.10&&bass>=rhythmicEvidence*.78)profile='low-end-led';
   else if(rhythmicEvidence>=.64&&rhythmicEvidence>=vocal*1.12)profile='rhythm-led';

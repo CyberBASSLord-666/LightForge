@@ -252,6 +252,27 @@
     try { if (app.redo) await app.redo(); } catch (error) { app.toast(error.message, true); }
     refresh();
   };
+  // A compiled edit replaces the current version only after the worker has
+  // sealed it. Keep the audition pair separate from the durable Undo stack.
+  async function comparePrepared(before,result,settings) {
+    if (!ready() || switching || !app.currentShowMatches() ||
+        before.projectId !== app.state.project?.id || !before.compiled ||
+        before.compiled.sha256 !== app.state.compiled?.sha256 ||
+        before.renderedSettingsKey !== app.state.renderedSettingsKey)
+      throw Error('The show changed during comparison. Try again.');
+    if (!result?.show?.validation?.valid || !result.compiled || !result.header)
+      throw Error('The new arrangement failed validation.');
+    switching = true;
+    try {
+      const after = {...before, settings, compiled:result.compiled, show:result.show,
+        exportHeader:result.header, renderedSettingsKey:JSON.stringify(settings)};
+      await app.restoreSnapshot(after);
+      if (app.state.project?.id !== before.projectId || app.state.show !== result.show) return false;
+      snapshots = { A:before, B:app.captureSnapshot() };
+      comparing = true; branch = 'B';
+      return true;
+    } finally { switching = false; refresh(); }
+  }
   async function newVariation() {
     if (!ready() || switching) return;
     const previous = app.captureSnapshot?.();
@@ -282,6 +303,36 @@
   $('variationA').onclick = () => switchVariation('A');
   $('variationB').onclick = () => switchVariation('B');
   $('finishComparison').onclick = () => { snapshots = {}; comparing = false; refresh(); app.toast('Current variation kept and saved with your project.'); };
+  // A device preference, independent of each project's choreography and exports.
+  const paints = [
+    ['Graphite', '#324c65'], ['Pearl white', '#e9e7e1'], ['Black', '#101319'],
+    ['Deep blue', '#174896'], ['Crimson', '#99172d'], ['Copper', '#b05225']
+  ];
+  const paintKey = 'lightforge-preview-paint';
+  const savedPaint = readLocal(paintKey, null);
+  const selectedPaint = paints.some(([, color]) => color === savedPaint) ? savedPaint : paints[0][1];
+  for (const [name, color] of paints) {
+    const label = document.createElement('label'), input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'previewPaint';
+    input.value = color;
+    input.setAttribute('aria-label', name);
+    input.checked = color === selectedPaint;
+    label.title = name;
+    label.style.setProperty('--paint', color);
+    label.append(input, document.createElement('span'));
+    $('paintSwatches').append(label);
+    const apply = () => {
+      $('paintName').textContent = name;
+      app.vehiclePreview.setPaint?.(parseInt(color.slice(1), 16));
+    };
+    if (input.checked) apply();
+    input.onchange = () => {
+      if (!input.checked) return;
+      apply();
+      writeLocal(paintKey, color);
+    };
+  }
   $('previewQuality').onchange = () => {
     try { app.vehiclePreview.setQuality?.($('previewQuality').value); renderQuality(); }
     catch (error) { app.toast(error.message || 'Preview quality could not be changed.', true); }
@@ -446,6 +497,6 @@
   audio.addEventListener('play', () => { if (comparing) refresh(); });
   audio.addEventListener('pause', () => { if (comparing) refresh(); });
   document.addEventListener('lightforge:changed', refresh);
-  window.StudioTools = { refresh, newVariation, switchVariation, seekBeat, loopPassage, overlayVoiceRegion, getLoop: () => ({ ...loop }) };
+  window.StudioTools = { refresh, comparePrepared, newVariation, switchVariation, seekBeat, loopPassage, overlayVoiceRegion, getLoop: () => ({ ...loop }) };
   refresh();
 })();

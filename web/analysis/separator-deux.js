@@ -285,10 +285,10 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,te
    previousStart=start;
    return rolling;
   }
-  async function identify(start){
+  async function identify(start,windowBytes){
    if(closed)throw Error('Studio separation is closed.');
    if(!probe)return;
-   const pcm16=await readWindow(start);
+   const pcm16=windowBytes||await readWindow(start);
    if(!pcm16){probe=false;return;}
    const digest=await fingerprint(pcm16);
    if(!digest){probe=false;return;}
@@ -306,16 +306,25 @@ async function create({ort,baseUrl,onProgress=()=>{},checkpoint,nativePredict,te
     if(validCheckpoint(cached)){
      if(probe)restored.push(start);
     }else{
-     const info=probe?await read.pcm16WindowProbe(start-HALO,SAMPLES,MIN_SIGNAL_PEAK):null;
-     const active=typeof info?.active==='boolean'?info.active:await passageHasSignal(read,start-HALO);
+     // The index requires every active input's full digest. Use those same
+     // bytes for the peak gate instead of issuing a separate WAV request.
+     // The reader only supplies a window when one PCM step reaches the
+     // threshold. A queued restored donor may overwrite the rolling buffer.
+     const pcm16=shared&&probe&&!restored.length?await readWindow(start):null;
+     const info=!pcm16&&probe?await read.pcm16WindowProbe(start-HALO,SAMPLES,MIN_SIGNAL_PEAK):null;
+     let active;
+     if(pcm16){
+      active=false;
+      for(let i=0;i<pcm16.length;i++)if(pcm16[i]!==0){active=true;break;}
+     }else active=typeof info?.active==='boolean'?info.active:await passageHasSignal(read,start-HALO);
      if(closed)throw Error('Studio separation is closed.');
      if(active===null)return null; // An indeterminate peak cannot calibrate native work.
      if(active){
       presence[index]=2;
-      if(shared&&Number.isInteger(info?.prefix)){
+      if(shared&&(pcm16||Number.isInteger(info?.prefix))){
        for(const prior of restored)await identify(prior);
        restored.length=0;
-       donors[index]=await identify(start);
+       donors[index]=await identify(start,pcm16);
       }else if(Number.isInteger(info?.prefix)){
        // Only a missing, active target needs earlier restored donors. A full
        // cache hit still reads no source PCM. Queue keys, never model output.

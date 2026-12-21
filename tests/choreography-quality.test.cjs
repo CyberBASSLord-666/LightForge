@@ -148,6 +148,50 @@ test('matching semantic salience annotates existing targets without changing pla
   const mismatched=Engine.generate({...music,semanticTimeline:changedTimeline,musicSalience:salience},settings);
   assert.equal(Object.hasOwn(mismatched.choreography,'salienceTargets'),false,'salience fingerprint must bind annotations to the exact semantic timeline');
   assert.deepEqual(mismatched.frames,baseline.frames);
+  const unordered=structuredClone(timeline);
+  unordered.events.reverse();
+  const invalid=Engine.generate({...music,semanticTimeline:unordered,musicSalience:salience},settings);
+  assert.equal(Object.hasOwn(invalid.choreography,'salienceTargets'),false);
+  assert.deepEqual(invalid.frames,baseline.frames);
+  const unsortedInput=Engine.generate({...music,beats:beats.slice().reverse(),semanticTimeline:timeline,musicSalience:salience},settings);
+  assert.deepEqual(unsortedInput.choreography.salienceTargets,annotated.choreography.salienceTargets);
+  assert.deepEqual(unsortedInput.frames,annotated.frames);
+});
+
+test('salience lookup preserves the exact window, role filters and tie order',()=>{
+  const {lookup}=require('./salience-lookup.cjs')();
+  const event=(id,time,score=.5,source='mix')=>({id,time,score,source});
+  const id=(events,time,role)=>lookup(events,time,role,.08)?.event.id;
+  assert.equal(id([],1),undefined);
+  assert.equal(id([event('one',1)],NaN),undefined);
+  // The nearest representable time below .1 - (.08 + 1e-9) still qualifies.
+  assert.equal(id([event('left',.019999999)],.1),'left');
+  assert.equal(id([event('right',.080000001)],0),'right');
+  assert.equal(id([event('early',.019999998)],.1),undefined);
+  assert.equal(id([event('late',.080000002)],0),undefined);
+  const events=[
+    event('earlier',.96),event('voice',.98,.3,'vocals'),
+    event('mix',1,1),event('bass',1.07,.4,'bass')
+  ];
+  assert.equal(id(events,1,'vocals'),'voice');
+  assert.equal(id(events,1,'bass'),'bass');
+  assert.equal(id(events,1,'rhythm'),'mix');
+  assert.equal(id(events,.96,'bass'),undefined);
+  assert.equal(id([event('z',.97),event('a',1.03)],1),'z');
+  assert.equal(id([event('z',.97),event('a',1.03,.7)],1),'a');
+  assert.equal(id([event('z',1),event('a',1)],1),'a');
+  assert.equal(id([event('a',1),event('b',1.0000000005,.9)],1),'b');
+});
+
+test('sparse salience lookup reads a logarithmic number of timestamps',()=>{
+  const {lookup}=require('./salience-lookup.cjs')();
+  let reads=0;
+  const events=Array.from({length:10000},(_,i)=>({id:String(i),get time(){reads++;return i/5;}}));
+  for(const i of [9999,0,5012,12,9779]){
+    reads=0;
+    assert.equal(lookup(events,i/5,null,.08).event,events[i]);
+    assert.ok(reads<=Math.ceil(Math.log2(events.length))+3,'lookup scanned outside its time window');
+  }
 });
 
 test('hierarchy attacks respect exact tolerance rather than adjacent frame boundaries',()=>{

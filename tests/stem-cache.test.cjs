@@ -40,3 +40,18 @@ test('four adjacent FIR sums retain the per-sample reference order across invali
  const {bytes}=await write(pcm,[41,1,1248,302,97]);
  assert.deepEqual(bytes,expected(pcm));
 });
+test('high-memory tier commits a full five-second voice stride in four bounded writes without changing hashes',async()=>{
+ const pcm=Float32Array.from({length:220500},(_,i)=>Math.sin(i/11)*.98);
+ const bytes=Buffer.from(pcm.buffer);
+ for(const accelerate of [false,true]){
+  const parts=[],buffers=new Set(),stream={async write(chunk){
+   buffers.add(chunk.buffer);await new Promise(resolve=>setImmediate(resolve));parts.push(Buffer.from(chunk));
+  }};
+  const writer=new globalThis.LightForgeStemCache.FloatWriter(stream,undefined,null,accelerate);
+  await writer.push(pcm);
+  assert.equal(parts.length,accelerate?4:14);assert.equal(buffers.size,1);
+  assert.deepEqual(Buffer.concat(parts),bytes);
+  assert.equal(writer.digest.hex(),require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
+  await assert.rejects(writer.push(Float32Array.of(Infinity)),/Invalid full-resolution/);
+ }
+});

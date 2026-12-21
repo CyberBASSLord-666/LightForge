@@ -62,6 +62,120 @@ async function captureVisibleScore(page,width){
  await page.locator('#scoreTimeline').screenshot({path:path.join(out,'score-'+width+'.png'),animations:'disabled'});
  return {viewportWidth:width,...dimensions};
 }
+async function checkPlaybackLayout(page){
+ const original=page.viewportSize();
+ await page.emulateMedia({reducedMotion:'reduce'});
+ try{
+  for(const [width,height] of [[915,412],[568,320],[412,915],[320,568]]){
+   await page.setViewportSize({width,height});
+   await page.evaluate(()=>{
+    window.scrollTo({top:0,behavior:'instant'});
+    document.getElementById('audio').currentTime=0;
+    document.getElementById('playShow').click();
+   });
+   for(const expanded of [false,true]){
+    const failures=await page.evaluate(async expanded=>{
+     const audio=document.getElementById('audio');
+     if(expanded)document.getElementById('previewMode').click();
+     await new Promise(requestAnimationFrame);
+     const nav=document.querySelector('.bottom-nav').getBoundingClientRect();
+     const failed=['#carCanvas','#play','#seek','#previewMode'].filter(selector=>{
+      const el=document.querySelector(selector),r=el.getBoundingClientRect();
+      const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+      return !r.width||!r.height||r.top<0||r.bottom>nav.top||r.left<0||r.right>innerWidth||!el.contains(hit);
+     });
+     if(document.querySelector('.preview-card').classList.contains('expanded')!==expanded)failed.push('size');
+     // Check pause in this same frame so a slow software GPU cannot play
+     // through the end of the 64-second recording between driver actions.
+     if(!expanded){
+      if(audio.paused)failed.push('play');
+      document.getElementById('play').click();
+      if(!audio.paused)failed.push('pause');
+     }
+     return failed;
+    },expanded);
+    assert.deepEqual(failures,[],JSON.stringify({width,height,expanded,failures}));
+   }
+   await page.evaluate(()=>document.getElementById('previewMode').click());
+  }
+ }finally{
+  await page.evaluate(()=>{const audio=document.getElementById('audio');audio.pause();audio.currentTime=0;});
+  await page.setViewportSize(original);
+  await page.emulateMedia({reducedMotion:null});
+ }
+}
+async function checkTakeEditing(page,receipt){
+ // Poll the compiler independently of the WebGL presentation clock. A
+ // software GPU may still be drawing the first frame in this fresh context.
+ const wait={timeout:120000,polling:200};
+ const ready=()=>page.waitForFunction(()=>{
+  const app=window.LightForgeApp,s=app?.state;
+  return s?.show?.validation?.valid&&s.compiled&&!s.busy&&!s.loadingProject&&!s.composing&&app.currentShowMatches();
+ },null,wait);
+ // Compute both fingerprints from live frame bytes, independently of the
+ // stored checksums and of SectionTakes.assertIsolated. The second excludes
+ // exactly the samples beginning inside the selected half-open passage.
+ const frames=()=>page.evaluate(async()=>{
+  const {show,compiled}=LightForgeApp.state,section=show.sections[2];
+  const hash=async data=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),
+    b=>b.toString(16).padStart(2,'0')).join('');
+  const edge=t=>Math.ceil(t*1000/show.stepMs-1e-8)*show.channels;
+  const outside=show.frames.slice();
+  outside.fill(0,edge(section.start),edge(section.end));
+  const all=await hash(show.frames);
+  if(all!==compiled.sha256)throw Error('Live take differs from its saved frame hash.');
+  return {all,outside:await hash(outside),start:section.start,end:section.end};
+ });
+ const compare=async(branch,expected)=>{
+  await page.locator('#variation'+branch).click();
+  await page.locator('#variation'+branch+'[aria-pressed="true"]').waitFor();
+  await ready();
+  assert.deepEqual(await frames(),expected);
+ };
+ await ready();
+ const initial=await frames();
+ await page.locator('#bestTake').click();
+ await page.locator('#bestReason').waitFor();
+ await ready();
+ const picks=await page.locator('#bestScores li').evaluateAll(rows=>rows.map(r=>r.classList.contains('lf-winner')));
+ assert.equal(picks.length,4);
+ assert.equal(picks.filter(Boolean).length,1);
+ const chosen=await frames();
+ if(picks[0]){
+  assert.deepEqual(chosen,initial);
+  assert.equal(await page.locator('#variationCompare').isVisible(),false);
+ }else{
+  assert.notEqual(chosen.all,initial.all);
+  await compare('A',initial);
+  await compare('B',chosen);
+ }
+ receipt.checks.push('Best take ranked four arrangements and highlighted the active one without losing the original.');
+
+ await page.locator('[data-section="2"]').first().click();
+ await page.selectOption('#takeIntent','dramatic');
+ // The winner can already use a dramatic pattern. Choose a different take.
+ const variation=await page.locator('#takeOne').isDisabled()?1:0;
+ await page.locator(variation?'#takeTwo':'#takeOne').click();
+ await page.waitForFunction(({variation,prior})=>{
+  const s=LightForgeApp.state,edit=s.settings.sectionOverrides[2]?.take;
+  return s.compiled?.sha256!==prior&&edit?.intent==='dramatic'&&edit.variation===variation&&StudioTools.getLoop().enabled;
+ },{variation,prior:chosen.all},wait);
+ await ready();
+ const edited=await frames();
+ assert.notEqual(edited.all,chosen.all);
+ assert.equal(edited.outside,chosen.outside);
+ assert.deepEqual(await page.evaluate(()=>StudioTools.getLoop()),{enabled:true,a:chosen.start,b:chosen.end});
+ await compare('A',chosen);
+ await compare('B',edited);
+ assert.equal(await page.evaluate(()=>LightForgeApp.saveProject()),true);
+ await captureApplicationDiagnostics(page,receipt,'take-comparison');
+ await page.reload();
+ await ready();
+ assert.deepEqual(await frames(),edited);
+ assert.equal(await page.evaluate(()=>LightForgeApp.state.settings.sectionOverrides[2].take.variation),variation);
+ await captureApplicationDiagnostics(page,receipt,'take-reload');
+ receipt.checks.push('Section A/B rehearsal retained every frame outside its loop and restored the selected take after reload.');
+}
 function listen(server){
  return new Promise((resolve,reject)=>{
   const failed=error=>{server.off('listening',ready);reject(error);};
@@ -115,13 +229,57 @@ const hashes=()=>Object.fromEntries(sourceNames().map(f=>[f,crypto.createHash('s
   };
   page.context().on('request',checkOrigin);
   const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('PAGE ERROR',e.stack);});page.on('console',m=>{if(m.type()==='error')console.error('CONSOLE',m.text());});
-  await page.addInitScript(()=>{
+  const installFixture=()=>{
    const project={id:'qa-project',name:'Glass Castle · Precision QA',duration:64,audioUrl:'/demo/glass-castle.wav',projectUrl:'/fixture.json'};
    const fetchOriginal=window.fetch.bind(window);window.fetch=(input,options)=>String(input).endsWith('/fixture.json')&&localStorage.getItem('qa-saved')?Promise.resolve(new Response(localStorage.getItem('qa-saved'),{headers:{'Content-Type':'application/json'}})):fetchOriginal(input,options);
    window.Android={pickAudio(){},getBootstrap:()=>JSON.stringify({projects:[project],lastProjectId:project.id,version:'2.4.4'}),saveProject:(id,body)=>{localStorage.setItem('qa-saved',body);return true;},beginExport:metadata=>{window.qaExport={metadata:JSON.parse(metadata),chunks:[]};return 'qa-export';},appendExport:(id,data)=>{window.qaExport.chunks.push(data);return true;},finishExport:()=>window.onNativeEvent('exported',{name:'QA export',id:'qa-export'})};
-  });
+  };
+  await page.addInitScript(installFixture);
   await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>window.LightForgeApp?.state.show&&!LightForgeApp.state.composing,{},{timeout:60000});
   assert.equal(await page.evaluate(()=>LightForgeApp.vehiclePreview.ready),true);
+  const finishes=await page.evaluate(async()=>{
+   const p=LightForgeApp.vehiclePreview;
+   await p.ready;
+   const hash=LightForgeApp.state.compiled.sha256;
+   const picker=document.getElementById('displayOptions');
+   picker.open=true;
+   const choices=[...document.querySelectorAll('input[name="previewPaint"]')];
+   const applied=choices.map(control=>{
+    control.click();
+    return control.checked&&control.getAttribute('aria-label')===document.getElementById('paintName').textContent&&
+      p.rig.paintMaterials.length>0&&p.rig.paintMaterials.every(m=>m.color.getHexString()===control.value.slice(1));
+   });
+   const fits=picker.scrollWidth<=picker.clientWidth+1;
+   picker.open=false;
+   return {applied,fits,unchanged:hash===LightForgeApp.state.compiled.sha256};
+  });
+  assert.deepEqual(finishes,{applied:[true,true,true,true,true,true],fits:true,unchanged:true});
+  receipt.checks.push('All six body finishes update the paint materials and leave the compiled show untouched.');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const inspection=await page.evaluate(()=>{
+   const p=LightForgeApp.vehiclePreview,select=document.getElementById('detailCamera');
+   const before=LightForgeApp.state.compiled.sha256,picker=document.getElementById('displayOptions');
+   picker.open=true;
+   const gallery=document.querySelector('[data-stage="gallery"]');
+   gallery.click();
+   const active=p.stage==='gallery'&&gallery.getAttribute('aria-pressed')==='true'&&localStorage.getItem('lightforge-stage')==='gallery';
+   const fits=picker.scrollWidth<=picker.clientWidth+1;
+   picker.open=false;
+   const views=[...select.options].filter(o=>o.value).map(o=>{
+    select.value=o.value;
+    select.dispatchEvent(new Event('change',{bubbles:true}));
+    return p.view===o.value&&select.value===o.value?p.view:null;
+   });
+   return {active,fits,views,unchanged:before===LightForgeApp.state.compiled.sha256};
+  });
+  assert.deepEqual(inspection,{active:true,fits:true,views:['headlamp','taillamp','fascia','rightHeadlamp','rightTaillamp','rightFascia','wheel','port'],unchanged:true});
+  await page.locator('#detailCamera').selectOption('');
+  assert.equal(await page.evaluate(()=>LightForgeApp.vehiclePreview.view),'front');
+  await page.evaluate(()=>document.querySelector('[data-stage="studio"]').click());
+  await page.emulateMedia({reducedMotion:null});
+  receipt.checks.push('Gallery and all eight close-ups are wired to the live viewer, with the compiled show unchanged.');
+  await checkPlaybackLayout(page);
+  receipt.checks.push('Play reveals the complete stage, seek bar, pause and size controls in portrait and landscape, including expanded mode.');
   await page.locator('#workspace-review').click();await page.locator('#cueWorkspace').evaluate(e=>e.open=true);
   await page.locator('#musicCueStart').fill('24.137');await page.locator('#musicCueEnd').fill('25.719');await page.locator('#musicCueAction').selectOption('hold');await page.locator('#musicCueLabel').fill('Final voice hold');await page.locator('#saveMusicCue').click();
   await page.waitForFunction(()=>LightForgeApp.state.settings.musicCues.length===1&&!LightForgeApp.state.composing);
@@ -132,7 +290,10 @@ const hashes=()=>Object.fromEntries(sourceNames().map(f=>[f,crypto.createHash('s
   const exp=await page.evaluate(()=>qaExport),bytes=Buffer.concat(exp.chunks.map(c=>Buffer.from(c,'base64'))),offset=bytes.readUInt16LE(4);
   assert.equal(crypto.createHash('sha256').update(bytes.subarray(offset)).digest('hex'),frameHash);assert.equal(exp.metadata.projectState.provenance.app,'2.4.4');assert.equal(exp.metadata.validation.synchronization.manual[0].status,'matched');
   fs.writeFileSync(path.join(out,'browser-export.fseq'),bytes);fs.writeFileSync(path.join(out,'browser-export-project.json'),JSON.stringify(exp.metadata.projectState));receipt.checks.push('Streamed export payload matches the saved frame SHA-256 and contains synchronization review.');
-  await page.locator('#exportDone').click();await page.reload();await page.waitForFunction(()=>window.LightForgeApp?.state.show&&!LightForgeApp.state.composing);assert.equal(await page.evaluate(()=>LightForgeApp.state.compiled.sha256),frameHash);receipt.checks.push('Reload preserved exact compiled frames and musical edits.');await captureApplicationDiagnostics(page,receipt,'after-reload');
+  await page.locator('#exportDone').click();await page.reload();await page.waitForFunction(()=>window.LightForgeApp?.state.show&&!LightForgeApp.state.composing);assert.equal(await page.evaluate(()=>LightForgeApp.state.compiled.sha256),frameHash);receipt.checks.push('Reload preserved exact compiled frames and musical edits.');
+  assert.equal(await page.evaluate(()=>document.querySelector('input[name="previewPaint"]:checked')?.getAttribute('aria-label')),'Copper');
+  receipt.checks.push('Preview paint persists after reload.');
+  await captureApplicationDiagnostics(page,receipt,'after-reload');
   await page.locator('#export').click();await page.waitForFunction(()=>window.qaExport?.chunks.length&&!LightForgeApp.state.busy);assert.equal(await page.evaluate(()=>qaExport.metadata.validation.synchronization.manual[0].status),'matched');await page.locator('#exportDone').click();receipt.checks.push('Export after reopening retained the verified synchronization report.');
   await page.locator('#workspace-review').click();await page.locator('#cueWorkspace').evaluate(e=>e.open=true);await page.locator('#syncDetails').evaluate(e=>e.open=true);
   for(const width of [320,393,768,1440]){
@@ -167,6 +328,18 @@ const hashes=()=>Object.fromEntries(sourceNames().map(f=>[f,crypto.createHash('s
   assert.equal(await fresh.locator('#panel-outputs #channelStudio').isVisible(),true);
   assert.equal(await fresh.locator('#workspace-outputs').getAttribute('aria-selected'),'true');
   await fresh.close();receipt.checks.push('First launch, saved-show collection and vehicle guide render without overflow or page errors at phone and desktop sizes.');
+  // A separate storage context keeps the original exported project, its
+  // manual cue and all retained evidence unchanged during A/B and reload.
+  const rehearsal=await browser.newPage({viewport:{width:393,height:852},reducedMotion:'reduce'});
+  rehearsal.setDefaultTimeout(120000);
+  rehearsal.context().on('request',checkOrigin);
+  rehearsal.on('pageerror',e=>errors.push(e.message));
+  await rehearsal.addInitScript(installFixture);
+  await rehearsal.goto('http://127.0.0.1:'+server.address().port);
+  try{await checkTakeEditing(rehearsal,receipt);}
+  catch(error){await captureApplicationDiagnostics(rehearsal,receipt,'take-failure').catch(()=>{});throw error;}
+  finally{await rehearsal.close();}
+  assert.equal(await page.evaluate(()=>LightForgeApp.state.compiled.sha256),frameHash);
   await captureApplicationDiagnostics(page,receipt,'final');
   // Persist diagnostic evidence before failing even if no pageerror was raised.
   writeJsonAtomic(output,receipt);

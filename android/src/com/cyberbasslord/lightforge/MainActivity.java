@@ -14,6 +14,7 @@ import android.widget.*;
 import org.json.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
@@ -34,7 +35,17 @@ public final class MainActivity extends Activity {
     private static final ExecutorService diagnosticWorker=Executors.newSingleThreadExecutor();
     private static final AtomicBoolean diagnosticExporting=new AtomicBoolean();
     private String diagnosticName;
+    private static final int PICK_PREVIEW_MEDIA=108;
+    private ValueCallback<Uri[]> mediaCallback;
+    private WebView mediaOwner;
+    private boolean selectingVideo;
+    private void finishMediaPick(Uri uri){
+        ValueCallback<Uri[]> callback=mediaCallback;
+        WebView owner=mediaOwner;mediaCallback=null;mediaOwner=null;
+        if(callback!=null)callback.onReceiveValue(uri!=null&&owner==web?new Uri[]{uri}:null);
+    }
     private volatile WebView web;
+    private MovieExportBridge movieExport;
     private volatile long previewGeneration;
     private FrameLayout previewRoot;
     private volatile boolean foreground;
@@ -172,7 +183,26 @@ public final class MainActivity extends Activity {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSupportMultipleWindows(false);
         s.setBuiltInZoomControls(false);s.setTextZoom(100);s.setDatabaseEnabled(false);
         created.addJavascriptInterface(new Bridge(created,createdGeneration),"Android");
+        movieExport=new MovieExportBridge(this,created);
+        created.addJavascriptInterface(movieExport,"AndroidMovie");
         created.setWebChromeClient(new WebChromeClient(){
+            @Override public boolean onShowFileChooser(WebView owner,ValueCallback<Uri[]> reply,FileChooserParams params){
+                if(owner!=web||mediaCallback!=null||params.getMode()!=FileChooserParams.MODE_OPEN||
+                   !(ORIGIN+"/index.html").equals(owner.getUrl())){
+                    reply.onReceiveValue(null);return true;
+                }
+                String accepts=android.text.TextUtils.join(",",params.getAcceptTypes());
+                selectingVideo=accepts.contains("video/");
+                if(!selectingVideo&&!accepts.contains("image/")){reply.onReceiveValue(null);return true;}
+                mediaCallback=reply;mediaOwner=owner;
+                Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(selectingVideo?"video/*":"image/*").putExtra(Intent.EXTRA_LOCAL_ONLY,true)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                if(!selectingVideo)picker.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/png","image/jpeg","image/webp"});
+                try{startActivityForResult(picker,PICK_PREVIEW_MEDIA);}
+                catch(RuntimeException e){finishMediaPick(null);}
+                return true;
+            }
             @Override public boolean onConsoleMessage(ConsoleMessage message){
                 if(message.messageLevel()==ConsoleMessage.MessageLevel.ERROR||message.messageLevel()==ConsoleMessage.MessageLevel.WARNING)
                     AppDiagnostics.log(MainActivity.this,message.messageLevel()==ConsoleMessage.MessageLevel.ERROR?"ERROR":"WARN","preview-console",message.message()+" at "+message.sourceId()+":"+message.lineNumber());
@@ -559,6 +589,9 @@ public final class MainActivity extends Activity {
     }
     private void releasePreview(WebView previous){
         if(previous==null||!retiredWebViews.add(previous))return;
+        if(movieExport!=null&&movieExport.owns(previous)){movieExport.dispose();movieExport=null;}
+        try{previous.removeJavascriptInterface("AndroidMovie");}catch(RuntimeException error){AppDiagnostics.record(this,"movie-bridge-cleanup",error);}
+        if(mediaOwner==previous)finishMediaPick(null);
         try{ViewParent parent=previous.getParent();if(parent instanceof ViewGroup)((ViewGroup)parent).removeView(previous);}
         catch(RuntimeException error){AppDiagnostics.record(this,"preview-detach",error);}
         try{previous.removeJavascriptInterface("Android");}catch(RuntimeException error){AppDiagnostics.record(this,"preview-bridge-cleanup",error);}
@@ -879,7 +912,9 @@ public final class MainActivity extends Activity {
                 event("projectReady",ProjectPreview.metadata(meta,new File(project(id),"audio.wav")));
             }catch(Exception e){error(e);}
         }
-        @JavascriptInterface public void resumePendingExport() {runOnUiThread(()->openSavePicker());}
+        @JavascriptInterface public void resumePendingExport() {runOnUiThread(()->{
+            if(!exporting)openSavePicker();
+        });}
         @JavascriptInterface public void discardPendingExport() {
             synchronized(exportLock) {
                 try {
@@ -945,10 +980,11 @@ public final class MainActivity extends Activity {
             try{worker.execute(()-> {
                 boolean handedOff=false;
                 try {
-                    File zip=buildZip(session);
+                    MessageDigest digest=MessageDigest.getInstance("SHA-256");
+                    File zip=buildZip(session,digest);
                     checkCancelled();
                     String name=safeName(session.meta.optString("name","My Show"))+"_LightShow.zip";
-                    PendingExportStore.prepare(exports,zip,name);
+                    PendingExportStore.prepare(exports,zip,name,digest.digest());
                     pendingZip=zip;pendingName=name;
                     handedOff=true;
                     runOnUiThread(()->openSavePicker());
@@ -1018,9 +1054,10 @@ public final class MainActivity extends Activity {
         String previous=prepared.optString("destinationUri","");
         if(!previous.isEmpty()) {
             Uri uri=Uri.parse(previous);
-            try{android.provider.DocumentsContract.deleteDocument(getContentResolver(),uri);}catch(Exception ignored){}
+            // The provider may already have committed the entire file before a
+            // crash, or another app may have edited it. Never delete it here.
             releaseExportDestinationPermission(uri);
-            PendingExportStore.clearDestination(exports);
+            PendingExportStore.clearDestination(exports,prepared.optString("saveAttempt",null));
         }
     }
     private void releaseExportDestinationPermission(Uri uri){
@@ -1037,6 +1074,20 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent intent) {
         super.onActivityResult(request,result,intent);
+        if(movieExport!=null&&movieExport.onResult(request,result,intent))return;
+        if(request==PICK_PREVIEW_MEDIA){
+            Uri picked=result==RESULT_OK&&intent!=null?intent.getData():null;
+            if(picked!=null&&"content".equals(picked.getScheme())){
+                try{
+                    String type=getContentResolver().getType(picked);
+                    if(type!=null&&(selectingVideo?type.startsWith("video/"):
+                        "image/png".equals(type)||"image/jpeg".equals(type)||"image/webp".equals(type))){
+                        finishMediaPick(picked);return;
+                    }
+                }catch(RuntimeException ignored){}
+            }
+            finishMediaPick(null);return;
+        }
         if(request==SAVE_DIAGNOSTICS){
             final String name=diagnosticName;diagnosticName=null;
             if(result!=RESULT_OK||intent==null||intent.getData()==null){diagnosticExporting.set(false);event("diagnosticExportFailed",json("cancelled",true,"message","Diagnostic export cancelled. The log remains on this device."));return;}
@@ -1055,6 +1106,7 @@ public final class MainActivity extends Activity {
             if(result!=RESULT_OK||intent==null||intent.getData()==null){event("cancelled",json("stage","import"));return;}
             restoreBackup(intent.getData());
         } else if(request==SAVE_ZIP) {
+            if(!savePickerOpen)return;
             savePickerOpen=false;
             // Recover from durable metadata even when Android recreated this Activity
             // while its document picker was open.
@@ -1072,32 +1124,38 @@ public final class MainActivity extends Activity {
                 return;
             }
             final Uri uri=intent.getData();
+            final String attempt;
             try {
                 int flags=intent.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                 try{getContentResolver().takePersistableUriPermission(uri,flags);}catch(Exception ignored){}
-                PendingExportStore.destination(exports,uri.toString());
+                attempt=PendingExportStore.destination(exports,uri.toString());
             }catch(Exception e){releaseExportDestinationPermission(uri);exporting=false;error(e);event("exportRecovery",preparedExportInfo());return;}
             exporting=true;cancelled.set(false);
-            worker.execute(()-> {
+            try{worker.execute(()-> {
                 boolean saved=false;
                 try {
                     progress("export",.9,"Saving your complete show");
-                    try(InputStream in=new FileInputStream(zip);OutputStream out=getContentResolver().openOutputStream(uri,"wt")) {
-                        if(out==null)throw new IOException("That destination could not be opened.");
-                        byte[] buffer=new byte[131072];int n;while((n=in.read(buffer))!=-1){checkCancelled();out.write(buffer,0,n);}out.flush();
-                    }
-                    checkCancelled();
-                    long bytes=zip.length();
-                    PendingExportStore.clearDestination(exports);
-                    PendingExportStore.discard(exports);pendingZip=null;pendingName=null;saved=true;
+                    long bytes=PendingExportStore.save(exports,attempt,new PendingExportStore.Destination(){
+                        public InputStream openRead()throws IOException{return getContentResolver().openInputStream(uri);}
+                        public OutputStream openWrite()throws IOException{return getContentResolver().openOutputStream(uri,"wt");}
+                    },new AudioImporter.Progress(){
+                        public void update(double fraction,String message){progress("export",fraction,message);}
+                        public void check()throws IOException{checkCancelled();}
+                    });
+                    pendingZip=null;pendingName=null;lastExportUri=uri;saved=true;
                     event("exported",json("name",name,"uri",uri.toString(),"bytes",bytes));
-                    lastExportUri=uri;
                 }catch(Exception e) {
-                    try{android.provider.DocumentsContract.deleteDocument(getContentResolver(),uri);}catch(Exception ignored){}
-                    try{PendingExportStore.clearDestination(exports);}catch(Exception ignored){}
-                    if(cancelled.get())event("cancelled",json("stage","export"));else error(e);
+                    try{PendingExportStore.clearDestination(exports,attempt);}catch(Exception ignored){}
+                    if(cancelled.get())event("cancelled",json("stage","export"));
+                    else if(e instanceof java.nio.file.FileAlreadyExistsException)
+                        error(new IOException("That document already contains data. Choose a new file name for your ZIP.",e));
+                    else error(new IOException("Couldn’t verify the saved ZIP. Your prepared show is still here. Try a new file in Downloads.",e));
                 }finally {releaseExportDestinationPermission(uri);exporting=false;if(!saved)event("exportRecovery",preparedExportInfo());}
-            });
+            });}catch(RejectedExecutionException stoppedWorker){
+                releaseExportDestinationPermission(uri);exporting=false;
+                error(new IOException("Reopen LightForge to save your prepared show.",stoppedWorker));
+                event("exportRecovery",preparedExportInfo());
+            }
         }
     }
     private void startImport(Uri uri,String name,boolean demo) {
@@ -1163,7 +1221,7 @@ public final class MainActivity extends Activity {
         }
         void abort(){aborted=true;try{out.close();}catch(Exception ignored){}file.delete();}
     }
-    private File buildZip(ExportSession session) throws Exception {
+    private File buildZip(ExportSession session,MessageDigest digest) throws Exception {
         progress("export",.05,"Checking Tesla file requirements");
         File audio=new File(session.project,"audio.wav");
         JSONObject nativeReport=verifySequence(session.file,audio);
@@ -1179,7 +1237,8 @@ public final class MainActivity extends Activity {
             "Allow room for enabled moving parts. This generated show has not been physically tested on your car.\n\n"+
             "Official guide: https://github.com/teslamotors/light-show\n";
         JSONObject report=json("app","LightForge "+appVersion(),"versionCode",appVersionCode(),"target","2025 Tesla Model 3 Long Range RWD","nativeChecks",nativeReport,"choreographyChecks",session.meta.optJSONObject("validation"),"createdAt",System.currentTimeMillis());
-        try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(output),131072))) {
+        try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(
+                new DigestOutputStream(new FileOutputStream(output),digest),131072))) {
             zip.setLevel(1);addFile(zip,"LightShow/lightshow.fseq",session.file);checkCancelled();
             progress("export",.3,"Packaging the matched soundtrack");addFile(zip,"LightShow/lightshow.wav",audio);checkCancelled();
             addText(zip,"START_HERE.txt",readme);addText(zip,"Review/Validation.json",report.toString(2));

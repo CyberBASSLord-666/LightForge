@@ -8,6 +8,10 @@ on:
       - '.github/workflows/model-browser-regression.yml'
       - '.github/workflows/verify-v2.yml' # Pin parity read by the contract test.
       - 'web/**'
+      # The native cache identity covers these Android inputs as well.
+      - 'android/native-runtime.json'
+      - 'android/src/com/cyberbasslord/lightforge/Native*.java'
+      - 'android/src/com/cyberbasslord/lightforge/Studio*.java'
       - 'tools/prepare_game.py'
       - 'tools/prepare_deux.py'
       - 'tools/model_export_guard.py'
@@ -47,6 +51,7 @@ jobs:
         with:
           sparse-checkout: |
             .github
+            android
             web
             tools
             tests
@@ -156,7 +161,7 @@ jobs:
         if: ${{ !cancelled() && steps.model_assets.outcome == 'success' }}
         run: |
           python3 tools/verify_analysis_assets.py
-          git diff --exit-code -- web tools qa/release-${{ env.LIGHTFORGE_RELEASE }}/analysis-browser.cjs
+          git diff --exit-code -- android web tools qa/release-${{ env.LIGHTFORGE_RELEASE }}/analysis-browser.cjs
       - name: Collect only bounded public-fixture diagnostics, including failures
         if: always()
         run: |
