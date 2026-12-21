@@ -45,11 +45,12 @@ For local production builds, supply `lightforge-release.jks` and
 Verify the public certificate fingerprint for the target version against
 [VERSIONING.md](VERSIONING.md). Stop on a mismatch.
 
-**2.4.4 requires a fresh install.** The Android package name stays the same,
-but the release certificate changes. Obtain the official release APK before
-uninstalling 2.4.3 or earlier. Uninstalling removes all local projects and
-settings. The [user guide](docs/USER_GUIDE.md) covers optional ZIP backups
-and restoration. Future updates should use the new certificate.
+**2.4.5 supports an in-place update from the official 2.4.4 release.**
+The Android package and signing certificate stay the same and the version
+code increases to 20405. Users on 2.4.3 or earlier need a fresh installation
+because the signer changed at 2.4.4. Uninstalling deletes local projects
+and settings. Download the new APK and follow the
+[backup instructions](docs/USER_GUIDE.md#install-lightforge-245) first.
 
 ### Private release signing from 2.4.4 onward
 
@@ -61,7 +62,16 @@ branch and requires the repository owner's approval. Repository readers cannot
 retrieve these values. GitHub does not offer a plaintext download of a stored
 secret.
 
-For a future release, review the exact workflow revision and candidate SHA-256
+For 2.4.5, merging the preparation request on main starts the existing index
+job. After it succeeds, the Sign verified LightForge 2.4.5 workflow presents
+the candidate SHA-256 and immutable build identity in its review summary.
+Check these and the workflow revision before approving the deployment in
+GitHub. The job checks the same identity again, signs on a disposable runner
+and uploads only `signed-apk.delta.json`. It does not publish a release.
+Use the separate publication workflow with that delta and its verified
+request. The signing helper is version-specific.
+
+For a future release, review the workflow revision and candidate SHA-256
 before approving a signing job. Use a manual job on protected `main` with that
 environment, read-only permissions and no checkout of application code. Verify
 the successful main run, its sealed APK hash and version before signing. Limit
@@ -88,7 +98,7 @@ Local builds still require the full publication checks.
 
 ## Bounded host proof and current-build admission
 
-The 2.4.4 consumer uses [the reviewed replay policy](tools/inference_replay_policy.json)
+The 2.4.5 consumer uses [the reviewed replay policy](tools/inference_replay_policy.json)
 and `tools/replay_inference_proof.py`. It preserves the original 2.4.2 producer,
 request, registration, proof, verifier and QA protocol. Only release metadata
 and the explicitly pinned current verification workflow may differ from the
@@ -99,7 +109,7 @@ overwriting the current checkout.
 
 This is reuse of the original measured result, with a fresh current
 commit/tree/session admission. It does not allocate another timing campaign or
-claim another speedup. Current 2.4.4 browser, actual-model, Android, source,
+claim another speedup. Current 2.4.5 browser, actual-model, Android, source,
 release-signature and payload checks still run. CI supplies its scoped
 `GITHUB_TOKEN` for independent Actions/proof retrieval; a standalone local
 replay also needs authenticated access and a fresh evidence session. A copied
@@ -351,11 +361,15 @@ Android, sealed-evidence, original-signature and qualified-payload requirements.
 The reviewed cross-version replay admits only the unchanged Deux execution
 identity; it does not report a new timing result or a whole-analysis gain.
 The [2.4.4 / 20404 declaration](releases/v2.4.4/quality-gate-declaration.json)
-applies the automated release checks to this requested update. Full verification
-uses a fresh Android 15 emulator with Mesa software graphics. Reconstruction
-uses the same Ubuntu 24.04 decoder setup as verification. Publication requires
-the new 2.4.4 signing certificate and a byte-for-byte match of the qualified
-application payload.
+introduced the current signing certificate and the one-time fresh install.
+
+The [2.4.5 / 20405 declaration](releases/v2.4.5/quality-gate-declaration.json)
+continues the version-specific automated checks. Verification uses a fresh
+Android 15 emulator with Mesa software graphics. Reconstruction uses the
+same Ubuntu 24.04 decoder setup as verification. Publication requires the
+2.4.4 signing certificate, fresh source-bound evidence and a byte-for-byte
+match of the qualified application payload. Real phone and vehicle results
+remain unverified.
 No future version is automatically admitted.
 
 `build.sh` additionally requires a passing exact-source inference admission

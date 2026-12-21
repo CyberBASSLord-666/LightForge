@@ -1,54 +1,60 @@
-# LightForge 2.4.4
+# LightForge 2.4.5
 
-## Fresh install required
+Compare arrangements, rework part of a song and film the result. LightForge
+runs offline on Android with no account, subscription or API key.
 
-LightForge 2.4.4 uses a new signing certificate for the same Android package.
-New users can install the official APK directly.
+## Install or update
 
-If you have 2.4.3 or earlier, **uninstalling deletes local projects and settings**.
+Download **LightForge-2.4.5.apk** from the assets on this release.
 
-1. Download the official 2.4.4 APK from [GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases) when available. Keep the current app until you have the APK.
-2. To keep a show, tap **Export** and save its ZIP outside LightForge, for example in Downloads. Skip this step to start over.
-3. Uninstall the old app once, then install 2.4.4. To restore a ZIP, open **My shows → Restore backup**.
+- **Official 2.4.4** — Open the APK and choose **Update**. Keep 2.4.4
+  installed. Both releases use the same signing certificate.
+- **2.4.3 or earlier** — **Uninstalling erases local projects and settings.**
+  Before removing the old app, download the new APK and use **Export** to
+  save each show's ZIP outside LightForge. Confirm the copies are there.
+  Uninstall the old version, install 2.4.5, then use **My shows → Restore
+  backup** for each ZIP.
+- **First installation** — Open the APK and choose **Install**. LightForge
+  requires Android 8 or newer and a current Android System WebView.
 
-Future releases signed with the new certificate should install over 2.4.4.
-The new certificate’s SHA-256 fingerprint is
+## What to try first
+
+1. **Find best take** compares your current arrangement with up to three
+   alternatives using the saved analysis. Review the scores and tradeoffs,
+   then switch between **A** and **B** to hear the difference.
+2. **Studio** reduces audio transfers and can reuse verified separation
+   work across compatible updates. The time estimate uses newly processed
+   passages and covers the current stage. The first analysis after upgrading
+   may still need a fresh pass.
+3. **Edit show** lets you redo one section. Pick one of six directions and
+   audition up to three variations on a loop. LightForge checks that the
+   frames outside the passage stay identical.
+4. **Director camera** follows the music and active lamps. Try Gallery,
+   Rainy street, Garage or Photo bay, load a temporary wrap, or inspect
+   individual lights in **Close-up**. **Export a video** renders a WebM
+   with stereo audio at 1080p or 4K, 30 or 60 fps on supported devices.
+   Keep LightForge visible while it renders. Use **Export** for the car.
+5. **Follow drums and melody** adds accents for estimated drum hits, fills
+   and a lead line. It starts enabled on new songs. Existing projects keep
+   their saved arrangements.
+6. **Match timing to my car** uses a local recording of a separate test
+   show to estimate lamp delay and movement. Review the measurements before
+   applying them. The app retains minimum travel allowances and keeps the
+   recording out of the project.
+
+Android now checks the saved ZIP against the prepared copy before confirming
+export. If the check fails, you can retry the save.
+
+## Verification
+
+Android version code **20405**. Signing certificate SHA-256
 `d2c8a645083928fc4e54611af51a28bba10296192cf4109b970f6720986c87ca`.
 
-## Create a show
+The release includes **SHA256SUMS.txt** for the APK and
+**release-verification.json** for the checks and their scope.
+Whole-song speed, thermal behavior, rendering support on individual phones
+and physical vehicle timing remain unverified. Instrument estimates can
+miss overlapping sounds. Camera frame rate and audio timing affect calibration.
 
-Choose a song, select a style and start the show from the guided setup.
-Studio keeps the full separation model. Balanced uses a lighter model when
-you want to get to the preview sooner. Both work offline.
-
-## What changed
-
-- On supported Android phones, Studio can process two adjacent passages
-  together. It checks available memory, battery saver, temperature and
-  elapsed time. It returns to one worker when conditions change.
-- Studio can reuse verified passages from earlier edits. Changing audio
-  near a boundary also refreshes any neighboring passage that depends on it.
-- Balanced transfers the spectrum once for both model passes. Native
-  processing wakes the app when the result is ready.
-- A new song starts with automatic tempo and a neutral timing offset.
-  Reopening a saved song restores its own corrections.
-- Progress controls stay visible on short screens. LightForge now warns
-  you when Android restricts screen-off analysis.
-- Rehearsal loops help you inspect missed accents and long gaps. Closely
-  spaced vocal and bass hits retain their timing at export.
-- The Highland preview separates the lower red, amber and white lamp
-  regions and shows the cargo area when the decklid opens.
-- Opening a saved show has clearer recovery options. A failed restore
-  keeps the saved project intact.
-
-## Performance
-
-On a Linux CPU host, processing the 12 native Studio passages of the bundled
-64-second demo took 282.40 seconds with automatic scheduling and 428.71
-seconds with one worker. Both runs matched all reference outputs. This
-single comparison excludes WebView, final mixing and later analysis. The
-separate three-job Balanced comparison took 15.55 seconds versus 22.83
-seconds with identical compared outputs. See the
-[measurements and test conditions](https://github.com/CyberBASSLord-666/LightForge/pull/76).
-Phone timings vary, especially as the device warms up. Physical vehicle
-behavior and full-song processing time on a handset remain unmeasured.
+See the [user guide](https://github.com/CyberBASSLord-666/LightForge/blob/v2.4.5/docs/USER_GUIDE.md)
+for recording instructions, backup and USB setup.
