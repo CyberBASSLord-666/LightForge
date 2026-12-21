@@ -90,8 +90,12 @@ def review(head, prep_id):
     check_run(run, run_id, sha, '.github/workflows/verify-v2.yml')
     require(api(f'contents/version.json?ref={sha}', raw=True) == VERSION, 'Wrong release')
     comparison = api(f'compare/{sha}...{head}')
+    # A newly qualified build can supersede a failed preparation. In either
+    # case only the single inert request may differ from the verified tree.
+    changes = comparison['files']
     require(comparison['status'] == 'ahead' and comparison['merge_base_commit']['sha'] == sha
-            and [(f['filename'], f['status']) for f in comparison['files']] == [(REQUEST, 'added')],
+            and len(changes) == 1 and changes[0]['filename'] == REQUEST
+            and changes[0]['status'] in ('added', 'modified'),
             'Only the preparation request may change after CI')
     tree = api(f'git/commits/{sha}')['tree']['sha']
     require(re.fullmatch('[0-9a-f]{40}', tree), 'Invalid tree')
