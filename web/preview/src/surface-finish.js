@@ -1,3 +1,28 @@
+import {locations,selectLocation} from './locations.js';
+
+// A secondary environment lobe follows the actual city, garage fixtures
+// or studio cards as the lens circles the car. Keep the prefiltered atlas
+// for rough base-coat illumination. Only the polished interface samples
+// the local environment; the stock preview stages keep their small shader.
+function reflectLocation(m,venue){
+ const before=m.onBeforeCompile,key=m.customProgramCacheKey();
+ m.customProgramCacheKey=()=>key+'|environment';
+ m.onBeforeCompile=function(shader,renderer){
+  before.call(this,shader,renderer);
+  if(!m.defines.LOCATION)return;
+  shader.uniforms.venue=venue;
+  shader.fragmentShader=locations+shader.fragmentShader.replace('#include <opaque_fragment>',`
+   vec3 sight=inverseTransformDirection(-geometryViewDir,viewMatrix);
+   vec3 ray=inverseTransformDirection(reflect(-geometryViewDir,normal),viewMatrix);
+   vec3 hit=cameraPosition+sight*length(vViewPosition);
+   float fresnel=pow(1.-saturate(dot(geometryViewDir,normal)),5.);
+   vec3 landmark=location(hit,ray,.078+.36*geometryRoughness);
+   outgoingLight+=landmark*(.047+fresnel*.31);
+   #include <opaque_fragment>
+  `);
+ };
+}
+
 // The body, doors and glass share the imported model's metre scale. Keep
 // detail in local coordinates so it travels with the trunk and mirrors.
 function layer(material,tag,chunk,body,finish=''){
@@ -26,6 +51,11 @@ function enamel(material){
   // metallic finishes retain more of the coloured base reflection.
   float pearl=smoothstep(.20,.77,min(diffuseColor.r,min(diffuseColor.g,diffuseColor.b)));
   metalnessFactor*=1.-.67*pearl;
+  // Interference pigment takes on a subtle cool cast at grazing incidence,
+  // warm at the face. The change in hue does not modify the saved swatch.
+  float face=saturate(dot(normal,normalize(vViewPosition)));
+  diffuseColor.rgb*=mix(vec3(1.),mix(vec3(.89,.96,1.1),vec3(1.035,1.015,.97),face),pearl);
+  roughnessFactor+=.015*pearl;
   // A cell represents a patch of metallic grains. Suppress micro-contrast
   // smoothly as the projected footprint exceeds the patch on small screens.
   vec3 cell=finishPosition*718.;
@@ -36,6 +66,9 @@ function enamel(material){
   float grain=(fract((h.x+h.y)*h.z)-.5)*detail;
   roughnessFactor-=grain*.063;
   diffuseColor.rgb*=1.+grain*.064;
+  float glint=smoothstep(.39,.50,grain)*smoothstep(.11,.68,face);
+  roughnessFactor=max(.17,roughnessFactor-.041*glint);
+  diffuseColor.rgb*=1.+glint*.086;
  `,`
   // Modelled door gaps are just a few millimetres wide. Integrate their
   // darkness across each pixel so bright finishes keep their panel lines.
@@ -89,14 +122,14 @@ function glazing(material,fixed){
 // occur on several moving parts as well as the static body. Never patch the
 // transparent optical covers, which share a source name with the right windows.
 export function finishSurfaces(root){
- const seen=new Set();
+ const seen=new Set(),reflective=[],venue={value:0};
  root.traverse(mesh=>{
   const m=mesh.material;
   if(!mesh.isMesh||mesh.userData.lamp||seen.has(m))return;
   seen.add(m);
-  if(m.isMeshPhysicalMaterial&&m.clearcoat>0)enamel(m);
-  else if(m.transparent&&m.name==='Geoextwindow0021Mtl')glazing(m,true);
-  else if(m.transparent&&mesh.userData.rigPart?.startsWith('window'))glazing(m,false);
+  if(m.isMeshPhysicalMaterial&&m.clearcoat>0){enamel(m);reflective.push(m);}
+  else if(m.transparent&&m.name==='Geoextwindow0021Mtl'){glazing(m,true);reflective.push(m);}
+  else if(m.transparent&&mesh.userData.rigPart?.startsWith('window')){glazing(m,false);reflective.push(m);}
   else if(m.name==='Georimblurlfsub021Mtl'){
    m.roughness=.235;m.metalness=.88;m.color.set(0xa8b1bb);
   }else if(m.name==='Tire1Mtl'){
@@ -104,4 +137,6 @@ export function finishSurfaces(root){
    m.normalScale.setScalar(.91);m.roughness=.86;
   }
  });
+ for(const m of reflective)reflectLocation(m,venue);
+ return index=>{for(const m of reflective)selectLocation(m,venue,index);};
 }

@@ -252,6 +252,27 @@
     try { if (app.redo) await app.redo(); } catch (error) { app.toast(error.message, true); }
     refresh();
   };
+  // A compiled edit replaces the current version only after the worker has
+  // sealed it. Keep the audition pair separate from the durable Undo stack.
+  async function comparePrepared(before,result,settings) {
+    if (!ready() || switching || !app.currentShowMatches() ||
+        before.projectId !== app.state.project?.id || !before.compiled ||
+        before.compiled.sha256 !== app.state.compiled?.sha256 ||
+        before.renderedSettingsKey !== app.state.renderedSettingsKey)
+      throw Error('The show changed during comparison. Try again.');
+    if (!result?.show?.validation?.valid || !result.compiled || !result.header)
+      throw Error('The new arrangement failed validation.');
+    switching = true;
+    try {
+      const after = {...before, settings, compiled:result.compiled, show:result.show,
+        exportHeader:result.header, renderedSettingsKey:JSON.stringify(settings)};
+      await app.restoreSnapshot(after);
+      if (app.state.project?.id !== before.projectId || app.state.show !== result.show) return false;
+      snapshots = { A:before, B:app.captureSnapshot() };
+      comparing = true; branch = 'B';
+      return true;
+    } finally { switching = false; refresh(); }
+  }
   async function newVariation() {
     if (!ready() || switching) return;
     const previous = app.captureSnapshot?.();
@@ -476,6 +497,6 @@
   audio.addEventListener('play', () => { if (comparing) refresh(); });
   audio.addEventListener('pause', () => { if (comparing) refresh(); });
   document.addEventListener('lightforge:changed', refresh);
-  window.StudioTools = { refresh, newVariation, switchVariation, seekBeat, loopPassage, overlayVoiceRegion, getLoop: () => ({ ...loop }) };
+  window.StudioTools = { refresh, comparePrepared, newVariation, switchVariation, seekBeat, loopPassage, overlayVoiceRegion, getLoop: () => ({ ...loop }) };
   refresh();
 })();

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {locations} from './locations.js';
 
 // A 22 x 26 metre photo bay. The visible walls and their rough reflection in
 // the floor use the same ray/plane intersections. Keep all dimensions in world
@@ -58,7 +59,7 @@ export const galleryShader=`
 export function gallery(){
  // Only the interior face is visible. Even an exterior zoom can look through
  // the near wall, without ever covering the foreground car or the transport.
- const material=new THREE.ShaderMaterial({side:THREE.BackSide,
+ const material=new THREE.ShaderMaterial({side:THREE.BackSide,uniforms:{venue:{value:0}},
   vertexShader:`
    varying vec3 positionInBay;
    void main(){
@@ -69,10 +70,15 @@ export function gallery(){
   fragmentShader:`
    varying vec3 positionInBay;
    ${galleryShader}
+   ${locations}
    void main(){
     vec3 ray=normalize(positionInBay-cameraPosition);
     float blur=clamp(.62*length(fwidth(positionInBay)),.018,.18);
-    gl_FragColor=vec4(bay(cameraPosition,ray,blur),1.);
+    #ifdef LOCATION
+     gl_FragColor=vec4(location(cameraPosition,ray,blur),1.);
+    #else
+     gl_FragColor=vec4(bay(cameraPosition,ray,blur),1.);
+    #endif
    }`
  });
  const wall=new THREE.Mesh(new THREE.BoxGeometry(22,10,26),material);

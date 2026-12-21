@@ -57,6 +57,92 @@
     const roleEnvelope=(role,t,fallback)=>{if(!role.envelope?.length||!(role.envelopeStep>0))return clamp(fallback);const x=clamp((t-(role.envelopeOffset||0))/role.envelopeStep,0,role.envelope.length-1),i=Math.floor(x),f=x-i;return clamp(role.envelope[i]*(1-f)+(role.envelope[Math.min(i+1,role.envelope.length-1)]||0)*f);};
     return {active,energyAt,sectionAt,periodAt,beatInfo,phraseAt,meter,vocalAt:t=>roleAt(voiceIndex,t),vocalNoteAt:t=>roleAt(noteIndex,t),bassAt:t=>roleAt(bassIndex,t),roleEnvelope};
   }
+  // Additional instruments only use idle lanes. All existing source events,
+  // downbeats, semantic rescues, physical recovery gaps and user edits have
+  // already claimed their space. No hit can move to a less accurate time.
+  function allocateInstruments(m,s,ctx,sceneAt,anchors,place){
+    const counts=()=>({kick:0,snare:0,hat:0,crash:0,fill:0,lead:0});
+    const detected=counts(),accepted=counts();
+    const report={version:1,active:false,estimated:true,inputStem:'accompaniment',
+      detected,accepted,suppressed:{weak:0,rest:0,dense:0,occupied:0}};
+    const pool=[];
+    for(const hit of m.hits||[])pool.push(hit);
+    let lastPitch=null;
+    for(const note of m.melodyNotes||[]){
+      const rising=lastPitch===null?note.midi>=65:note.midi>lastPitch;
+      pool.push({...note,kind:'lead',time:note.start,duration:note.end-note.start,rising});
+      lastPitch=note.midi;
+    }
+    function reservedByStructure(time,duration){
+      // Inspect the complete anchor list, including windows omitted from the
+      // bounded display report. A new cue cannot run into a protected pause.
+      for(let i=lower(anchors,time-.36,'semanticEventTime');i<anchors.length;i++){
+        const anchor=anchors[i],at=anchor.semanticEventTime;
+        if(at>time+duration+.08)break;
+        const [before,after]=anchor.tier==='climax'?[.08,.36]:anchor.tier==='structural'?[.06,.30]:[.04,.22];
+        if(time+duration>=at-before&&time<=at+after)return true;
+      }
+      return false;
+    }
+    const weight={kick:1,snare:.95,hat:.48,crash:1.12,fill:1.22,lead:1.04};
+    const importance=hit=>weight[hit.kind]*hit.confidence*(.45+.55*hit.strength);
+    const occupied=new Map(),gestures=[];
+    for(const hit of pool.sort((a,b)=>importance(b)-importance(a)||a.time-b.time)){
+      const {kind,time:t,strength,confidence}=hit;
+      detected[kind]++;
+      const scene=sceneAt(t),power=scene.intensity,cinematic=scene.style==='cinematic';
+      const threshold=(cinematic?.80:.72)-.09*s.sensitivity;
+      if(confidence<threshold||strength<.19||power<.12||cinematic&&kind==='hat'&&strength<.85){
+        report.suppressed.weak++;continue;
+      }
+      const period=ctx.periodAt(Math.max(0,lower(m.beats,t)-1));
+      const width=kind==='lead'?Math.min(hit.duration,period*.85,.62):
+        kind==='crash'?.30:kind==='kick'?.16:kind==='snare'?.14:.12;
+      if(width<.10||ctx.energyAt(t)<.12||reservedByStructure(t,width)){
+        report.suppressed.rest++;continue;
+      }
+      // Thin weak decorations before stronger ones on the local beat clock.
+      const spacing=clamp(period*(cinematic?.85:.57-.22*power),.105,.58);
+      const bin=Math.floor(t/.6);
+      let dense=false;
+      for(let i=bin-1;i<=bin+1;i++)if((occupied.get(i)||[]).some(x=>Math.abs(t-x.time)<Math.max(spacing,x.spacing))){dense=true;break;}
+      if(dense){report.suppressed.dense++;continue;}
+      const group=occupied.get(bin)||[];
+      group.push({time:t,spacing});occupied.set(bin,group);
+      gestures.push({hit,width});
+    }
+    // Reserve symmetrical pairs atomically. Tiny hats travel left to right,
+    // a rising melodic interval moves the contour to the passenger side.
+    let hats=0,rollEnd=-1,stroke=0;
+    for(const {hit,width} of gestures.sort((a,b)=>a.hit.time-b.hit.time)){
+      const {kind,time:t}=hit;
+      let groups;
+      if(kind==='kick')groups=[['brakes'],['left-tail','right-tail']];
+      if(kind==='snare')groups=t<=rollEnd?
+        [[++stroke%2?'right-front-turn':'left-front-turn'],[stroke%2?'right-rear-turn':'left-rear-turn']]:
+        [['left-inner','right-inner'],['left-combined','right-combined'],['reverse']];
+      if(kind==='hat'){
+        const side=hats++%2?'right':'left';
+        groups=[[side+'-repeater'],[side+'-front-turn']];
+      }
+      if(kind==='crash')groups=[['left-signature','right-signature'],['left-outer','right-outer']];
+      if(kind==='fill'){
+        groups=[['left-front-turn'],['left-rear-turn'],['right-front-turn'],['right-rear-turn']];
+      }
+      if(kind==='lead'){
+        const side=hit.rising?'right':'left';
+        groups=[[side+'-signature'],[side+'-inner']];
+      }
+      const routed=groups?.find(ids=>place(ids,hit,width));
+      if(routed){
+        accepted[kind]++;
+        if(kind==='fill'){rollEnd=t+hit.duration+.005;stroke=routed[0].startsWith('right-')?1:0;}
+      }
+      else report.suppressed.occupied++;
+    }
+    report.active=Object.values(accepted).some(n=>n>0);
+    return report;
+  }
   function compose(show,m,s,movement={accents:[]},semanticStrategy=null,options={},vocalStrategy=null){
     const timing=options?.timing;
     let token=timing?.begin('performance.choreography_planning'),scope='light-candidate-planning';
@@ -559,6 +645,49 @@
       }
       semanticTargetAllocation={enabled:true,maxAllocations:maxTargets,minimumSalience,tiers:Array.from(allowedTiers).sort(),...summary,rows,omittedTargets:Math.max(0,rawTargets.length-maxTargets)};
     }
+    let instruments;
+    if(s.instrumentDetail===true){
+      const edits=new Map();
+      for(const cue of s.manualCues||[]){
+        const list=edits.get(cue.outputId)||[];
+        list.push({start:cue.start,end:cue.end});edits.set(cue.outputId,list);
+      }
+      for(const rows of edits.values()){
+        rows.sort((a,b)=>a.start-b.start);
+        // A short nested edit must not hide an earlier, longer reservation.
+        for(let i=1;i<rows.length;i++)rows[i].end=Math.max(rows[i].end,rows[i-1].end);
+      }
+      instruments=allocateInstruments(m,s,ctx,sceneAt,semanticState?.anchors||[],(ids,hit,width)=>{
+        const t=hit.time,start=t+shift,section=ctx.sectionAt(t),stop=Math.min(start+width,end,section.end+shift);
+        if(start<0||stop-start<.10-1e-8)return false;
+        const group=[];
+        for(const id of ids){
+          if(!enabled(id)||reserved(id,start,stop))return false;
+          const cue={id,start,end:stop,sectionIndex:section.index,kind:'instrument '+hit.kind,instrument:hit.kind,
+            semanticRole:hit.kind==='lead'?'melody':'percussion',estimated:true,priority:12,
+            strength:hit.strength,fade:0,release:0,serial:serial+group.length,target:start,
+            sourceEventTime:t,sourceConfidence:hit.confidence,...(hit.kind==='lead'?{midi:hit.midi,frequency:hit.frequency}:{})};
+          const slot=placement(cue);
+          if(!slot.ok||!ctx.active((slot.a+.5)*step-shift))return false;
+          const {a,b,lane,index}=slot,cal=s.vehicleTimingCalibration?.enabled?s.vehicleTimingCalibration.outputs?.[id]:null;
+          const repeat=(cal?.minimumRepeatIntervalMs||0)/1000;
+          if((b-a)*s.stepMs<(cal?.minimumUsefulDurationMs||0)||
+             (index&&(a-lane[index-1].a)*step<repeat)||
+             (index<lane.length&&(lane[index].a-a)*step<repeat))return false;
+          const spans=edits.get(id);
+          if(spans){
+            const gap=Math.max(repeat,(recoveryFrames+1)*step);
+            const i=lower(spans,b*step+gap,'start')-1;
+            if(i>=0&&spans[i].end>a*step-gap)return false;
+          }
+          for(let f=a;f<b;f++)if(!ctx.active((f+.5)*step-shift))return false;
+          group.push({cue,slot});
+        }
+        for(const {cue,slot} of group)accept(cue,slot);
+        serial+=group.length;
+        return true;
+      });
+    }
     timing?.end(token,{scope});scope='accepted-light-frame-commands';token=timing?.begin('performance.vehicle_realization');
     const frames=show.frames;
     for(const cue of accepted){
@@ -586,9 +715,104 @@
       meter:ctx.meter,recurringMotifGroups:Array.from(new Set(show.sections.filter(x=>x.recurrenceGroup).map(x=>x.recurrenceGroup))).length,lockedSections:show.sections.filter(x=>x.locked).length,timingScope:'Command placement within half a frame of an in-range selected musical target. Boundary continuations are excluded; audio detection and vehicle response are separate estimates.',
       symmetry:{...symmetry,policy:'Requested left/right pairs are allocated atomically; intentional alternating detail and disabled outputs stay independent.'},
       boundaryClipping:{startClippedOutputCues:accepted.filter(c=>c.boundaryClip?.start).length,endClippedOutputCues:accepted.filter(c=>c.boundaryClip?.end).length,releaseOmittedOutputCues:accepted.filter(c=>c.releaseOmittedForBoundary).length,scope:'Source spans intersect the export interval; pre-show attacks are not retimed or credited as synchronized attacks.'},
+      ...(instruments?{instruments}:{}),
       ...(semanticTargetAllocation?{semanticTargetAllocation}:{})
     }};
     }finally{timing?.end(token,{scope});}
   }
-  const api={compose,context,version:'2.0.0'};root.LightPlanner=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
+  // Translate complete, already allocated physical commands. Re-running the
+  // allocator against earlier times could lose a high-priority attack. A
+  // constant advance per output keeps the hold, ramp and inter-attack spacing
+  // exact wherever consecutive commands can both move.
+  function applyLampTiming(show,lighting,{project=false}={}){
+    const s=show.settings,cal=s.vehicleTimingCalibration;
+    if(s.applyLampTiming!==true||!cal?.enabled||lighting.diagnostics.lampTiming)return;
+    const step=show.stepMs/1000,offset=s.offsetMs/1000,gap=Math.ceil(.08/step-1e-9);
+    const tracks=new Set(s.manualCues.map(c=>c.outputId)),lanes=new Map();
+    const counts=()=>({advancedCues:0,protectedCues:0,blockedCues:0});
+    const report={schemaVersion:1,calibrationId:cal.calibrationId,...counts(),outputs:{}};
+    for(const output of PROFILE.outputs){
+      if(output.kind!=='light'||!output.available||s.outputEnabled[output.id]===false)continue;
+      const entry=cal.outputs[output.id],latency=entry?.activationLatencyMs;
+      if(!Number.isFinite(latency)||latency<=0||latency>350)continue;
+      const advance=Math.min(Math.floor(350/show.stepMs),Math.round(latency/show.stepMs));
+      const row=report.outputs[output.id]={activationLatencyMs:latency,advanceFrames:advance,leadAdjusted:false,...counts()};
+      const repeat=Math.ceil((entry.minimumRepeatIntervalMs||0)/show.stepMs);
+      lanes.set(output.id,{output,row,repeat,prior:null});
+    }
+    if(!lanes.size)return;
+    // A section audition compares against the unedited, calibrated baseline.
+    // Project only one byte per physical lamp per frame, never a second FSEQ.
+    const baseline=project?{channels:new Set(),tracks:new Map()}:null;
+    if(project)for(const lane of lanes.values()){
+      for(const channel of lane.output.channels)baseline.channels.add(channel);
+      lane.track=new Uint8Array(show.frameCount);
+      baseline.tracks.set(lane.output.channels[0],lane.track);
+    }
+    // Include muted regions and unused tails of authored accents. Neither has
+    // to contain any nonzero bytes in order to express an editorial decision.
+    const edits=[];
+    for(const cue of s.musicCues.concat(s.vocalRegions).sort((a,b)=>a.start-b.start)){
+      const start=cue.start+offset,end=cue.end+offset,last=edits.at(-1);
+      if(last&&start<=last.end)last.end=Math.max(last.end,end);
+      else edits.push({start,end});
+    }
+    const {frames}=show;
+    function canMove(cue,lane,first){
+      const section=show.sections[cue.sectionIndex],{prior,repeat,output}=lane;
+      if(!section||first<0||cue.start-lane.row.advanceFrames*step< -1e-8||cue.b>show.frameCount-1||cue.b<=cue.a)return false;
+      const from=Math.ceil(section.start/step-1e-8),until=Math.ceil(section.end/step-1e-8);
+      // Neither a new take in the previous section nor a later edit in this
+      // one may change the other side of a seam.
+      if(first<from+(from?Math.max(gap,repeat-1):0)||cue.b>until)return false;
+      if(prior&&(first<prior.b+gap||first-prior.a<repeat))return false;
+      for(let f=first;f<cue.b;f++){
+        if(!lighting.context.active((f+.5)*step-offset))return false;
+        if(project&&f<cue.a){
+          if(lane.track[f])return false;
+          continue;
+        }
+        const value=frames[f*200+output.channels[0]-1];
+        if(f<cue.a?value!==0:value===0)return false;
+        for(const ch of output.channels)if(frames[f*200+ch-1]!==value)return false;
+      }
+      return true;
+    }
+    for(const cue of lighting.events){
+      const lane=lanes.get(cue.id);
+      if(!lane)continue;
+      const {output,row}=lane,{a,b}=cue,first=a-row.advanceFrames;
+      const edit=edits[lower(edits,b*step,'start')-1];
+      let outcome,advance=0;
+      if(tracks.has(cue.id)||cue.manual||cue.cueId||cue.boundaryClip||edit&&edit.end>first*step){
+        outcome='protectedCues';
+      }else{
+        advance=row.advanceFrames&&canMove(cue,lane,first)?row.advanceFrames:0;
+        if(!project)cue.lampTiming={calibrationId:cal.calibrationId,activationLatencyMs:row.activationLatencyMs,originalFrame:a,advanceFrames:advance};
+        outcome=advance?'advancedCues':'blockedCues';
+        if(!project&&advance){
+          // Increasing frame order is safe for an overlapping left shift.
+          // Clear only the old tail, including for pulses shorter than the lead.
+          for(let f=a;f<b;f++)for(const ch of output.channels)frames[(f-advance)*200+ch-1]=frames[f*200+ch-1];
+          for(let f=Math.max(a,b-advance);f<b;f++)for(const ch of output.channels)frames[f*200+ch-1]=0;
+          cue.a=first;cue.b=b-advance;cue.actualStart=first*step;cue.actualEnd=cue.b*step;
+          // Keep source times, offset and beat anchors on the soundtrack clock.
+          for(const key of ['start','end','releaseStart','target'])if(Number.isFinite(cue[key]))cue[key]-=advance*step;
+          row.leadAdjusted=true;
+        }
+      }
+      if(project){
+        for(let f=a;f<b;f++)lane.track[f-advance]=frames[f*200+output.channels[0]-1];
+        lane.prior={a:a-advance,b:b-advance};
+      }else{
+        row[outcome]++;report[outcome]++;
+        lane.prior=cue;
+      }
+    }
+    if(project)return baseline;
+    lighting.events.sort((a,b)=>a.start-b.start||a.serial-b.serial);
+    lighting.diagnostics.lampTiming=report;
+    lighting.diagnostics.timingScope='Frame error compares exported commands with their requested times after lamp correction. Predicted light response uses the configured activation delay. Boundary continuations are excluded.';
+  }
+  const api={compose,context,applyLampTiming,version:'2.0.0'};root.LightPlanner=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

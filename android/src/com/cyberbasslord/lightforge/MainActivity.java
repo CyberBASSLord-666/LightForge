@@ -35,7 +35,17 @@ public final class MainActivity extends Activity {
     private static final ExecutorService diagnosticWorker=Executors.newSingleThreadExecutor();
     private static final AtomicBoolean diagnosticExporting=new AtomicBoolean();
     private String diagnosticName;
+    private static final int PICK_PREVIEW_MEDIA=108;
+    private ValueCallback<Uri[]> mediaCallback;
+    private WebView mediaOwner;
+    private boolean selectingVideo;
+    private void finishMediaPick(Uri uri){
+        ValueCallback<Uri[]> callback=mediaCallback;
+        WebView owner=mediaOwner;mediaCallback=null;mediaOwner=null;
+        if(callback!=null)callback.onReceiveValue(uri!=null&&owner==web?new Uri[]{uri}:null);
+    }
     private volatile WebView web;
+    private MovieExportBridge movieExport;
     private volatile long previewGeneration;
     private FrameLayout previewRoot;
     private volatile boolean foreground;
@@ -173,7 +183,26 @@ public final class MainActivity extends Activity {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSupportMultipleWindows(false);
         s.setBuiltInZoomControls(false);s.setTextZoom(100);s.setDatabaseEnabled(false);
         created.addJavascriptInterface(new Bridge(created,createdGeneration),"Android");
+        movieExport=new MovieExportBridge(this,created);
+        created.addJavascriptInterface(movieExport,"AndroidMovie");
         created.setWebChromeClient(new WebChromeClient(){
+            @Override public boolean onShowFileChooser(WebView owner,ValueCallback<Uri[]> reply,FileChooserParams params){
+                if(owner!=web||mediaCallback!=null||params.getMode()!=FileChooserParams.MODE_OPEN||
+                   !(ORIGIN+"/index.html").equals(owner.getUrl())){
+                    reply.onReceiveValue(null);return true;
+                }
+                String accepts=android.text.TextUtils.join(",",params.getAcceptTypes());
+                selectingVideo=accepts.contains("video/");
+                if(!selectingVideo&&!accepts.contains("image/")){reply.onReceiveValue(null);return true;}
+                mediaCallback=reply;mediaOwner=owner;
+                Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(selectingVideo?"video/*":"image/*").putExtra(Intent.EXTRA_LOCAL_ONLY,true)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                if(!selectingVideo)picker.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/png","image/jpeg","image/webp"});
+                try{startActivityForResult(picker,PICK_PREVIEW_MEDIA);}
+                catch(RuntimeException e){finishMediaPick(null);}
+                return true;
+            }
             @Override public boolean onConsoleMessage(ConsoleMessage message){
                 if(message.messageLevel()==ConsoleMessage.MessageLevel.ERROR||message.messageLevel()==ConsoleMessage.MessageLevel.WARNING)
                     AppDiagnostics.log(MainActivity.this,message.messageLevel()==ConsoleMessage.MessageLevel.ERROR?"ERROR":"WARN","preview-console",message.message()+" at "+message.sourceId()+":"+message.lineNumber());
@@ -560,6 +589,9 @@ public final class MainActivity extends Activity {
     }
     private void releasePreview(WebView previous){
         if(previous==null||!retiredWebViews.add(previous))return;
+        if(movieExport!=null&&movieExport.owns(previous)){movieExport.dispose();movieExport=null;}
+        try{previous.removeJavascriptInterface("AndroidMovie");}catch(RuntimeException error){AppDiagnostics.record(this,"movie-bridge-cleanup",error);}
+        if(mediaOwner==previous)finishMediaPick(null);
         try{ViewParent parent=previous.getParent();if(parent instanceof ViewGroup)((ViewGroup)parent).removeView(previous);}
         catch(RuntimeException error){AppDiagnostics.record(this,"preview-detach",error);}
         try{previous.removeJavascriptInterface("Android");}catch(RuntimeException error){AppDiagnostics.record(this,"preview-bridge-cleanup",error);}
@@ -1042,6 +1074,20 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent intent) {
         super.onActivityResult(request,result,intent);
+        if(movieExport!=null&&movieExport.onResult(request,result,intent))return;
+        if(request==PICK_PREVIEW_MEDIA){
+            Uri picked=result==RESULT_OK&&intent!=null?intent.getData():null;
+            if(picked!=null&&"content".equals(picked.getScheme())){
+                try{
+                    String type=getContentResolver().getType(picked);
+                    if(type!=null&&(selectingVideo?type.startsWith("video/"):
+                        "image/png".equals(type)||"image/jpeg".equals(type)||"image/webp".equals(type))){
+                        finishMediaPick(picked);return;
+                    }
+                }catch(RuntimeException ignored){}
+            }
+            finishMediaPick(null);return;
+        }
         if(request==SAVE_DIAGNOSTICS){
             final String name=diagnosticName;diagnosticName=null;
             if(result!=RESULT_OK||intent==null||intent.getData()==null){diagnosticExporting.set(false);event("diagnosticExportFailed",json("cancelled",true,"message","Diagnostic export cancelled. The log remains on this device."));return;}

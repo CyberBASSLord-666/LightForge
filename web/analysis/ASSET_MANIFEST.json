@@ -4,16 +4,20 @@
     "sha256": "eadf8ab99ca8f0e37d2f575f0dbef4bafe09f0b5b4fd8d242687b66b5276b9ba"
   },
   "analyzer.js": {
-    "bytes": 35081,
-    "sha256": "33065d5e9b0b18fed47d44cd78492cc7c0a42571aafb9a061c142c826f387305"
+    "bytes": 37535,
+    "sha256": "4880b2320f26eeb27238bdb52fa8f271e5e400ff6f8d2e8646cc232c3287c199"
   },
   "bass-notes.js": {
-    "bytes": 20479,
-    "sha256": "27fd031e8ad74f74d50364c61d2cc93589847c1f36633892428d8545b9bea776"
+    "bytes": 20697,
+    "sha256": "4255d0a2ef05c06ffe30be4f39c611e46dfb50d41ec09007273e06c116983812"
   },
   "deux-batches.js": {
     "bytes": 942,
     "sha256": "a41deab000050cfacfe2dd3ea07113f7b64630fe77aff6fea57ee56b2f6a6625"
+  },
+  "deux-native-identity.json": {
+    "bytes": 1503,
+    "sha256": "1bfd1f772f89999e3a22391f8f8d1c50ec0be4484930078b32d0f77a40ba4c8a"
   },
   "diagnostic-clock.js": {
     "bytes": 3508,
@@ -255,6 +259,10 @@
     "bytes": 9916,
     "sha256": "52093f26d0bfe3f04bbb1563b287fafe5e61aa57a61391ea643b04d97838ca7e"
   },
+  "percussion.js": {
+    "bytes": 14149,
+    "sha256": "2d98b27bfb3f440a27205798c6d2b831b40349748c8682eac5ab918f40ec3307"
+  },
   "recurrence.js": {
     "bytes": 31249,
     "sha256": "f59fed01eb83c8aec5ef35f0d4e22ed343c9c6f9c2e3ff56b3647b7862ecfc5a"
@@ -272,28 +280,28 @@
     "sha256": "2e057fef4cd300ae158e68b91607af12dcb900f2ed5abecf7a40752a788136a5"
   },
   "salience.js": {
-    "bytes": 14216,
-    "sha256": "013211a2f7e45846c5965df0aa83523dea8a1af67fe5ffcaf89e5b67d2e6d3ee"
+    "bytes": 14418,
+    "sha256": "02392e9d8f58f0cafee8cdbb58314f68266115df8df4f650bd56f522415db5ac"
   },
   "scheduler.js": {
     "bytes": 7371,
     "sha256": "16dcd0a532a02a3be682cd73219f672763ef2e25820a4fa5797acbb8f8f9d02c"
   },
   "semantic-timeline.js": {
-    "bytes": 16403,
-    "sha256": "1928c13321c87e0cc1d4deb4b7e140027f9a4f502d14c36db45abd124dfc1c06"
+    "bytes": 17646,
+    "sha256": "9c06768627dc3ac20c3bb5faba2caf430d4c4326a51598a9dbdd3c5e1ff7509c"
   },
   "separator-deux.js": {
-    "bytes": 27533,
-    "sha256": "bb797601cae3afab8176f24baf67c67abec640736723c1ff2075138952272b9c"
+    "bytes": 28087,
+    "sha256": "389c427de96b3c8f5ded1c89325341d8fa0fa3e9a7181dfb51a4e19080417ded"
   },
   "separator-mdx.js": {
     "bytes": 14947,
     "sha256": "62bb7b1223b6db925fb9747f6fe900b775d5cfb25a93e96cd273c86537f1968b"
   },
   "stem-cache.js": {
-    "bytes": 20713,
-    "sha256": "268655516b89d3a775da8a7e201da2ed903c8052648ade22a157be1723d9c07d"
+    "bytes": 20867,
+    "sha256": "f6ff3f89b38186fc97adc5f7e69d62e9d60c4cdd8667e1a6504f20c2d0159058"
   },
   "stem-routing.js": {
     "bytes": 8980,
@@ -340,7 +348,7 @@
     "sha256": "7952754fede620a2ed200f4ceac26bd725af46ceeaf7edd678dd33a041af0b58"
   },
   "worker.js": {
-    "bytes": 68272,
-    "sha256": "837a501f0c5a5920c96f31825a85c732bdd7d9140fa964cdb2305ad4b94f7888"
+    "bytes": 72459,
+    "sha256": "e60a082a2ab42fd6cdef7a2b5fa8a972c953c74a33a09ac4c71f9b93cd745202"
   }
 }

@@ -1,0 +1,42 @@
+.lf-master,.lf-tool{display:grid;gap:12px;padding:16px;margin:12px 0;color:#f0f4ff;background:linear-gradient(120deg,#16273a,#10172a 84%);border:1px solid #324560;border-radius:16px;min-width:0}
+.lf-master-row,.lf-fields{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.lf-master-row>div{flex:1 1 150px}
+.lf-master b,.lf-tool b{font-size:15px;letter-spacing:-.015em}
+.lf-master p,.lf-tool p,.lf-master small,.lf-tool small,.lf-copy{font-size:13px;line-height:1.55;color:#bfcee3;margin:0;overflow-wrap:anywhere}
+.lf-master p[role=status],.lf-master .lf-winner,.lf-accent{color:#8fe7d9}
+.lf-master ul{padding:0;list-style:none;display:grid;gap:7px;font-size:13px}
+.lf-master summary,.lf-tool summary{font-size:14px;color:#e3edff;cursor:pointer;padding:6px 0}
+.lf-action,.lf-fields button,.lf-file{display:inline-flex;align-items:center;justify-content:center;color:#081526;background:#94ebdb;padding:10px 14px;font:inherit;font-size:13px;font-weight:700;line-height:1.4;border-radius:12px;min-height:44px;cursor:pointer;text-align:center;border:0}
+.lf-action:disabled,.lf-fields button:disabled{opacity:.5;cursor:default}
+.lf-fields button,.lf-file{background:#213047;color:#edf5ff}
+.lf-fields button[aria-pressed=true]{background:#225450;color:#a7ffef}
+.lf-fields>*{flex:1 1 auto;max-width:100%}
+.lf-tool select,.lf-tool input[type=number]{width:100%;min-width:0;padding:10px;border:1px solid #40516d;background:#111a29;color:#eef6ff;font-size:14px;border-radius:10px;min-height:44px}
+.lf-tool label{font-size:13px}
+.lf-tool [hidden],.lf-master [hidden],.lf-tool[hidden],.lf-master[hidden]{display:none!important}
+.lf-file{position:relative;overflow:hidden}
+.lf-file input{opacity:0;position:absolute;inset:0;cursor:pointer;width:100%;height:100%;margin:0}
+.lf-file:focus-within{outline:2px solid #ac9aff}
+.lf-camera{margin:14px 0;padding:12px}
+.lf-action[aria-pressed=true]{background:#463d78;color:#efeaff}
+#displayOptions .preview-scene-controls{display:block}
+#displayOptions .scene-switch{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:6px;gap:5px}
+#displayOptions .scene-switch button{min-width:0;padding:5px;border-radius:10px;font-size:12px;background:#182339}
+#displayOptions .scene-switch button.selected{background:#403a67;color:#eae4ff}
+.lf-tool:not([open]):is(details){display:block}
+.lf-fields label{display:grid;gap:6px}
+#movieTools summary{font-weight:650;color:#9fe8da}
+#sectionTakes{padding:12px;margin-top:16px}
+#sectionTakes .lf-fields{gap:6px}
+#sectionTakes button{padding-inline:9px}
+#vehicleLab,#calViewer,#calReview,#calProfile,#calSaved{grid-template-columns:minmax(0,1fr)}
+#calViewer,#calReview,#calProfile,#calSaved{display:grid;gap:10px}
+#vehicleLab label:not(.lf-file){display:grid;gap:6px}
+#vehicleLab ul{margin:0;padding-left:14px;color:#c8e0f5;font-size:13px;line-height:1.6}
+#calReading{color:#a4f8df;line-height:1.5}
+.lf-footage{position:relative;justify-self:center;width:fit-content;max-width:100%}
+#calVideo{display:block;width:auto;height:auto;max-width:100%;max-height:55vh;cursor:crosshair}
+#calTarget{position:absolute;pointer-events:none;border:2px solid #8fffe1;box-shadow:0 0 0 1px #070c18,inset 0 0 0 1px #070c18}
+#calSize{min-height:32px;width:100%;accent-color:#8fffe1}
+.lf-tool[open]::details-content{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+#vehicleLab #calStatus:empty{display:none}

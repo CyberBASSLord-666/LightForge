@@ -5,6 +5,20 @@ import hashlib, json
 
 ROOT = Path(__file__).resolve().parents[1]
 
+def native_deux_identity(root):
+    """Source inputs outside web/analysis that can change a native passage."""
+    java = 'android/src/com/cyberbasslord/lightforge/'
+    paths = ['android/native-runtime.json', 'web/background/native-deux.js'] + [
+        java + name + '.java' for name in (
+            'NativeDeux', 'NativeDeuxTransform', 'NativeExecutionPolicy',
+            'NativePassagePolicy', 'NativePassageTask', 'StudioPairPolicy',
+            'StudioLookahead', 'StudioLookaheadService', 'StudioLookaheadFiles',
+        )
+    ]
+    return {'version': 1, 'sources': {
+        name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in paths
+    }}
+
 def verify():
     base = ROOT / 'web/analysis'
     manifest = json.loads((base / 'ASSET_MANIFEST.json').read_text())
@@ -15,6 +29,14 @@ def verify():
         raise RuntimeError('Analysis inventory mismatch. Missing: ' + str(sorted(set(manifest)-actual))
                            + '; unexpected: ' + str(sorted(actual-set(manifest)))
                            + '. Reproduce the pinned models using BUILD.md.')
+    # A new application release may read an earlier release's native stems.
+    # Never change the separator code, scheduler or runtime without also
+    # changing the component digest that scopes those cached outputs.
+    if 'deux-native-identity.json' in manifest:
+        if json.loads((base / 'deux-native-identity.json').read_text()) != native_deux_identity(ROOT):
+            raise RuntimeError('Native Deux inputs changed. Refresh the native identity and analysis manifest.')
+    elif 'analyzer.js' in manifest:
+        raise RuntimeError('Missing native Deux cache identity.')
     # The outer asset list is not permission to ship obsolete model graphs.
     # Each converter's own manifest defines the complete executable graph set.
     for model in ['deux', 'game']:

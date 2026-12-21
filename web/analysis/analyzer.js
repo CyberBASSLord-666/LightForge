@@ -55,7 +55,7 @@ async function assetsFingerprint(signal){
  for(const path of REQUIRED_IMPLEMENTATION_ASSETS)if(!validAssetRecord(manifest?.[path]))throw Error('Analysis asset manifest is incomplete.');
  const fingerprint=await scope.LightForgeAnalysisStore.hash(new TextEncoder().encode(raw));
  if(!HEX_256.test(fingerprint))throw Error('Analysis asset manifest fingerprint is invalid.');
- implementationAssets={fingerprint};return implementationAssets;
+ implementationAssets={fingerprint,manifest};return implementationAssets;
 }
 async function implementationFingerprint(options,hasNative,hasMdx,hasGame,signal){
  const native=nativeRuntimeProfile(options,hasNative,hasMdx,hasGame);
@@ -79,7 +79,7 @@ async function analysisCacheIdentity(options={},signal,refreshEpoch=null){
  const queryEpoch=isQuery?normalizeRefreshEpoch(options.cacheIdentityRefreshEpoch):null,explicitEpoch=normalizeRefreshEpoch(refreshEpoch),invalidEpoch=(isQuery&&suppliedRefreshEpochIsInvalid(options.cacheIdentityRefreshEpoch))||(!isQuery&&suppliedRefreshEpochIsInvalid(refreshEpoch));
  const invalidQuery=(isQuery&&execution==='invalid-cache-query')||invalidEpoch,epoch=explicitEpoch||queryEpoch;
  const implementation=invalidQuery?{fingerprint:'unverified-'+crypto.randomUUID(),assets:'unverified',native:'unverified',verified:false}:await implementationFingerprint(options,hasNative,hasMdx,hasGame,signal),persistent=sourcePersistent&&implementation.verified===true&&!invalidQuery;
- const binding={pipeline:ANALYSIS_PIPELINE_REVISION,release:scope.LightForgeVersion?.name||'unknown',identity,refreshEpoch:epoch,quality:options.analysisQuality==='balanced'?'balanced':'precision',sensitivity:options.sensitivity??.82,bpmOverride:options.bpmOverride??null,estimatedPercussionEvidence:options.enableEstimatedPercussionEvidence===true,execution,implementationFingerprint:implementation.fingerprint};
+ const binding={pipeline:ANALYSIS_PIPELINE_REVISION,release:scope.LightForgeVersion?.name||'unknown',identity,refreshEpoch:epoch,quality:options.analysisQuality==='balanced'?'balanced':'precision',sensitivity:options.sensitivity??.82,bpmOverride:options.bpmOverride??null,estimatedPercussionEvidence:options.enableEstimatedPercussionEvidence===true,...(options.instrumentDetail===true?{instrumentDetail:true}:{}),execution,implementationFingerprint:implementation.fingerprint};
  const workId=await scope.LightForgeAnalysisStore.hash(new TextEncoder().encode(JSON.stringify(binding)));
  return {schemaVersion:1,pipeline:ANALYSIS_PIPELINE_REVISION,persistent,verified:implementation.verified===true,workId,execution,refreshEpoch:epoch,implementationFingerprint:implementation.fingerprint,assetFingerprint:implementation.assets,nativeRuntimeProfile:implementation.native};
 }
@@ -99,6 +99,40 @@ async function studioWorkIdentity(options,identity,windowScope=false){
    quality:'precision',pcm:windowScope?null:pcm,execution:identity.execution,implementationFingerprint:identity.implementationFingerprint
   });
   return typeof key==='string'&&HEX_256.test(key)?key:null;
+ }catch(error){
+  if(error?.name==='AbortError')throw error;
+  return null;
+ }
+}
+// The service owns this immutable WAV and hashes it before starting the job.
+// Track every separator input, including the Android kernels outside the
+// worker directory. A graphics release or new singing graph cannot affect
+// this stage. A missing binding keeps the older release-scoped fallback.
+async function nativeStudioScope(audioUrl,options,identity){
+ const project=options.projectId,profile=identity.nativeRuntimeProfile?.split('+')[0];
+ const manifest=implementationAssets?.manifest;
+ if(!identity.persistent||!identity.verified||identity.refreshEpoch||!manifest||
+    implementationAssets.fingerprint!==identity.assetFingerprint||
+    typeof project!=='string'||!/^[A-Za-z0-9_-]{1,80}$/.test(project)||
+    String(audioUrl)!=='https://appassets.androidplatform.net/project/'+project+'/audio.wav'||
+    !profile?.startsWith('native-deux-')||options.nativePredict?.analysisCacheProfile!==profile)return null;
+ const paths=['deux-native-identity.json','models/deux/manifest.json',
+  'models/deux/front.onnx','models/deux/head-0.onnx','models/deux/head-1.onnx',
+  'worker.js','wav-reader.js','work-store.js','separator-deux.js','deux-batches.js'];
+ for(let i=0;i<12;i++)for(const axis of ['time','frequency'])
+  paths.push('models/deux/block-'+String(i).padStart(2,'0')+'-'+axis+'.onnx');
+ if(paths.some(path=>!validAssetRecord(manifest[path]))||
+    !validAssetRecord(manifest['models/features.json'])||!validAssetRecord(manifest['stem-cache.js']))return null;
+ try{
+  const store=scope.LightForgeAnalysisStore;
+  const windows=await store.contentAddress('native-deux-inputs',{
+   version:1,pipeline:identity.pipeline,profile,inputs:paths.map(path=>[path,manifest[path]])
+  });
+  if(!HEX_256.test(windows))return null;
+  const stems=await store.contentAddress('native-deux-stems',{
+   version:1,windows,pcm:options.studioPcmSha256,features:manifest['models/features.json'],writer:manifest['stem-cache.js']
+  });
+  return HEX_256.test(stems)&&windows!==stems?{windows,stems}:null;
  }catch(error){
   if(error?.name==='AbortError')throw error;
   return null;
@@ -163,7 +197,9 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
  const refreshEpoch=normalizeRefreshEpoch(requestedRefreshEpoch);
  const {hasNative,hasMdx,hasGame}=nativeCapabilities(actualOptions),cacheIdentity=await analysisCacheIdentity(actualOptions,signal,refreshEpoch),persistent=cacheIdentity.persistent,workId=cacheIdentity.workId;
  const studioWorkId=await studioWorkIdentity(actualOptions,cacheIdentity);
- const studioWindowId=studioWorkId&&hasNative?await studioWorkIdentity(actualOptions,cacheIdentity,true):null;
+ const portable=studioWorkId&&hasNative?await nativeStudioScope(audioUrl,actualOptions,cacheIdentity):null;
+ const studioSeparationId=portable?.stems||null;
+ const studioWindowId=portable?.windows||(studioWorkId&&hasNative?await studioWorkIdentity(actualOptions,cacheIdentity,true):null);
  // The Android rhythm pass has a second WAV. It is only portable with
  // both source digests. Browser imports use the original Blob throughout.
  let studioRhythmId=null;
@@ -175,7 +211,7 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
    });
   }catch(error){if(error?.name==='AbortError')throw error;}
  }
- const id=(studioWorkId||workId).slice(0,32),cacheKey='stem-'+[id.slice(0,8),id.slice(8,12),id.slice(12,16),id.slice(16,20),id.slice(20)].join('-');
+ const id=(studioSeparationId||studioWorkId||workId).slice(0,32),cacheKey='stem-'+[id.slice(0,8),id.slice(8,12),id.slice(12,16),id.slice(16,20),id.slice(20)].join('-');
  // Only opaque addresses go to the stage workers. Ignore any caller-supplied
  // address, including a previous native execution's address on WASM fallback.
  delete serializableOptions.studioPcmSha256;
@@ -183,6 +219,7 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
  delete serializableOptions.studioRhythmId;
  delete serializableOptions.studioWorkId;
  delete serializableOptions.studioWindowId;
+ delete serializableOptions.studioSeparationId;
  delete serializableOptions.androidThreads;
  const fallbackDiagnostic=requestedNativeFallback&&typeof requestedNativeFallback==='object'&&typeof requestedNativeFallback.attemptedExecution==='string'&&typeof requestedNativeFallback.reason==='string'?{schemaVersion:1,attemptedExecution:requestedNativeFallback.attemptedExecution.slice(0,80),reason:requestedNativeFallback.reason.slice(0,120),resultExecution:'wasm-v1'}:null;
  const clock=createDiagnosticClock(),runOptions={...serializableOptions,cacheKey,workId,supportsNativeDeux:hasNative,supportsNativeMdx:hasMdx,supportsNativeMdxEnsemble:hasMdx&&typeof nativeMdx.ensemble==='function',supportsNativeGame:hasGame,supportsNativeGameBatch:hasGame&&typeof nativeGame.batch==='function',supportsNativeGameQuad:hasGame&&typeof nativeGame.batch==='function'&&typeof nativeGame.quad==='function',analysisImplementationFingerprint:cacheIdentity.implementationFingerprint,analysisAssetFingerprint:cacheIdentity.assetFingerprint,nativeRuntimeProfile:cacheIdentity.nativeRuntimeProfile},stages=stagesFor(actualOptions),timings={},started=clock.start;let value={},progress=0;
@@ -312,10 +349,10 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
     if([1,2,3,4,8].includes(threads))androidThreads=threads;
    }catch(_){/* Older WebViews keep the original limits. */}
   }
-  const workerOptions={...runOptions,studioWorkId,studioRhythmId,studioWindowId,androidThreads,voiceRetrySource:undefined};
+  const workerOptions={...runOptions,studioWorkId,studioRhythmId,studioWindowId,studioSeparationId,androidThreads,voiceRetrySource:undefined};
   if(voiceRetry)Object.assign(workerOptions,{
    workId:voiceRetry.workId,voiceRetrySource:stage==='voice'?voiceRetry.source:undefined,
-   studioWorkId:null,studioRhythmId:null,studioWindowId:null,
+   studioWorkId:null,studioRhythmId:null,studioWindowId:null,studioSeparationId:null,
    supportsNativeDeux:false,supportsNativeMdx:false,supportsNativeMdxEnsemble:false,
    supportsNativeGame:false,supportsNativeGameBatch:false,supportsNativeGameQuad:false,
    nativeRuntimeProfile:voiceRetry.identity.nativeRuntimeProfile,analysisImplementationFingerprint:voiceRetry.identity.implementationFingerprint
@@ -354,7 +391,7 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
       // Keep the same scheduler lease until the replacement confirms the
       // upstream commit, including the hashes of the three private WAVs.
       await persistFallback(error.code);
-      voiceRetry=await voiceRetryPlan(actualOptions,cacheIdentity,studioWorkId,cacheKey,value,signal);
+      voiceRetry=await voiceRetryPlan(actualOptions,cacheIdentity,studioSeparationId||studioWorkId,cacheKey,value,signal);
       if(voiceRetry){
        try{value=await runStage('voice');continue;}
        catch(retryError){if(retryError?.code!=='voice-retry-unavailable')throw retryError;}

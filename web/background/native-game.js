@@ -47,12 +47,13 @@
  }
  function create(bridge,jobId,onCompatibility=()=>{}){
   if(!bridge||['Availability','Begin','Append','Run','Status','Cancel','Release'].some(name=>typeof bridge['nativeGame'+name]!=='function'))return undefined;
-  let batchAvailable=false,quadAvailable=false;
+  let batchAvailable=false,quadAvailable=false,groupAvailable=false;
   try{
    const availability=parse(bridge.nativeGameAvailability(jobId));
    if(availability.available!==true){onCompatibility('Native singing acceleration is unavailable; using verified WebAssembly.');return undefined;}
    batchAvailable=availability.batchProtocol===PAIR_PROTOCOL&&availability.maxBatchPassages===2&&availability.maxBatchInputBytes===2*MAX_SAMPLES*4&&typeof bridge.nativeGameBeginBatch==='function';
    quadAvailable=batchAvailable&&availability.quadProtocol===QUAD_PROTOCOL&&availability.maxQuadPassages===4&&availability.maxQuadInputBytes===4*MAX_SAMPLES*4;
+   groupAvailable=availability.maxPcmGroupBytes===4*RAW_CHUNK&&typeof bridge.nativeGameAppendGroup==='function'&&typeof Uint8Array.prototype.toBase64==='function';
   }catch(error){root.LightForgeDiagnostics?.log('warn','native-game-compatibility',error);onCompatibility('Native singing acceleration is unavailable; using verified WebAssembly.');return undefined;}
   let released=false,disabled=false,busy=false,token=null,activeCall=null,cleanupUnknown=false;
   const cancel=()=>{if(token){wake(token);try{bridge.nativeGameCancel(jobId,token);}catch{}}};
@@ -95,9 +96,11 @@
      if(typeof token!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(token)){cleanupUnknown=true;throw retirementError();}
      if(batch)batchIdentity(started,requests);
      signal?.addEventListener('abort',cancel,{once:true});
-     for(const bytes of payloads)for(let first=0;first<bytes.length;first+=RAW_CHUNK){
+     const chunkSize=groupAvailable?4*RAW_CHUNK:RAW_CHUNK;
+     for(const bytes of payloads)for(let first=0;first<bytes.length;first+=chunkSize){
       if(signal?.aborted||released)throw abortError();
-      const state=parse(bridge.nativeGameAppend(jobId,token,encode(bytes.subarray(first,first+RAW_CHUNK))));
+      const encoded=encode(bytes.subarray(first,first+chunkSize));
+      const state=parse(groupAvailable?bridge.nativeGameAppendGroup(jobId,token,encoded):bridge.nativeGameAppend(jobId,token,encoded));
       if(state.token!==token||state.state!=='uploading')throw Error('Native singing input upload stopped.');
       if(batch)batchIdentity(state,requests);
       onProgress({progress:Math.max(0,Math.min(.2,Number(state.progress)||0)),message:'Sending singing passage to Android'});

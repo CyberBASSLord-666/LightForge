@@ -194,3 +194,28 @@ test('A GAME wake cannot bypass a failed native destructor',async()=>{
  await assert.rejects(pending,{code:'native-game-retirement-pending'});
  assert.equal(f.seen.release,0);
 });
+test('new GAME transport negotiates 11 uploads for an exact maximum-length passage',async()=>{
+ const group=4*65532,pcm=Float32Array.from({length:16*44100},(_,i)=>(i%99-43)*.005);
+ const expected=Buffer.from(pcm.buffer);
+ for(const mode of ['group','missing-method','wrong-limit','old-webview']){
+  class Bytes extends Uint8Array{}
+  Object.defineProperty(Bytes.prototype,'toBase64',{value:mode==='old-webview'?undefined:function(){return Buffer.from(this).toString('base64');}});
+  const f=fixture({nativeGameAvailability:()=>JSON.stringify({available:true,maxPcmGroupBytes:mode==='wrong-limit'?group+4:group})});
+  let groups=0;
+  if(mode!=='missing-method')f.bridge.nativeGameAppendGroup=(...args)=>{groups++;return f.bridge.nativeGameAppend(...args);};
+  const predict=load(Bytes).create(f.bridge,'job'),notes=await predict(pcm,3,2025);
+  assert.equal(groups,mode==='group'?11:0);assert.equal(f.seen.chunks.length,mode==='group'?11:44);
+  assert.ok(f.seen.chunks.every(bytes=>bytes.length<=group&&bytes.length%4===0));
+  assert.deepEqual(Buffer.concat(f.seen.chunks),expected);assert.equal(notes[0].midi,60.123456789);
+  await predict.release();
+ }
+});
+test('aborting a grouped GAME upload still fences Run and confirms token retirement',async()=>{
+ class Bytes extends Uint8Array{toBase64(){return Buffer.from(this).toString('base64');}}
+ const f=fixture({nativeGameAvailability:()=>JSON.stringify({available:true,maxPcmGroupBytes:4*65532})});
+ const controller=new AbortController();let runs=0;
+ f.bridge.nativeGameAppendGroup=f.bridge.nativeGameAppend;f.bridge.nativeGameRun=()=>{runs++;};
+ await assert.rejects(load(Bytes).create(f.bridge,'job')(new Float32Array(705600),3,2025,controller.signal,()=>controller.abort()),{name:'AbortError'});
+ assert.equal(runs,0);assert.equal(f.seen.chunks.length,1);assert.equal(f.seen.chunks[0].length,4*65532);
+ assert.ok(f.seen.cancel>0);assert.equal(f.seen.release,1);
+});

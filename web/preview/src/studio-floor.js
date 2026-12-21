@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import {floorReflection} from './floor-reflection.js';
+import {locations,selectLocation} from './locations.js';
+import {ripples} from './rain.js';
 import {galleryShader} from './gallery.js';
 import {makeContactTexture} from './ground-contact.js';
 
@@ -23,6 +25,8 @@ const fragment=`
  #include <shadowmask_pars_fragment>
  varying vec3 vWorld;
  ${galleryShader}
+ ${locations}
+ ${ripples}
  uniform float inGallery;
  uniform vec3 horizon;
  uniform float night;
@@ -58,10 +62,10 @@ const fragment=`
  }
  // Blurred specular reflection of the actual exterior. The virtual view
  // supplies coverage as well as radiance, including the dark tire silhouettes.
- vec4 carImage(vec3 world,float rough){
+ vec4 carImage(vec3 world,float rough,vec2 distortion){
   if(reflectionWeight==0.)return vec4(0.);
   vec4 q=reflectionTransform*vec4(world,1.);
-  vec2 uv=.5+.5*q.xy/q.w;
+  vec2 uv=.5+.5*q.xy/q.w+distortion;
   float border=smoothstep(.0,.025,min(min(uv.x,uv.y),min(1.-uv.x,1.-uv.y)));
   float lod=max(.0,reflectionLod+rough);
   vec2 spread=vec2(0.,.005+.004*rough);
@@ -145,20 +149,51 @@ const fragment=`
    // Read the very same prefiltered studio as the clearcoat.
    vec3 sky=textureCubeUV(studioAtlas,ray,.49).rgb*mix(.36,.055,night);
    c+=fresnel*sky;
+   vec2 distortion=vec2(0.);
+   float water=0.;
+   #ifdef LOCATION
+    if(venue<1.5){
+     float pool=.56+.70*grain(p*.83)+.31*grain(p*7.);
+     water=smoothstep(.13,.71,pool);
+     float stone=grain(p*44.)*(1.-smoothstep(.018,.048,footprint));
+     vec2 slope=waterSlope(p,footprint)*.034+vec2(stone,grain(p*19.))*(.084-.039*water);
+     distortion=slope*.24;
+     vec3 ripple=normalize(ray+vec3(slope.x,abs(slope.y),slope.y));
+     vec3 city=location(vWorld,ripple,.37-.21*water);
+     float line=siteLine(abs(p.x)-3.64,.052,.014+footprint);
+     line*=siteLine(mod(p.y+1.68,3.36)-1.68,.95,.03+footprint);
+     float asphalt=.50+.26*grain(p*15.)+.30*stone;
+     c=asphalt*(vec3(.007,.013,.024)+.14*line*vec3(1.,.67,.32));
+     c+=city*(.15+fresnel*1.3)*(.27+.73*water);
+    }else if(venue<2.5){
+     vec3 bunker=location(vWorld,ray,.31);
+     float stripe=siteLine(abs(p.x)-1.85,.039,.01+footprint)*siteLine(p.y,3.7,.01+footprint);
+     float stop=siteLine(p.y-3.7,.045,.01+footprint)*siteLine(p.x,1.85,.01+footprint);
+     float joint=siteLine(abs(mod(p.x,3.85)-1.925),.009,.01+footprint);
+     c=vec3(.054,.065,.078)*(.86+.19*grain(p*2.)-.45*joint);
+     c+=bunker*fresnel*.78+vec3(.27,.21,.11)*max(stripe,stop);
+    }else{
+     float weight=.48+.52*smoothstep(1.5,10.5,radius);
+     vec3 cyc=location(vWorld,ray,.62);
+     c=weight*vec3(.36,.34,.32)+cyc*fresnel*.25;
+     c=mix(c,vec3(.36,.34,.32),smoothstep(4.,10.5,radius));
+    }
+   #else
    if(inGallery>.5){
     vec3 room=bay(vWorld,ray,.26);
     float edgeLight=exp2(-max(0.,min(11.-abs(p.x),13.-abs(p.y)))*1.46);
     c=vec3(.018,.022,.032)+fresnel*(room*.86+sky*.42)+wash*(.16*cone+edgeLight);
    }
+   #endif
    if(radius<9.){
     float fleck=footprint>=.034?0.:grain(p*73.)*(1.-smoothstep(.009,.034,footprint));
     float mottling=grain(p*1.1)*.53+grain(p*13.)*.46;
     float rough=mottling+.56*fleck;
     float visibility=contact(p)*mix(.76,1.,getShadowMask());
     float near=1.-smoothstep(6.,9.,radius);
-    vec4 car=carImage(vWorld,rough-.05);
-    vec3 reflected=car.rgb*(.11+1.25*fresnel);
-    vec3 lit=pool(p+rough*.019)*near;
+    vec4 car=carImage(vWorld,rough-.05-.42*water,distortion);
+    vec3 reflected=car.rgb*(.11+1.25*fresnel+.18*water);
+    vec3 lit=pool(p+rough*.019+distortion*4.)*near*(1.+.68*water);
     c=mix(c,c*visibility*(1.-.71*car.a)+reflected,near)+lit*mix(visibility,1.,.25);
     c*=1.+near*(.19*rough+.12*fleck);
    }
@@ -170,7 +205,7 @@ const fragment=`
 
 export function studioFloor(){
  const uniforms=THREE.UniformsUtils.merge([THREE.UniformsLib.lights,{
-  inGallery:{value:0},horizon:{value:new THREE.Color()},night:{value:0},
+  venue:{value:0},rainTime:{value:0},inGallery:{value:0},horizon:{value:new THREE.Color()},night:{value:0},
   front:{value:new THREE.Vector4(0,0,0,0)},back:{value:new THREE.Vector2()},
   turn:{value:new THREE.Vector4(0,0,0,0)},reverseLight:{value:0},
   nosePosition:{value:new THREE.Vector2(.65,-2.1)},reversePosition:{value:new THREE.Vector2(.42,2.1)},
@@ -191,7 +226,8 @@ export function studioFloor(){
   mesh,reflection,
   setEnvironment(texture){uniforms.studioAtlas.value=texture;reflection.invalidate();},
   dispose(){reflection.dispose();uniforms.contactMap.value.dispose();},
-  stage(night,background,inGallery){uniforms.inGallery.value=inGallery?1:0;uniforms.night.value=night?1:inGallery?.48:0;uniforms.horizon.value.copy(background);},
+  setRainTime(time){uniforms.rainTime.value=time;},
+  stage(night,background,inGallery,venue){selectLocation(material,uniforms.venue,venue);uniforms.inGallery.value=inGallery?1:0;uniforms.night.value=night?1:inGallery?.48:0;uniforms.horizon.value.copy(background);},
   update(lights,rig,beams){
    const a=rig.lightingAnchors,lower=rig.usesFasciaTails();
    const pos=lower?a.fasciaTail[0]:a.tail[0];

@@ -42,6 +42,27 @@ class AnalysisAssetTest(unittest.TestCase):
     def test_declared_model_graphs_pass(self):
         self.assertEqual(self.verify(), 4)
 
+    def test_cross_release_native_identity_is_bound_to_executable_sources(self):
+        (self.base / 'analyzer.js').write_text('fixture')
+        self.regenerate_assets()
+        with self.assertRaisesRegex(RuntimeError, 'Missing native Deux'):
+            self.verify()
+        sources = assets.native_deux_identity(assets.ROOT)['sources']
+        for name in sources:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('fixture ' + name)
+        record = self.base / 'deux-native-identity.json'
+        record.write_text(json.dumps(assets.native_deux_identity(self.root)))
+        self.regenerate_assets()
+        self.assertEqual(self.verify(), 6)
+        for name in sources:
+            path = self.root / name
+            path.write_text('changed ' + name)
+            with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, 'Native Deux inputs changed'):
+                self.verify()
+            path.write_text('fixture ' + name)
+
     def test_repository_only_research_graph_stays_source_pinned(self):
         graph = self.base / 'models/beatnet-v1.onnx'
         graph.write_bytes(b'original historical graph')

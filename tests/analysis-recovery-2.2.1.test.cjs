@@ -52,9 +52,9 @@ test('rebuilding an audition cache removes its commit marker before independent 
  const first=await stems.create(cacheKey,samples,config,'song');await first.append({sampleRate:44100,startSample:0,vocals:new Float32Array(samples),accompaniment:new Float32Array(samples)});const meta=await first.finish();await stems.files(meta);
  const interrupted=await stems.create(cacheKey,samples,config,'song');await assert.rejects(stems.files(meta),e=>e.name==='NotFoundError');await interrupted.abort();
 });
-function analyzerHarness({behavior,native=false,configureClock,implementationTag='a',failImplementationManifest=false}={}){
+function analyzerHarness({behavior,native=false,configureClock,implementationTag='a',failImplementationManifest=false,assetManifest}={}){
  const workers=[],discarded=[],stageStarts=[];let active=0,maxActive=0;
- const implementationManifest=JSON.stringify({'analyzer.js':{bytes:1,sha256:'a'.repeat(64)},'worker.js':{bytes:1,sha256:'b'.repeat(64)},'models/features.json':{bytes:1,sha256:'c'.repeat(64)},'models/model-manifest.json':{bytes:1,sha256:'d'.repeat(64)},tag:implementationTag});
+ const implementationManifest=JSON.stringify(assetManifest||{'analyzer.js':{bytes:1,sha256:'a'.repeat(64)},'worker.js':{bytes:1,sha256:'b'.repeat(64)},'models/features.json':{bytes:1,sha256:'c'.repeat(64)},'models/model-manifest.json':{bytes:1,sha256:'d'.repeat(64)},tag:implementationTag});
  const fetch=async url=>{
   if(!String(url).endsWith('ASSET_MANIFEST.json'))throw Error('Unexpected analyzer fetch: '+url);
   if(failImplementationManifest)throw Error('Asset manifest unavailable');
@@ -639,11 +639,11 @@ function nativeWindows(seconds=64){
   }
   const reader=Object.assign(new Reader('/private.wav'),{samples:total,rate:44100,offset:0,channels:2,format:1,bits:16,align:4});
   reader.bytes=async(first,last)=>raw.buffer.slice(first,last+1);
-  const requests=[],calls=[],budgets=[],emitted=createHash('sha256');
+  const requests=[],prefixes=[],calls=[],budgets=[],emitted=createHash('sha256');
   const read=reader.stereo44100.bind(reader);
   read.immutableSource=immutable;read.studioWindowId=windowScope;
   read.pcm16WindowProbe=(...args)=>{
-   if(args[3]==='window')requests.push(args[1]);
+   if(args[3]==='window')requests.push(args[1]);else prefixes.push(args[1]);
    return reader.pcm16WindowProbe(...args);
   };
   const nativePredict=async(start,report,remaining)=>{
@@ -667,7 +667,7 @@ function nativeWindows(seconds=64){
     if(failIndexWrite&&p.progress===1&&p.checkpointSaved)disk.control.failWrite=true;
    });
    assert.equal(position,total);
-   return {calls,budgets,requests,checkpoint,result,output:emitted.digest('hex')};
+   return {calls,budgets,requests,prefixes,checkpoint,result,output:emitted.digest('hex')};
   }finally{global.fetch=original;await separator?.release();}
  }
  return {run,raw,disk,store,scope,stride,halo,samples};
@@ -677,6 +677,7 @@ test('a one-bit Studio edit reruns only the affected complete native windows and
  const {run,raw,stride,halo,samples}=nativeWindows();
  const original=await run(key);
  assert.equal(original.calls.length,12);
+ assert.deepEqual(original.prefixes,[],'no duplicate prefix reads in indexed preflight');
  assert.deepEqual(original.requests,[samples,...Array(11).fill(stride)]);
  // Flip the low bit in the right channel of window zero's final halo sample.
  raw[(samples-halo)*4-2]^=1;
@@ -731,5 +732,130 @@ test('cross-revision donors are reopened after look-ahead and checked against th
   assert.equal(second.calls.length,1,fault);
   assert.deepEqual(second.budgets,[1]);
   assert.equal(second.output,first.output);
+ }
+});
+
+test('native Studio separates the stage identity from project, GAME, release and optional instrument evidence',async()=>{
+ const manifest=JSON.parse(source('ASSET_MANIFEST.json')),profile='native-deux-test-v1';
+ const url='https://appassets.androidplatform.net/project/one/audio.wav';
+ const predictor=name=>Object.assign(async()=>{},{analysisCacheProfile:name});
+ async function run({assets=manifest,release='first',audioUrl=url,...overrides}={}){
+  const h=analyzerHarness({assetManifest:assets});
+  vm.runInContext(source('work-store.js'),h.context);
+  h.context.LightForgeVersion.name=release;
+  await h.analyze(audioUrl,{projectId:'one',analysisIdentity:key,studioPcmSha256:other,
+   analysisQuality:'precision',nativePredict:predictor(profile),nativeRuntimeProfile:profile,
+   studioSeparationId:key,studioWindowId:key,...overrides});
+  return h.workers[1].request.options;
+ }
+ const a=await run();
+ assert.match(a.studioSeparationId,/^[a-f0-9]{64}$/);assert.notEqual(a.studioSeparationId,key);
+ assert.notEqual(a.studioSeparationId,a.studioWorkId);assert.notEqual(a.studioWindowId,key);
+ for(const change of [{release:'next'},{instrumentDetail:true},{nativeGame:async()=>{},nativeRuntimeProfile:profile+'+native-game-v2'},
+                      {assets:{...manifest,'game.js':{bytes:100,sha256:key}}}]){
+  const b=await run(change);assert.notEqual(b.workId,a.workId);
+  assert.equal(b.studioSeparationId,a.studioSeparationId);assert.equal(b.studioWindowId,a.studioWindowId);
+  assert.equal(b.cacheKey,a.cacheKey);
+ }
+ const edited=await run({studioPcmSha256:'1'.repeat(64)});
+ assert.notEqual(edited.studioSeparationId,a.studioSeparationId);assert.equal(edited.studioWindowId,a.studioWindowId);
+ for(const name of ['deux-native-identity.json','worker.js','wav-reader.js','separator-deux.js','work-store.js','deux-batches.js',
+                    ...Object.keys(manifest).filter(name=>name.startsWith('models/deux/')&&(name.endsWith('.onnx')||name.endsWith('manifest.json')))]){
+  const b=await run({assets:{...manifest,[name]:{bytes:5,sha256:key}}});
+  assert.notEqual(b.studioWindowId,a.studioWindowId,name);assert.notEqual(b.studioSeparationId,a.studioSeparationId,name);
+ }
+ for(const name of ['stem-cache.js','models/features.json']){
+  const b=await run({assets:{...manifest,[name]:{bytes:5,sha256:key}}});
+  assert.equal(b.studioWindowId,a.studioWindowId);assert.notEqual(b.studioSeparationId,a.studioSeparationId);
+ }
+ const newProfile=profile+'-changed';
+ const next=await run({nativeRuntimeProfile:newProfile,nativePredict:predictor(newProfile)});
+ assert.notEqual(next.studioWindowId,a.studioWindowId);assert.notEqual(next.studioSeparationId,a.studioSeparationId);
+ for(const change of [{audioUrl:'/song.wav'},{projectId:'two'},{analysisQuality:'balanced'},{nativePredict:null},
+                      {nativeRuntimeProfile:newProfile},{studioPcmSha256:null},{analysisIdentity:null},
+                      {analysisRefreshEpoch:'12345678-1234-4234-8234-123456789abc'},
+                      {assets:{...manifest,'deux-native-identity.json':undefined}}]){
+  const b=await run(change);assert.equal(b.studioSeparationId,null);assert.notEqual(b.cacheKey,a.cacheKey);
+ }
+});
+
+test('native Studio restores only the exact model, clock and verified files across releases',async()=>{
+ const manifest=JSON.parse(source('models/deux/manifest.json'));
+ const model={modelId:manifest.id,modelSha256:manifest.checkpointSHA256,sampleRate:44100,sourceChannels:2,
+  runtime:'onnxruntime-android-cpu',sourceSeparated:true,contextSeconds:13,coreSeconds:10,overlapSeconds:5,chunks:1};
+ const stemCache={key:'test',version:2,sourceId:other,sampleRate:22050,samples:22050,duration:1,fullSamples:44100,studioGeneration:webcrypto.randomUUID()};
+ for(const [changes,meta,corrupt] of [[{},{}],[{runtime:'onnxruntime-web-wasm'},{}],[{modelSha256:key},{}],
+   [{chunks:2},{}],[{overlapSeconds:4},{}],[{sampleRate:22050},{}],[{sourceSeparated:false},{}],
+   [{},{sourceId:key}],[{},{studioGeneration:'bad'}],[{},{samples:22051}],[{},{fullSamples:44101}],[{},{},true]]){
+  const valid=!Object.keys(changes).length&&!Object.keys(meta).length&&!corrupt;
+  const opened=[];
+  const h=workerHarness({nativeBytes:new ArrayBuffer(573300*8),cached:{stemCache:{...stemCache,...meta},separation:{...model,...changes},duration:99},configureCapabilities:ctx=>{
+   const open=ctx.LightForgeAnalysisStore.open,fetch=ctx.fetch;
+   ctx.LightForgeAnalysisStore.open=(id,opts)=>{opened.push([id,opts.sourceId]);return open(id,opts);};
+   ctx.fetch=path=>String(path).endsWith('deux/manifest.json')?{json:async()=>manifest}:fetch(path);
+   ctx.LightForgeStemCache.fullVoice=async()=>{if(corrupt)throw Error('digest differs');};
+  }});
+  await h.run({studioWorkId:key,studioSeparationId:other});
+  assert.deepEqual(opened,[[other,other]]);
+  assert.equal(h.messages.at(-1).type,'result',h.messages.at(-1).message);
+  assert.equal(h.messages.at(-1).value.duration,1);
+  assert.equal(h.created,valid?0:1);
+  assert.equal(h.invalidations.length,valid?0:1);
+ }
+});
+
+test('one PCM step in a trailing right channel survives the shared gate and exact zero padding',async()=>{
+ const {run,raw}=nativeWindows(17);raw.fill(0);
+ const silence=await run(key);assert.deepEqual(silence.calls,[]);assert.deepEqual(silence.prefixes,[]);
+ raw[raw.length-2]=1;
+ const edited=await run(other),cold=await run('c'.repeat(64),{windowScope:null});
+ assert.deepEqual(edited.calls,[2*220500-66150]);assert.deepEqual(edited.calls,cold.calls);
+ assert.deepEqual(edited.prefixes,[]);assert.equal(edited.output,cold.output);
+});
+
+test('portable separation verifies all WAVs on a release change and binds repaired voice to a new generation',async()=>{
+ const {disk,store,stems}=loadStore(),manifest=JSON.parse(source('models/deux/manifest.json')),config=JSON.parse(source('models/features.json'));
+ const cacheKey='stem-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',options={cacheKey,workId:other,studioWorkId:other,studioSeparationId:key,
+  supportsNativeDeux:true,supportsNativeGame:true,androidThreads:8};
+ const model={modelId:manifest.id,modelSha256:manifest.checkpointSHA256,sampleRate:44100,sourceChannels:2,
+  runtime:'onnxruntime-android-cpu',sourceSeparated:true,contextSeconds:13,coreSeconds:10,overlapSeconds:5,chunks:1};
+ let worker,runs=0;
+ const h=workerHarness({configureCapabilities(ctx){
+  worker=ctx;vm.runInContext(source('game.js'),ctx);
+  ctx.LightForgeAnalysisStore=store;ctx.LightForgeStemCache=stems;
+  ctx.fetch=async url=>({json:async()=>String(url).endsWith('features.json')?config:String(url).endsWith('deux/manifest.json')?manifest:{precision:{}}});
+  ctx.LightForgeDeux.create=async()=>({async release(){},async process(read,total,append){
+   runs++;
+   await append({sampleRate:44100,startSample:0,vocals:new Float32Array(total).fill(.125),accompaniment:new Float32Array(total).fill(-.25)});
+   return model;
+  }});
+ }});
+ await h.run(options);
+ const first=h.messages.at(-1);assert.equal(first.type,'result',first.message);assert.equal(runs,1);
+ const original=first.value.stemCache;
+ const voice={studioRevision:webcrypto.randomUUID(),vocals:{model:{id:'classifier'},warnings:[],phrases:[],accents:[],notes:[],
+  transcription:{model:'game',runtime:'onnxruntime-android-cpu',notes:[]}}};
+ const initialStore=await worker.studioVoiceStore(options,original,{});
+ await initialStore.write('voice',voice);await initialStore.write('game-0-0',{stale:true});
+ const next={...options,studioWorkId:'c'.repeat(64)};
+ await h.run(next);
+ const restored=h.messages.at(-1);assert.equal(restored.restored,true);assert.equal(runs,1);
+ assert.equal((await (await worker.studioVoiceStore(next,original,{})).read('voice')),null);
+ for(const name of ['accompaniment.wav','vocals.wav','voice-full.wav']){
+  (await disk.file('lightforge-stems-v1',cacheKey,name)).data[111]^=1;
+  worker.LightForgeStemCache=loadStore(disk).stems; // Fresh verification set, as in each production worker.
+  const before=runs;
+  await h.run(options);
+  const repaired=h.messages.at(-1);
+  assert.equal(repaired.type,'result',repaired.message);assert.equal(runs,before+1,name);
+  const replacement=repaired.value.stemCache;
+  assert.notEqual(replacement.studioGeneration,original.studioGeneration);
+  assert.deepEqual(structuredClone(replacement.files),structuredClone(original.files));
+  const target=await worker.studioVoiceStore(options,replacement,{});
+  assert.equal(await target.read('game-0-0'),null);
+  const saved=await target.read('voice');
+  assert.deepEqual(structuredClone(saved.vocals),voice.vocals);assert.notEqual(saved.studioRevision,voice.studioRevision);
+  await worker.onmessage({data:{stage:'voice',options,value:repaired.value}});
+  assert.equal(h.messages.at(-1).restored,true);
  }
 });

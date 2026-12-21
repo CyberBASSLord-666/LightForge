@@ -22,7 +22,7 @@ public final class NativeGameLifecycleTest {
         if(args.length==2){fatalRetirement(args[1].endsWith("throw"),args[1].startsWith("batch-"));System.out.println("PASS: native retirement failure blocks fallback until process restart");return;}
         ownershipAndBounds();invalidPcm();invalidNotes();successfulFreshPassages();stalledConstruction();failedConstruction();
         batchMetadata();successfulBatch();invalidBatchPcm();failedSecondPassage();invalidSecondPassage();cancelSecondPassage();batchWaitsForRetirement();
-        quadAdmission();successfulQuad();invalidFourthPassage();cancelFourthPassage();
+        quadAdmission();groupedUploads();successfulQuad();invalidFourthPassage();cancelFourthPassage();
         cancelRunning();terminalWaitsForRetirement();cancelDuringRetirement();sharedGate();closeQueued();queueRejection();closeUploading();symlinkStorage();
         System.out.println("PASS: "+checks+" production NativeGameTask lifecycle checks");
     }
@@ -183,6 +183,40 @@ public final class NativeGameLifecycleTest {
                 require(terminal(task,token,"completed").getInt("completedPasses")==2*i,"pairs still run after a headroom change");
                 task.releaseIdle(JOB);
             }
+        }finally{stopped(task);}
+    }
+    private static void groupedUploads()throws Exception {
+        NativeGame.reset();NativeGameTask task=task("grouped-input");
+        try{
+            require(!new JSONObject(task.availability(JOB)).has("maxPcmGroupBytes"),"low memory keeps the small transport");
+            String denied=new JSONObject(task.begin(JOB,4,0,1)).getString("token");
+            rejected(()->task.appendGroup(JOB,denied,"AAAAAA=="),"unadvertised group accepted");
+            task.cancel(JOB,denied);task.releaseIdle(JOB);
+            NativeGame.budget=8;
+            int max=new JSONObject(task.availability(JOB)).getInt("maxPcmGroupBytes");
+            require(max==262128,"bounded grouped transfer");
+            String token=new JSONObject(task.beginBatch(JOB,quadDescriptors())).getString("token");
+            rejected(()->task.appendGroup(OTHER,token,"AAAAAA=="),"other owner appended group");
+            rejected(()->task.appendGroup(JOB,denied,"AAAAAA=="),"stale group accepted");
+            rejected(()->task.appendGroup(JOB,token,"AAAA"),"partial float accepted");
+            rejected(()->task.appendGroup(JOB,token,Base64.getEncoder().encodeToString(new byte[max+4])),"oversized group accepted");
+            int groups=0;
+            for(int passage=0;passage<4;passage++){
+                ByteBuffer chunk=ByteBuffer.allocate(max).order(ByteOrder.LITTLE_ENDIAN);
+                for(int first=0;first<705600;first+=max/4){
+                    chunk.clear();
+                    int end=Math.min(705600,first+max/4);
+                    for(int i=first;i<end;i++)chunk.putFloat((passage*705600+i)*.000000125f);
+                    task.appendGroup(JOB,token,Base64.getEncoder().encodeToString(java.util.Arrays.copyOf(chunk.array(),chunk.position())));
+                    groups++;
+                }
+            }
+            require(groups==44,"eleven uploads per complete context");
+            rejected(()->task.appendGroup(JOB,token,"AAAAAA=="),"extra group accepted");
+            task.run(JOB,token);terminal(task,token,"completed");
+            for(int passage=0;passage<4;passage++)for(int i=0;i<705600;i++)
+                if(NativeGame.lastPcm[passage][i]!=(passage*705600+i)*.000000125f)throw new AssertionError("grouped PCM changed");
+            rejected(()->task.appendGroup(JOB,token,"AAAAAA=="),"retired group accepted");
         }finally{stopped(task);}
     }
     private static String startQuad(NativeGameTask task)throws Exception {

@@ -348,7 +348,7 @@ export function buildHighlandRig(source){
    cutaway.add(mesh);
   }
   list.forEach(o=>o.removeFromParent());}
- finishSurfaces(root);
+ const setLocation=finishSurfaces(root);
  finishWheels(root);
  finishCabin(root);
  finishLamps(lamps);
@@ -360,7 +360,7 @@ export function buildHighlandRig(source){
  const lightingAnchors={tail:[26,27].map(id=>opticCenter(lamps.find(l=>l.id===id)?.objects||[])),headlights:[1,2].map(id=>opticCenter(lamps.find(l=>l.id===id)?.objects||[])),reverse:reverseOptics.map(opticCenter),fasciaTail:fasciaTailOptics.map(opticCenter)};
  const positions=new Float64Array(47),lastPositions=new Float64Array(47);lastPositions.fill(NaN);
  const shadowClosures=[35,36,41,46];
- return {root,lamps,parts,paintMaterials,chargeLED,fitPoints,lightingAnchors,usesFasciaTails,
+ return {root,lamps,parts,setLocation,paintMaterials,chargeLED,fitPoints,lightingAnchors,usesFasciaTails,
   update(data){
    positions.fill(0);positions[35]=positions[36]=1;
    for(const c of data?.closures||[]){if(c.channel>=0&&c.channel<positions.length)positions[c.channel]=clamp(c.openFraction??c.estimatedPosition??positions[c.channel]);}

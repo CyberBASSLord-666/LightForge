@@ -124,7 +124,33 @@
       omittedResolutionRecords:available?nonNegativeInteger(lighting.collisionResolutionTruncated):0
     };
   }
-  function calibrationProvenance(show,byId){
+  // Only final command edges on the configured physical output can provide a
+  // latency prediction. Never accept a proposed arrival time, a stale profile,
+  // or a planner counter as evidence of a realized attack.
+  function verifiedLampTiming(show,byId,step){
+    const settings=show.settings;
+    if(settings?.applyLampTiming!==true||!settings.vehicleTimingCalibration?.enabled)return null;
+    let calibration;
+    try{calibration=PROFILE.normalizePerceptualCalibration(settings.vehicleTimingCalibration);}catch(_){return null;}
+    const adjusted=new Set(),verified=new Map(),edited=new Set((Array.isArray(settings.manualCues)?settings.manualCues:[]).map(c=>c?.outputId));
+    for(const event of show.lightEvents||[]){
+      const proof=event?.lampTiming;
+      if(!proof||event.manual||event.cueId||event.boundaryClip||edited.has(event.id))continue;
+      const output=byId.get(event.id),latency=calibration.outputs[event.id]?.activationLatencyMs;
+      if(output?.kind!=='light'||!enabled(show,output)||!finite(latency)||latency<=0||latency>350||
+         proof.activationLatencyMs!==latency||proof.calibrationId!==calibration.calibrationId)continue;
+      const frames=Math.min(Math.floor(350/show.stepMs),Math.round(latency/show.stepMs));
+      if((proof.advanceFrames!==0&&proof.advanceFrames!==frames)||
+         !Number.isInteger(event.a)||event.a<0||!finite(event.actualStart)||Math.abs(event.a*step-event.actualStart)>1e-7||
+         proof.originalFrame!==event.a+proof.advanceFrames||proof.originalFrame>=show.frameCount-1)continue;
+      const values=frameValues(show,output,event.a);
+      if(!values.length||!ATTACK_CODES.has(values[0].now)||values.some(v=>v.before!==0||v.now!==values[0].now))continue;
+      if(event.role)verified.set(event,{advance:proof.advanceFrames*step,latency:latency/1000});
+      if(proof.advanceFrames)adjusted.add(event.id);
+    }
+    return {adjusted,verified};
+  }
+  function calibrationProvenance(show,byId,lamps){
     const calibration=show&&show.settings&&show.settings.vehicleTimingCalibration;
     const base={schemaVersion:1,profileId:PROFILE&&PROFILE.id||null,profileVersion:PROFILE&&PROFILE.version||null,configured:false,calibrationId:null,configuredOutputIds:[],closureLeadAdjustedOutputIds:[],metadataOnlyOutputIds:[],outputs:[],source:'none',note:'No vehicle-response latency is inferred without an explicit calibration.'};
     if(calibration===undefined||calibration===null)return Object.assign({},base,{status:'unconfigured'});
@@ -136,12 +162,14 @@
     const movement=show&&show.choreography&&show.choreography.movement&&show.choreography.movement.perceptualTiming;
     const movementOutputs=movement&&plainObject(movement.outputs)?movement.outputs:{};
     const outputs=configuredOutputIds.map(outputId=>{
-      const output=byId.get(outputId),row=plainObject(movementOutputs[outputId])?movementOutputs[outputId]:null,leadAdjusted=!!(row&&row.leadAdjusted===true);
+      const output=byId.get(outputId),row=plainObject(movementOutputs[outputId])?movementOutputs[outputId]:null;
+      const leadAdjusted=output?.kind==='light'?!!lamps?.adjusted.has(outputId):!!(row&&row.leadAdjusted===true);
       return {outputId,kind:output&&output.kind||null,leadAdjusted,travelEvidence:safeText(row&&row.travelEvidence,80)};
     });
     const closureLeadAdjustedOutputIds=outputs.filter(row=>row.kind==='closure'&&row.leadAdjusted).map(row=>row.outputId);
     const metadataOnlyOutputIds=outputs.filter(row=>!row.leadAdjusted).map(row=>row.outputId);
-    return Object.assign({},base,{status:'explicit-user-configuration',configured:true,calibrationId,configuredOutputIds,closureLeadAdjustedOutputIds,metadataOnlyOutputIds,outputs,source:'show.settings.vehicleTimingCalibration',note:'Configured timing is user-supplied provenance, not independently verified vehicle latency.'});
+    const lampIds=lamps?{lampLeadAdjustedOutputIds:[...lamps.adjusted].sort()}:{};
+    return Object.assign({},base,{status:'explicit-user-configuration',configured:true,calibrationId,configuredOutputIds,closureLeadAdjustedOutputIds,...lampIds,metadataOnlyOutputIds,outputs,source:'show.settings.vehicleTimingCalibration',note:'Configured timing is user-supplied provenance, not independently verified vehicle latency.'});
   }
   function realizationEvidence(eventClass,target,desiredPerceptualTime,realizationStatus,commandTime,predictedPerceptualTime,source){
     const row={eventClass,desiredPerceptualTime,realizationStatus,collisionLoss:realizationStatus==='suppressed',source};
@@ -153,11 +181,16 @@
   }
   function review(show,targets,movementTargets=[]){
     const step=(show&&finite(show.stepMs)?show.stepMs:20)/1000,byId=outputMap();
+    const lamps=verifiedLampTiming(show,byId,step),actualLightErrors=[],predictedLightErrors=[];
     const events=new Map();
     for(const event of show.lightEvents||[])if(event&&event.role){
       const eventKey=key({role:event.role,cueId:event.cueId,time:event.sourceEventTime??event.sourceStart});
       const group=events.get(eventKey)||[];group.push(event);events.set(eventKey,group);
     }
+    // A paired target counts once. Prefer the representative with a verified
+    // response estimate even when a short delay rounds to zero whole frames.
+    if(lamps)for(const group of events.values())if(group.length>1)
+      group.sort((a,b)=>Number(lamps.verified.has(b))-Number(lamps.verified.has(a)));
     const roles={vocals:{selected:0,matched:0,suppressed:0,heldWithoutAttack:0},bass:{selected:0,matched:0,suppressed:0,heldWithoutAttack:0}};
     const targetAggregate={selected:0,matched:0,suppressed:0,heldWithoutAttack:0,manualOverride:0,disabled:0,unrouted:0,outsideExport:0,collisionLoss:0,highSalienceSelected:0,highSalienceCollisionLoss:0};
     const issues=[],manual=[],lightErrors=[],seen=new Set(),eventEvidence=[];let omittedEventEvidence=0;
@@ -166,7 +199,7 @@
       if(!target||!roles[target.role]||!finite(target.time))continue;
       const targetKey=key(target);if(seen.has(targetKey))continue;seen.add(targetKey);
       const role=roles[target.role],expected=target.time+(finite(show.settings&&show.settings.offsetMs)?show.settings.offsetMs:0)/1000,frame=Math.round(expected/step);
-      let status='suppressed',errorMs=null,output=null,actualCommandTime=null,manualOverrideObserved=false,boundaryClip=null;
+      let status='suppressed',errorMs=null,output=null,actualCommandTime=null,predictedTime=null,manualOverrideObserved=false,boundaryClip=null;
       for(const event of events.get(targetKey)||[]){
         const actual=Math.round(event.actualStart/step),candidate=byId.get(event.id);
         if(candidate&&event.boundaryClip&&finite(event.boundaryClip.requestedStart)&&finite(event.boundaryClip.requestedEnd)){
@@ -179,13 +212,23 @@
             continue;
           }
         }
-        if(!candidate||Math.abs(actual*step-expected)>step/2+1e-7)continue;
+        const timing=lamps?.verified.get(event),requested=expected-(timing?.advance||0);
+        if(event.lampTiming?.advanceFrames&&!timing)continue;
+        if(!candidate||Math.abs(actual*step-requested)>step/2+1e-7)continue;
         // applyManualCues overwrites final frame bytes while preserving the
         // original automatic light-event metadata.  Never let that manual
         // transition be credited as proof that the automatic target survived.
         if(manualAt(show,event.id,actual*step)){manualOverrideObserved=true;continue;}
         const state=frameState(show,candidate,actual);
-        if(state.attack){status='matched';actualCommandTime=actual*step;errorMs=(actualCommandTime-expected)*1000;output=event.id;break;}
+        if(state.attack){
+          status='matched';actualCommandTime=actual*step;errorMs=(actualCommandTime-requested)*1000;output=event.id;
+          actualLightErrors.push((actualCommandTime-expected)*1000);
+          if(timing){
+            predictedTime=actualCommandTime+timing.latency;
+            predictedLightErrors.push((predictedTime-expected)*1000);
+          }
+          break;
+        }
         if(state.active)status='heldWithoutAttack';
       }
       const realizationStatus=status==='suppressed'?(expected<0||frame>=show.frameCount-1?'outsideExport':manualOverrideObserved?'manualOverride':targetLoss(show,byId,target,expected)):status;
@@ -197,7 +240,7 @@
       updateAggregate(targetAggregate,realizationStatus,target);
       if(errorMs!==null)lightErrors.push(errorMs);
       const row={role:target.role,time:target.time,end:number(target.end),kind:target.kind,cueId:target.cueId||null,status,realizationStatus,output,errorMs,desiredPerceptualTime:expected,...(boundaryClip?{boundaryClip}:{})};
-      recordEvidence({...realizationEvidence(target.role,target,expected,realizationStatus,actualCommandTime,null,'sync-review-lighting'),...(boundaryClip?{boundaryClip}:{})});
+      recordEvidence({...realizationEvidence(target.role,target,expected,realizationStatus,actualCommandTime,predictedTime,'sync-review-lighting'),...(boundaryClip?{boundaryClip}:{})});
       if(target.cueId)manual.push(row);
       if(status!=='matched'&&issues.length<200)issues.push({...row,reason:realizationStatus==='outsideExport'?(boundaryClip?.continuationObserved?'Attack precedes export; held source continues from frame zero':'Outside exportable frames'):realizationStatus==='heldWithoutAttack'?'Output was already active':realizationStatus==='manualOverride'?'Manual output override':realizationStatus==='disabled'?'All eligible outputs are disabled':realizationStatus==='unrouted'?'No eligible output route was recorded':'No eligible final output attack'});
     }
@@ -249,9 +292,9 @@
       coverage:selected?matched/selected:null,
       maxErrorMs:sortedLight.length?sortedLight[sortedLight.length-1]:null,
       medianErrorMs:sortedLight.length?percentile(sortedLight,.5):null,
-      timing:{command:{lighting:distribution(lightErrors),mechanical:distribution(commandErrors)},predictedPerceptual:{lighting:null,mechanical:distribution(perceptualErrors)}},
+      timing:{command:{lighting:distribution(actualLightErrors),mechanical:distribution(commandErrors)},predictedPerceptual:{lighting:predictedLightErrors.length?distribution(predictedLightErrors):null,mechanical:distribution(perceptualErrors)}},
       collision:{targetLoss:lossRates(targetAggregate),mechanicalLoss:lossRates(mechanical),candidateSuppressedCollisions:lightingCandidateCollisions,highSalienceResolution:highSalienceResolution(show)},
-      calibrationProvenance:calibrationProvenance(show,byId),
+      calibrationProvenance:calibrationProvenance(show,byId,lamps),
       eventEvidence,
       omittedEventEvidence,
       targets:targetAggregate,

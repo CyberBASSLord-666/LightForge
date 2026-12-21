@@ -8,6 +8,13 @@ retains detailed historical development notes and their original limitations.
 
 ## Unreleased
 
+- Compare four arrangements from a single analysis. Keep original cues, movement and manual edits available for A/B playback.
+- Reuse verified native separation across compatible releases, reduce audio copies and show a time range based on live passage times.
+- Rework a single passage with six directions and three versions apiece. Check the unchanged frames before adopting a take.
+- Add Rainy street, Garage, Photo bay, Director, temporary wraps and local 1080p or 4K WebM export on supported devices.
+- Estimate drum attacks, fills and a melodic line from the existing backing track. Reserve priority for authored cues.
+- Generate a single-output calibration show, measure a local recording and optionally apply timing corrections. See the [user guide](docs/USER_GUIDE.md#measure-the-car) for limits.
+
 - **Gallery** adds a reflective floor, a window-lit room and soft headlight
   beams. The car has richer paint, glass, wheel and upholstery detail, plus
   shadows traced from its geometry ahead of time. **Close-up** opens eight

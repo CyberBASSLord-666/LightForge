@@ -257,7 +257,8 @@ async function selectProject(project,isNew=false,{navigate=true,restoreLease=nul
   if(saved!==undefined&&(saved===null||typeof saved!=='object'||Array.isArray(saved)||(saved.settings!=null&&(typeof saved.settings!=='object'||Array.isArray(saved.settings)))||(saved.music!=null&&(typeof saved.music!=='object'||Array.isArray(saved.music)))||(saved.compiled!=null&&(typeof saved.compiled!=='object'||Array.isArray(saved.compiled)))||(saved.projectId&&saved.projectId!==id)))throw Error('The saved project is damaged or belongs to another show. Restore a backup to recover it.');
   if(saved){state.settings=mergeSettings(saved.settings);state.music=saved.music||null;state.compiled=saved.compiled||null;state.needAnalysis=!!saved.needAnalysis;}else{
    // Keep creative preferences but never carry the previous song's beat grid or timing corrections into a new analysis.
-   state.settings=mergeSettings({...state.settings,...recommendedExpression,
+   const {vehicleTimingCalibration,applyLampTiming,...creativePreferences}=state.settings;
+   state.settings=mergeSettings({...creativePreferences,...recommendedExpression,instrumentDetail:true,
     bpmOverride:defaults.bpmOverride,offsetMs:defaults.offsetMs,tempoScale:defaults.tempoScale,
     meterOverride:defaults.meterOverride,downbeatAnchor:defaults.downbeatAnchor,
     sectionOverrides:{},manualCues:[],outputEnabled:{},vocalRegions:[],musicCues:[],vocalOffsetMs:0,bassOffsetMs:0});
@@ -331,6 +332,7 @@ function elapsedLabel(milliseconds){
  const seconds=Math.max(0,Math.floor(milliseconds/1000)),minutes=Math.floor(seconds/60),hours=Math.floor(minutes/60);
  return hours?`${hours}h ${minutes%60}m ${seconds%60}s`:minutes?`${minutes}m ${seconds%60}s`:`${seconds}s`;
 }
+const passageEstimator=window.PassageEstimate?.create();
 function renderProgressFacts(){
  const panel=$('progressMetrics');if(!panel)return;panel.hidden=!state.busy;if(!state.busy)return;
  const facts=state.progressFacts||{},job=backgroundActive(state.backgroundJob)?state.backgroundJob:null,now=Date.now();
@@ -338,6 +340,16 @@ function renderProgressFacts(){
  text($('progressElapsed'),'Elapsed '+elapsedLabel(now-created));
  const count=Number(facts.passageCount)||0,index=Number(facts.passageIndex)||0;
  text($('progressPassage'),count>0&&index>0?`Passage ${Math.min(index,count)} of ${count}`:'');
+ const estimate=$('passageEstimate');
+ if(estimate){
+  const range=passageEstimator?.update(job?.id??state.job,facts,now);
+  estimate.hidden=!range||job?.state==='cancelling';
+  if(!estimate.hidden){
+   const minutes=range.high>=120000,scale=minutes?60000:1000;
+   const a=Math.max(1,Math.floor(range.low/scale)),b=Math.max(a+1,Math.ceil(range.high/scale));
+   text(estimate,'About '+a+'–'+b+(minutes?' min':' sec')+' left in '+(range.stage==='voice'?'vocal analysis':'separation')+' at this pace');
+  }
+ }
  const saved=[];if(facts.passagesCompleted>0)saved.push(`${facts.passagesCompleted} passage${facts.passagesCompleted===1?'':'s'} completed`);
  if(facts.restoredPassages>0)saved.push(`${facts.restoredPassages} reused`);
  if(!saved.length&&facts.completedStages>0)saved.push(`${facts.completedStages} analysis stage${facts.completedStages===1?'':'s'} complete`);
@@ -649,7 +661,7 @@ async function generate(){
     ?{analysisRefreshEpoch:crypto.randomUUID()}:await browserAnalysisBinding(project,signal);
    if(job!==state.job||project!==state.project||signal.aborted)return;
    state.analysisExecutionMode='resume';
-   music=await MusicAnalyzer.analyze(project.audioUrl,{...binding,sensitivity:settings.sensitivity,bpmOverride:settings.bpmOverride||undefined,analysisQuality:settings.analysisQuality,vocalSemanticEnrichment:settings.vocalSemanticEnrichment===true,recurrenceAnalysis:settings.recurrenceAnalysis===true,projectId:project.id,analysisUrl:project.analysisUrl||undefined},p=>{if(job===state.job)setProgress({...p,progress:.96*Math.max(0,Math.min(1,Number(p.progress)||0))});},signal);
+   music=await MusicAnalyzer.analyze(project.audioUrl,{...binding,sensitivity:settings.sensitivity,bpmOverride:settings.bpmOverride||undefined,analysisQuality:settings.analysisQuality,vocalSemanticEnrichment:settings.vocalSemanticEnrichment===true,recurrenceAnalysis:settings.recurrenceAnalysis===true,...(settings.instrumentDetail===true?{instrumentDetail:true}:{}),projectId:project.id,analysisUrl:project.analysisUrl||undefined},p=>{if(job===state.job)setProgress({...p,progress:.96*Math.max(0,Math.min(1,Number(p.progress)||0))});},signal);
   }
   if(job!==state.job)return;setProgress({progress:.96,stage:'generate',detail:'Composing phrases and preparing movements for musical arrivals.'});
   music=alignedMusic(music);
@@ -832,10 +844,10 @@ detailCamera.onchange=()=>{
 // time remains the only playback clock: pauses, seeks and rate changes never
 // accumulate a second timer or speculative device-latency compensation.
 vehiclePreview.setStateSource?.(()=>{
- if(state.soloPreview){const solo=state.soloPreview,time=Math.min(solo.duration,solo.offset+(performance.now()-solo.started)/1000);return {data:ShowEngine.stateAt(solo.show,time),time,clock:'inspection-time'};}
+ if(state.soloPreview){const solo=state.soloPreview,time=Math.min(solo.duration,solo.offset+(performance.now()-solo.started)/1000);return {data:ShowEngine.stateAt(solo.show,time),time,show:solo.show,clock:'inspection-time'};}
  const time=audio.currentTime||0;let data=null;
  try{data=state.show?ShowEngine.stateAt(state.show,time):null;}catch(error){text($('previewBadge'),'PREVIEW UNAVAILABLE');}
- return {data,time,clock:'media-current-time'};
+ return {data,time,show:state.show,clock:'media-current-time'};
 });
 const lampMonitor=$('lampMonitor'),monitorPanel=lampMonitor.closest('details'),frameCounter=$('frameCounter');
 const monitorCells=[];
@@ -919,6 +931,21 @@ async function openNativeProject(project,isNew){
 }
 window.onNativeEvent=(type,payload)=>{if(diagnostics?.handleNativeEvent(type,payload))return;const data=parse(payload,{});if(type==='analysisJob'){handleBackgroundJob(data);return;}if(type==='deviceCapabilities'){renderDeviceCapabilities(data);return;}if(type==='progress'){if(state.abort)return;if(!state.busy&&!state.acceptProgress)return;if(!state.busy)beginBusy('Bringing your music in','Preparing the audio file.');setProgress(data);}else if(type==='imported'||type==='projectReady'){return openNativeProject(data.project||data,type==='imported');}else if(type==='error'){if(state.abort){toast(data.message||'A device action could not be completed.',true);return;}if(state.pendingProjectAction?.kind==='delete')state.deletingProjectId=null;state.pendingProjectAction=null;state.acceptProgress=false;endBusy();toast(data.message||'The device action could not be completed.',true);}else if(type==='exportRecovery'){state.pendingExport=data.pendingExport??data;state.acceptProgress=false;endBusy();updateButtons();}else if(type==='exported')exported(data);else if(type==='projects')applyBootstrap(data);else if(type==='cancelled'||type==='canceled'){if(state.abort)return;state.acceptProgress=false;endBusy();toast('Canceled. Your saved work is still here.');}};
 
+// All long studio tools share the existing cancel button and project lifecycle.
+async function offlineTask(title,detail,operation){
+ if(state.busy||state.composing||state.loadingProject||state.saveBlocked||state.auditionLoading)
+  throw Error('Finish the current operation first.');
+ stopInspection();
+ const current=state.project,show=state.show,job=beginBusy(title,detail);
+ const controller=new AbortController();state.abort=state.offlineController=controller;
+ const active=()=>!controller.signal.aborted&&job===state.job&&current===state.project&&show===state.show;
+ try{
+  const result=await operation({signal:controller.signal,onProgress:p=>{if(active())setProgress(p);}});
+  if(!active())throw new DOMException('The operation was cancelled.','AbortError');
+  return result;
+ }finally{if(state.offlineController===controller)state.offlineController=null;if(job===state.job)endBusy();}
+}
+
 let editQueue=Promise.resolve();
 function commitChannelSettings(patch){const copied=clone(patch),projectId=state.project?.id;const apply=()=>{if(projectId!==state.project?.id)throw Error('The project changed before this edit was applied.');return applyChannelSettings(copied);};const task=editQueue.then(apply,apply);editQueue=task.catch(()=>{});return task;}
 // Completed evidence can gain acoustic/recurrence sidecars without reopening
@@ -953,6 +980,8 @@ async function applyChannelSettings(patch){
  if(state.saveBlocked)throw new Error('Reopen this show before editing it.');
  if(state.busy||state.loadingProject)throw new Error('Wait for the current operation to finish.');
  const next=mergeSettings(clone({...state.settings,...patch}));if(JSON.stringify(next)===JSON.stringify(state.settings))return true;let needsAnalysis=['analysisQuality','bpmOverride','sensitivity'].some(k=>next[k]!==state.settings[k]);
+ if(next.instrumentDetail===true&&state.settings.instrumentDetail!==true&&
+    (state.music?.percussionAnalysis?.source!=='accompaniment-transients-v1'||state.music?.leadAnalysis?.source!=='accompaniment-melody-v1'))needsAnalysis=true;
  const expressionChanged=['vocalSemanticEnrichment','recurrenceAnalysis'].some(k=>next[k]===true&&state.settings[k]!==true);
  let enriched=null;if(expressionChanged&&!needsAnalysis&&!state.needAnalysis)enriched=enrichCompletedMusicalEvidence(state.music,next);
  if(expressionChanged&&!enriched)needsAnalysis=true;
@@ -999,7 +1028,7 @@ $('quickAction').onclick=async()=>{
  if(await selectProject(project)&&state.job===job&&state.project===project)toast('Your saved show is open.');
 };
 $('quickTune').onclick=()=>document.querySelector('.controls-column').scrollIntoView({behavior:'smooth',block:'start'});$('generate').onclick=generate;$('play').onclick=togglePlay;$('backBeat').onclick=()=>audio.currentTime=Math.max(0,audio.currentTime-10);$('forwardBeat').onclick=()=>audio.currentTime=Math.min(audio.duration||0,audio.currentTime+10);$('mute').onclick=()=>{audio.muted=!audio.muted;$('mute').style.opacity=audio.muted?'.4':'1';$('mute').setAttribute('aria-label',audio.muted?'Unmute audio':'Mute audio');};$('seek').oninput=e=>{stopInspection();audio.currentTime=Number(e.target.value);renderFrame(audio.currentTime);drawWave();};audio.onplay=audio.onpause=audio.onended=()=>{updatePlay();renderFrame(audio.currentTime||0);};audio.onseeked=()=>{renderFrame(audio.currentTime||0);drawWave();};audio.onloadedmetadata=()=>{if(state.project){const duration=Number.isFinite(audio.duration)&&audio.duration>0?audio.duration:state.project.duration;$('seek').max=duration||1;text($('totalTime'),formatTime(duration));}};audio.onerror=()=>{if(!state.auditionLoading&&state.project&&audio.src)toast('This project’s audio could not be opened. Try selecting the song again.',true);};
-$('cancelWork').onclick=()=>{diagnostics?.log('info','operation','Cancel requested');if(backgroundActive(state.backgroundJob)){bridge('cancelAnalysis',state.backgroundJob.id);$('cancelWork').disabled=true;text($('progressDetail'),'Cancelling background analysis…');return;}restoreAnalysisFallback();state.acceptProgress=false;state.job++;state.abort?.abort();state.compileAbort?.abort();state.compileId++;state.composing=false;clearTimeout(regenTimer);if(native())bridge('cancelWork');endBusy();updateButtons();toast('Canceled. Your saved work is still here.');};$('previewMode').onclick=()=>{state.previewMode=1-state.previewMode;document.querySelector('.preview-card').classList.toggle('expanded',!!state.previewMode);$('previewMode').setAttribute('aria-pressed',String(!!state.previewMode));text($('previewMode'),state.previewMode?'Reduce ↙':'Expand ↗');renderFrame(audio.currentTime);};document.querySelectorAll('[data-camera]').forEach(el=>el.onclick=()=>{vehiclePreview.setView(el.dataset.camera);renderFrame(audio.currentTime||0);});
+$('cancelWork').onclick=()=>{diagnostics?.log('info','operation','Cancel requested');if(state.offlineController){state.offlineController.abort();$('cancelWork').disabled=true;text($('progressDetail'),'Cancelling…');return;}if(backgroundActive(state.backgroundJob)){bridge('cancelAnalysis',state.backgroundJob.id);$('cancelWork').disabled=true;text($('progressDetail'),'Cancelling background analysis…');return;}restoreAnalysisFallback();state.acceptProgress=false;state.job++;state.abort?.abort();state.compileAbort?.abort();state.compileId++;state.composing=false;clearTimeout(regenTimer);if(native())bridge('cancelWork');endBusy();updateButtons();toast('Canceled. Your saved work is still here.');};$('previewMode').onclick=()=>{state.previewMode=1-state.previewMode;document.querySelector('.preview-card').classList.toggle('expanded',!!state.previewMode);$('previewMode').setAttribute('aria-pressed',String(!!state.previewMode));text($('previewMode'),state.previewMode?'Reduce ↙':'Expand ↗');renderFrame(audio.currentTime);};document.querySelectorAll('[data-camera]').forEach(el=>el.onclick=()=>{vehiclePreview.setView(el.dataset.camera);renderFrame(audio.currentTime||0);});
 document.querySelectorAll('[data-navigate]').forEach(el=>el.onclick=()=>nav(el.dataset.navigate));document.querySelector('.wordmark').onclick=e=>{e.preventDefault();nav('studio');};document.querySelectorAll('[data-style]').forEach(el=>el.onclick=()=>{if(state.settings.style===el.dataset.style)return;snapshot();state.settings.style=el.dataset.style;settingsChanged();});document.querySelectorAll('[data-dance]').forEach(el=>el.onclick=()=>{if(state.settings.dance===el.dataset.dance)return;snapshot();state.settings.dance=el.dataset.dance;settingsChanged();});
 for(const id of ['intensity','sensitivity']){$(id).addEventListener('pointerdown',snapshot);$(id).addEventListener('keydown',e=>{if(['ArrowRight','ArrowLeft','ArrowUp','ArrowDown'].includes(e.key))snapshot();});$(id).oninput=()=>{state.settings[id]=Number($(id).value);settingsChanged(id==='sensitivity');};}
 for(const id of ['stepMs','beatDivision','palette','bpmOverride','offsetMs'])$(id).onchange=()=>{snapshot();const val=$(id).value;state.settings[id]=['stepMs','bpmOverride','offsetMs'].includes(id)?(val===''?null:Number(val)):val;if(id==='bpmOverride'&&state.settings[id]!==null)state.settings[id]=Math.max(40,Math.min(240,state.settings[id]));if(id==='offsetMs')state.settings[id]=Math.max(-2000,Math.min(2000,state.settings[id]||0));settingsChanged(id==='bpmOverride');};
@@ -1031,7 +1060,7 @@ window.addEventListener('resize',resizeCanvases);document.addEventListener('visi
 async function resumePendingExport(){if(state.busy)return;state.acceptProgress=true;beginBusy('Saving your prepared show','Choose where to save your recovered ZIP.');bridge('resumePendingExport');}
 async function restorePreviousProject(id=state.project?.id){if(!native()||state.busy)return;state.acceptProgress=true;beginBusy('Restoring the previous save','Recovering your last saved arrangement.');bridge('restorePreviousProject',id);}
 async function discardPendingExport(){bridge('discardPendingExport');state.pendingExport=null;updateButtons();}
-$('restoreBackup').hidden=!native();readBootstrap();updatePlay();updatePreviewLifecycle();window.LightForgeApp={state,currentShowMatches,setAudition,refreshAuditionAvailability,selectProject,generate,regenerate,nav,exportShow,zipStored,renderFrame,drawWave,readBootstrap,vehiclePreview,commitChannelSettings,startInspection,stopInspection,toast,captureSnapshot,restoreSnapshot,undo,redo,editSection,saveProject,projectJson,renderProjects,resumePendingExport,discardPendingExport,restorePreviousProject};
+$('restoreBackup').hidden=!native();readBootstrap();updatePlay();updatePreviewLifecycle();window.LightForgeApp={state,offlineTask,currentShowMatches,setAudition,refreshAuditionAvailability,selectProject,generate,regenerate,nav,exportShow,zipStored,renderFrame,drawWave,readBootstrap,vehiclePreview,commitChannelSettings,startInspection,stopInspection,toast,captureSnapshot,restoreSnapshot,undo,redo,editSection,saveProject,projectJson,renderProjects,resumePendingExport,discardPendingExport,restorePreviousProject};
 
 if($('backgroundContinue'))$('backgroundContinue').onclick=()=>bridge('continueInBackground');
 if($('backgroundNotifications'))$('backgroundNotifications').onclick=()=>bridge('openBackgroundSettings','notifications');

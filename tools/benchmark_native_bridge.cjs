@@ -22,7 +22,7 @@ function median(times){
 async function measure({name,kind}){
  const game=kind==='game',prefix=game?'nativeGame':'nativeMdx';
  const api=window.bridges[name][kind];
- const samples=game?16*44100:4*3072*256,chunkSize=48*1024;
+ const samples=game?16*44100:4*3072*256;
  const input=new Float32Array(samples+2).subarray(1,samples+1);
  const expected=new Uint8Array(input.byteLength),view=new DataView(expected.buffer);
  let seed=42;
@@ -36,9 +36,10 @@ async function measure({name,kind}){
  const stop=new DOMException('Upload measured','AbortError');
  let elapsedMs;
  const bridge={
-  [prefix+'Availability']:()=>'{"available":true}',
+  [prefix+'Availability']:()=>JSON.stringify({available:true,...(game?{maxPcmGroupBytes:4*65532}:{})}),
   [prefix+'Begin']:()=>uploading,
   [prefix+'Append'](_job,_id,text){chunks.push(text);return uploading;},
+  nativeGameAppendGroup(_job,_id,text){chunks.push(text);return uploading;},
   [prefix+'Run'](){elapsedMs=performance.now()-start;throw stop;},
   [prefix+'Cancel'](){},
   [prefix+'Status']:()=>JSON.stringify({token,state:'cancelled'}),
@@ -49,7 +50,11 @@ async function measure({name,kind}){
  try{if(game)await predict(input,0,42);else await predict(input);}
  catch(error){if(error!==stop)throw error;}
  finally{await predict.release();}
- if(!Number.isFinite(elapsedMs)||chunks.length!==Math.ceil(expected.length/chunkSize))
+ // Historical GAME adapters used 48 KiB, then 65,532 bytes. Verify
+ // negotiated group size on the worktree independently of the baseline.
+ const chunkSize=!game?48*1024:name==='worktree'?(typeof Uint8Array.prototype.toBase64==='function'?4*65532:65532):
+  atob(chunks[0]||'').length;
+ if(![48*1024,65532,4*65532].includes(chunkSize)||!Number.isFinite(elapsedMs)||chunks.length!==Math.ceil(expected.length/chunkSize))
   throw Error(kind+' upload did not reach Run with the expected chunk count');
  // Validate every trial outside the timing window, including the short GAME tail.
  let offset=0;
@@ -86,15 +91,17 @@ async function main(){
   }
   report.nativeBase64=await page.evaluate(()=>typeof Uint8Array.prototype.toBase64==='function');
   for(const kind of ['mdx','game']){
-   const trialsMs={baseline:[],worktree:[]};
+   const trialsMs={baseline:[],worktree:[]},chunksPerTrial={};
    let last;
    for(let i=0;i<warmupPairs+measuredPairs;i++){
     for(const name of i%2?[...names].reverse():names){
      last=await page.evaluate(measure,{name,kind});
+     if(chunksPerTrial[name]!==undefined&&chunksPerTrial[name]!==last.chunks)throw Error('Inconsistent transport size');
+     chunksPerTrial[name]=last.chunks;
      if(i>=warmupPairs)trialsMs[name].push(last.elapsedMs);
     }
    }
-   report[kind]={verifiedBytesPerTrial:last.verifiedBytes,chunksPerTrial:last.chunks,trialsMs,
+   report[kind]={verifiedBytesPerTrial:last.verifiedBytes,chunksPerTrial,trialsMs,
     medianMs:Object.fromEntries(names.map(name=>[name,median(trialsMs[name])]))};
   }
   console.log(JSON.stringify(report,null,2));

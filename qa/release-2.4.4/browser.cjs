@@ -104,6 +104,78 @@ async function checkPlaybackLayout(page){
   await page.emulateMedia({reducedMotion:null});
  }
 }
+async function checkTakeEditing(page,receipt){
+ // Poll the compiler independently of the WebGL presentation clock. A
+ // software GPU may still be drawing the first frame in this fresh context.
+ const wait={timeout:120000,polling:200};
+ const ready=()=>page.waitForFunction(()=>{
+  const app=window.LightForgeApp,s=app?.state;
+  return s?.show?.validation?.valid&&s.compiled&&!s.busy&&!s.loadingProject&&!s.composing&&app.currentShowMatches();
+ },null,wait);
+ // Compute both fingerprints from live frame bytes, independently of the
+ // stored checksums and of SectionTakes.assertIsolated. The second excludes
+ // exactly the samples beginning inside the selected half-open passage.
+ const frames=()=>page.evaluate(async()=>{
+  const {show,compiled}=LightForgeApp.state,section=show.sections[2];
+  const hash=async data=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),
+    b=>b.toString(16).padStart(2,'0')).join('');
+  const edge=t=>Math.ceil(t*1000/show.stepMs-1e-8)*show.channels;
+  const outside=show.frames.slice();
+  outside.fill(0,edge(section.start),edge(section.end));
+  const all=await hash(show.frames);
+  if(all!==compiled.sha256)throw Error('Live take differs from its saved frame hash.');
+  return {all,outside:await hash(outside),start:section.start,end:section.end};
+ });
+ const compare=async(branch,expected)=>{
+  await page.locator('#variation'+branch).click();
+  await page.locator('#variation'+branch+'[aria-pressed="true"]').waitFor();
+  await ready();
+  assert.deepEqual(await frames(),expected);
+ };
+ await ready();
+ const initial=await frames();
+ await page.locator('#bestTake').click();
+ await page.locator('#bestReason').waitFor();
+ await ready();
+ const picks=await page.locator('#bestScores li').evaluateAll(rows=>rows.map(r=>r.classList.contains('lf-winner')));
+ assert.equal(picks.length,4);
+ assert.equal(picks.filter(Boolean).length,1);
+ const chosen=await frames();
+ if(picks[0]){
+  assert.deepEqual(chosen,initial);
+  assert.equal(await page.locator('#variationCompare').isVisible(),false);
+ }else{
+  assert.notEqual(chosen.all,initial.all);
+  await compare('A',initial);
+  await compare('B',chosen);
+ }
+ receipt.checks.push('Best take ranked four arrangements and highlighted the active one without losing the original.');
+
+ await page.locator('[data-section="2"]').first().click();
+ await page.selectOption('#takeIntent','dramatic');
+ // The winner can already use a dramatic pattern. Choose a different take.
+ const variation=await page.locator('#takeOne').isDisabled()?1:0;
+ await page.locator(variation?'#takeTwo':'#takeOne').click();
+ await page.waitForFunction(({variation,prior})=>{
+  const s=LightForgeApp.state,edit=s.settings.sectionOverrides[2]?.take;
+  return s.compiled?.sha256!==prior&&edit?.intent==='dramatic'&&edit.variation===variation&&StudioTools.getLoop().enabled;
+ },{variation,prior:chosen.all},wait);
+ await ready();
+ const edited=await frames();
+ assert.notEqual(edited.all,chosen.all);
+ assert.equal(edited.outside,chosen.outside);
+ assert.deepEqual(await page.evaluate(()=>StudioTools.getLoop()),{enabled:true,a:chosen.start,b:chosen.end});
+ await compare('A',chosen);
+ await compare('B',edited);
+ assert.equal(await page.evaluate(()=>LightForgeApp.saveProject()),true);
+ await captureApplicationDiagnostics(page,receipt,'take-comparison');
+ await page.reload();
+ await ready();
+ assert.deepEqual(await frames(),edited);
+ assert.equal(await page.evaluate(()=>LightForgeApp.state.settings.sectionOverrides[2].take.variation),variation);
+ await captureApplicationDiagnostics(page,receipt,'take-reload');
+ receipt.checks.push('Section A/B rehearsal retained every frame outside its loop and restored the selected take after reload.');
+}
 function listen(server){
  return new Promise((resolve,reject)=>{
   const failed=error=>{server.off('listening',ready);reject(error);};
@@ -157,11 +229,12 @@ const hashes=()=>Object.fromEntries(sourceNames().map(f=>[f,crypto.createHash('s
   };
   page.context().on('request',checkOrigin);
   const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('PAGE ERROR',e.stack);});page.on('console',m=>{if(m.type()==='error')console.error('CONSOLE',m.text());});
-  await page.addInitScript(()=>{
+  const installFixture=()=>{
    const project={id:'qa-project',name:'Glass Castle · Precision QA',duration:64,audioUrl:'/demo/glass-castle.wav',projectUrl:'/fixture.json'};
    const fetchOriginal=window.fetch.bind(window);window.fetch=(input,options)=>String(input).endsWith('/fixture.json')&&localStorage.getItem('qa-saved')?Promise.resolve(new Response(localStorage.getItem('qa-saved'),{headers:{'Content-Type':'application/json'}})):fetchOriginal(input,options);
    window.Android={pickAudio(){},getBootstrap:()=>JSON.stringify({projects:[project],lastProjectId:project.id,version:'2.4.4'}),saveProject:(id,body)=>{localStorage.setItem('qa-saved',body);return true;},beginExport:metadata=>{window.qaExport={metadata:JSON.parse(metadata),chunks:[]};return 'qa-export';},appendExport:(id,data)=>{window.qaExport.chunks.push(data);return true;},finishExport:()=>window.onNativeEvent('exported',{name:'QA export',id:'qa-export'})};
-  });
+  };
+  await page.addInitScript(installFixture);
   await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>window.LightForgeApp?.state.show&&!LightForgeApp.state.composing,{},{timeout:60000});
   assert.equal(await page.evaluate(()=>LightForgeApp.vehiclePreview.ready),true);
   const finishes=await page.evaluate(async()=>{
@@ -255,6 +328,18 @@ const hashes=()=>Object.fromEntries(sourceNames().map(f=>[f,crypto.createHash('s
   assert.equal(await fresh.locator('#panel-outputs #channelStudio').isVisible(),true);
   assert.equal(await fresh.locator('#workspace-outputs').getAttribute('aria-selected'),'true');
   await fresh.close();receipt.checks.push('First launch, saved-show collection and vehicle guide render without overflow or page errors at phone and desktop sizes.');
+  // A separate storage context keeps the original exported project, its
+  // manual cue and all retained evidence unchanged during A/B and reload.
+  const rehearsal=await browser.newPage({viewport:{width:393,height:852},reducedMotion:'reduce'});
+  rehearsal.setDefaultTimeout(120000);
+  rehearsal.context().on('request',checkOrigin);
+  rehearsal.on('pageerror',e=>errors.push(e.message));
+  await rehearsal.addInitScript(installFixture);
+  await rehearsal.goto('http://127.0.0.1:'+server.address().port);
+  try{await checkTakeEditing(rehearsal,receipt);}
+  catch(error){await captureApplicationDiagnostics(rehearsal,receipt,'take-failure').catch(()=>{});throw error;}
+  finally{await rehearsal.close();}
+  assert.equal(await page.evaluate(()=>LightForgeApp.state.compiled.sha256),frameHash);
   await captureApplicationDiagnostics(page,receipt,'final');
   // Persist diagnostic evidence before failing even if no pageerror was raised.
   writeJsonAtomic(output,receipt);

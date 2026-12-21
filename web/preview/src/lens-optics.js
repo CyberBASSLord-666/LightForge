@@ -69,7 +69,14 @@ const optics=`
   float core=exp2(-7.5*t*t);
   float profile=mix(1.,.083+2.35*core,resolveLens(footprint.y*.42));
   emission*=profile*(1.+.19*rib)*(.81+.19*facing);
-  surface*=.44+.36*core+.077*rib;
+  // Individually collimated LED cells mounted behind the frosted guide.
+  // Smooth out the gaps at distance so brightness is stable during a pan.
+  float die=abs(fract(vLens.x*.5+.5)-.5);
+  float emitter=(1.-smoothstep(.19,.41,die))*exp2(-21.*t*t);
+  float ledGap=smoothstep(.435,.49,die)*.33;
+  float cell=resolveLens(footprint.x*.5)*resolveLens(footprint.y*.65);
+  emission*=1.+cell*(.36*emitter-.097*core-ledGap);
+  surface*=.44+.36*core+.077*rib+cell*(.18*emitter-.29*ledGap);
  }
  void projector(inout vec3 surface,inout vec3 emission,float facing){
   vec2 q=vLens;
@@ -84,7 +91,13 @@ const optics=`
   float incidence=.49+.51*facing*facing;
   emission*=mix(1.,beam*incidence,resolved);
   surface*=.18+.28*iris+.66*bezel+.10*concentric;
+  // Off-axis cyan anti-reflection coating and a segmented outer bezel.
+  float angle=atan(q.y,q.x+.0001);
+  float knurl=cos(24.*angle)*resolveLens(fwidth(angle)*3.82);
+  float glint=exp2(-86.*dot(q-vec2(.23,.29),q-vec2(.23,.29)));
   surface+=vec3(.007,.022,.04)*iris+vec3(.008,.022,.045)*bezel;
+  surface+=vec3(.054,.113,.19)*glint*resolved+.057*knurl*bezel;
+  emission*=1.+.19*knurl*bezel;
  }
 `;
 function shapeLens(material,kind){

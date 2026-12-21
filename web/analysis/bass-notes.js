@@ -182,7 +182,14 @@ async function analyze(reader,config,options={}){
  const duration=Number(reader.duration)||0;if(!Number.isFinite(duration)||duration<0||duration>14400.05)throw new Error('Bass analysis supports audio up to four hours.');
  const count=Math.ceil(duration/STEP),extractor=new Extractor(options.telemetry),keys=['frequency','confidence','harmonics','energy'],frames={length:count},chunk=Math.max(1,Math.min(1000,Math.floor(options.chunkFrames||500))),halo=FFT_SIZE*DECIMATE/2+64*DECIMATE+64;
  for(const key of keys)frames[key]=new Float32Array(count);
- for(let first=0;first<count;first+=chunk){abort(options.signal);const n=Math.min(chunk,count-first),start=first*HOP-halo,samples=await reader.mono22050(start,(n-1)*HOP+2*halo+1,config),part=extractor.chunk(samples,start,first,n);for(let i=0;i<n;i++)for(const key of keys)frames[key][first+i]=part[i][key];options.onProgress?.(.7*(first+n)/count);}
+ for(let first=0;first<count;first+=chunk){abort(options.signal);const n=Math.min(chunk,count-first),start=first*HOP-halo;
+  const samples=await reader.mono22050(start,(n-1)*HOP+2*halo+1,config),part=extractor.chunk(samples,start,first,n);
+  // Share the original PCM and its real filter halo without reading the same
+  // accompaniment WAV again. Callers consume each frame exactly once.
+  options.onAccompaniment?.(samples,start,first,n);
+  for(let i=0;i<n;i++)for(const key of keys)frames[key][first+i]=part[i][key];
+  options.onProgress?.(.7*(first+n)/count);
+ }
  abort(options.signal);const result=summarize(frames,duration);await refineBoundaries(reader,config,result,extractor,options);await splitArticulations(reader,config,result,extractor,frames,options);
  // Refinement may extend a recovered onset beyond the initial coarse window.
  const norm=quantile(frames.energy,.95)||1;result.envelope.fill(0);
