@@ -1,0 +1,121 @@
+name: Sign verified LightForge 2.4.5
+on:
+  workflow_run:
+    workflows: ['Prepare verified APK signing index']
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: lightforge-signing-20405
+  cancel-in-progress: false
+env:
+  PREPARATION_ID: ${{ github.event.workflow_run.id }}
+  HELPER_SHA256: a5e6aedbfeb296418fdedc61eb72c81c2b1c370dcba4a3d6df66d82644954547
+  CERTIFICATE: d2c8a645083928fc4e54611af51a28bba10296192cf4109b970f6720986c87ca
+jobs:
+  review:
+    if: >-
+      github.repository == 'CyberBASSLord-666/LightForge' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      binding: ${{ steps.check.outputs.binding }}
+      apk: ${{ steps.check.outputs.apk }}
+    steps:
+      - name: Verify preparation and show the exact APK for owner review
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/tools/verified_signing.py?ref=$GITHUB_SHA" > verify.py
+          echo "$HELPER_SHA256  verify.py" | sha256sum --check
+          python3 -I -S verify.py review
+  sign:
+    name: Sign APK ${{ needs.review.outputs.apk }}
+    needs: review
+    environment: lightforge-signing-20404
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Revalidate the approved input and fetch only pinned helpers and sealed data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED: ${{ needs.review.outputs.binding }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/signing"
+          cd "$RUNNER_TEMP/signing"
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/tools/verified_signing.py?ref=$GITHUB_SHA" > verify.py
+          echo "$HELPER_SHA256  verify.py" | sha256sum --check
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/tools/apk_delta.py?ref=$GITHUB_SHA" > apk_delta.py
+          echo "466fc5f64f0a94579c73734ecf129acef2afa031e196e45ac00d20e535ec4ef0  apk_delta.py" | sha256sum --check
+          python3 -I -S verify.py fetch
+          # Use the same byte-pinned signing tools as the publication verifier.
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/build-tools_r35_linux.zip -o build-tools.zip
+          echo 'bd3a4966912eb8b30ed0d00b0cda6b6543b949d5ffe00bea54c04c81e1561d88  build-tools.zip' | sha256sum --check
+          unzip -q build-tools.zip
+          sdk="$PWD/android-15"
+          chmod +x "$sdk/"{aapt2,apksigner,zipalign}
+          "$sdk/apksigner" verify candidate.apk
+          "$sdk/zipalign" -c -P 16 4 candidate.apk
+          "$sdk/aapt2" dump badging candidate.apk > badging
+          grep -q "^package: name='com\.cyberbasslord\.lightforge' versionCode='20405' versionName='2\.4\.5' " badging
+      - name: Sign only the reviewed APK with the pinned identity
+        env:
+          STORE: ${{ secrets.LIGHTFORGE_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.LIGHTFORGE_KEYSTORE_PASSWORD }}
+          APPROVED_APK: ${{ needs.review.outputs.apk }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/signing"
+          : "${STORE:?Signing store missing}" "${PASSWORD:?Signing password missing}"
+          export -n STORE PASSWORD
+          private="$(mktemp -d)"
+          trap 'rm -rf -- "$private"' EXIT
+          echo "$APPROVED_APK  candidate.apk" | sha256sum --check
+          printf '%s' "$STORE" | base64 --decode > "$private/key.p12"
+          printf '%s' "$PASSWORD" > "$private/pass"
+          unset STORE PASSWORD
+          keytool -exportcert -keystore "$private/key.p12" -storetype PKCS12 -alias lightforge \
+            -storepass:file "$private/pass" > "$private/certificate.der"
+          echo "$CERTIFICATE  $private/certificate.der" | sha256sum --check --status
+          "$PWD/android-15/apksigner" sign --ks "$private/key.p12" \
+            --ks-type PKCS12 --ks-key-alias lightforge --ks-pass "file:$private/pass" \
+            --key-pass "file:$private/pass" --v1-signing-enabled true --v2-signing-enabled true \
+            --v3-signing-enabled true --v4-signing-enabled false --out release.apk candidate.apk
+      - name: Check the single signer and every application entry before creating the public delta
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/signing"
+          sdk="$PWD/android-15"
+          "$sdk/zipalign" -c -P 16 4 release.apk
+          "$sdk/apksigner" verify --verbose --print-certs release.apk > verified
+          grep -Fx 'Number of signers: 1' verified
+          grep -Fx "Signer #1 certificate SHA-256 digest: $CERTIFICATE" verified
+          python3 -I -S verify.py compare
+          mkdir public
+          python3 -I -S apk_delta.py make candidate.apk release.apk public/signed-apk.delta.json
+          python3 -I -S apk_delta.py apply candidate.apk public/signed-apk.delta.json reconstructed.apk
+          cmp release.apk reconstructed.apk
+          sha256sum release.apk public/signed-apk.delta.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: lightforge-2.4.5-public-signature
+          path: ${{ runner.temp }}/signing/public/signed-apk.delta.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove temporary files
+        if: always()
+        run: rm -rf -- "${RUNNER_TEMP:?}/signing"

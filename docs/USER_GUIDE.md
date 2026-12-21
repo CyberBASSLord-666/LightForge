@@ -1,20 +1,32 @@
 # LightForge user guide
 
-## Install LightForge 2.4.4
+## Install LightForge 2.4.5
 
-**A fresh install is required.** The Android package name stays the same, but
-the signing certificate changes. If this is your first installation, download
-the official APK from [GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases)
-when available and open it to install.
+Download **LightForge-2.4.5.apk** from
+[GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases).
+LightForge requires Android 8 or newer and a current Android System WebView.
 
-If you have 2.4.3 or earlier, follow these steps once.
+**Already on the official 2.4.4 release?** Keep it installed. Open the
+downloaded APK and choose **Update** to keep your projects and settings.
+If Android reports a conflicting package, stop and check the installed
+version and the source of your download before removing anything.
 
-1. Download the official 2.4.4 APK first. Keep your current app until you have the APK.
-2. **Uninstalling deletes local projects and settings.** To start over, skip backups. To keep a show, open it, tap **Export** and save the ZIP in Downloads or another location outside LightForge. Check that the file is there. Repeat for each show you want to keep.
-3. Uninstall the old app, then open the downloaded APK to install 2.4.4.
-4. To recover a show, tap **My shows → Restore backup** and select its original ZIP.
+**First installation?** Open the APK and choose **Install**. Choose **Try the
+demo** to explore the studio with the included song.
 
-Future releases signed with the new certificate should install over 2.4.4.
+### Move from 2.4.3 or earlier
+
+The certificate changed with 2.4.4. Upgrading from an older version requires
+a fresh installation. **Uninstalling deletes local projects and settings.**
+
+1. Download the new APK and keep the old app installed while you back up.
+2. Open a show, tap **Export** and save the ZIP in Downloads or another
+   location outside LightForge. Check that the file is there. Repeat for
+   each show you want to keep.
+3. Uninstall the old app, then open the downloaded APK to install 2.4.5.
+4. Tap **My shows → Restore backup** and select a saved ZIP. Repeat for
+   each backup. Review your preferences after the fresh install.
+
 Keep backups before clearing Android app storage or changing phones.
 
 ## Create a show
@@ -124,7 +136,8 @@ to return to the previous arrangement.
 Use **Continue in background** to switch apps or turn off the display. Allow
 notifications; the foreground-service notification reports progress and offers
 Cancel. Reopening the app reconnects to the job or opens the saved result. The
-elapsed-time display is not an estimate of time remaining.
+elapsed clock tracks the job so far. A separate time range estimates the
+remaining work in separation or vocal analysis once enough passages finish.
 
 For screen-off work, use **Allow screen-off processing** or
 **Guide → Allow background battery use** when offered. Android and manufacturer
@@ -206,7 +219,8 @@ finish on this device.
 
 Some shadows are traced from the model in advance. The viewer combines
 them with live reflections and simulated lamp brightness. The preview runs
-offline. These display settings leave your show and exported files unchanged.
+offline. Display settings appear in the video and leave the USB sequence
+and soundtrack unchanged.
 
 Leave **Render quality** on **Auto** to adapt to playback performance. For a
 closer look, select **High**. Try **Balanced** if playback stutters or **Battery**

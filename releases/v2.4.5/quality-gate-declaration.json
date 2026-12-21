@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "release": {
+    "name": "2.4.5",
+    "code": 20405
+  },
+  "requirement": "automated_verification_only",
+  "classification": "performance",
+  "reason": "The owner requested publication of this exact version only. Fresh source-bound production, actual-model and packaged Android verification, sealed same-session evidence, the original signing identity from the 2.4.4 signing certificate and qualified payload integrity remain mandatory. The registered Deux host result can be replayed only for unchanged numerical sources, models, runtime and compiled classes. Replay is not a new timing measurement. This declaration creates no PASS_TARGET provenance and preserves the separate strict performance-quality gate. General musical-quality non-regression, a 75% whole-analysis reduction and physical phone and Tesla behavior, including processing speed, thermal performance and observed vehicle timing, remain unverified."
+}

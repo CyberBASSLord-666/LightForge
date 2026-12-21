@@ -6,15 +6,17 @@ A source version or an entry here does not itself establish publication. The
 [pre-cleanup changelog](https://github.com/CyberBASSLord-666/LightForge/blob/07511f5544b688c657773dce8a29d8d31ba68cb1/CHANGELOG.md)
 retains detailed historical development notes and their original limitations.
 
-## Unreleased
+## 2.4.5 — arrangement comparison, cinematic video and vehicle timing
 
-- Compare four arrangements from a single analysis. Keep original cues, movement and manual edits available for A/B playback.
+Install over the official 2.4.4 release. If upgrading from an earlier version,
+[back up your shows first](docs/USER_GUIDE.md#install-lightforge-245).
+
+- Compare up to four arrangements from a single analysis. Keep original cues, movement and manual edits available for A/B playback.
 - Reuse verified native separation across compatible releases, reduce audio copies and show a time range based on live passage times.
 - Rework a single passage with six directions and three versions apiece. Check the unchanged frames before adopting a take.
 - Add Rainy street, Garage, Photo bay, Director, temporary wraps and local 1080p or 4K WebM export on supported devices.
 - Estimate drum attacks, fills and a melodic line from the existing backing track. Reserve priority for authored cues.
 - Generate a single-output calibration show, measure a local recording and optionally apply timing corrections. See the [user guide](docs/USER_GUIDE.md#measure-the-car) for limits.
-
 - **Gallery** adds a reflective floor, a window-lit room and soft headlight
   beams. The car has richer paint, glass, wheel and upholstery detail, plus
   shadows traced from its geometry ahead of time. **Close-up** opens eight
@@ -22,7 +24,8 @@ retains detailed historical development notes and their original limitations.
 - The 3D preview now smooths edges at every quality level, shows colored light
   on the floor and cabin surfaces, and offers six paint finishes. Camera views
   reframe for the screen and Orbit follows the show clock. The cabin cutaway
-  reveals all six interior lighting zones. Exports are unchanged.
+  reveals all six interior lighting zones. These display choices leave the
+  vehicle sequence unchanged.
 - When Android's singing model fails after separation, the same analysis can
   reuse the separated audio after checking the source, model, active checkpoint
   and all three audio files. Damaged results trigger a full retry.

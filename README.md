@@ -7,19 +7,23 @@ there is no account, API key, backend or runtime model download.
 
 ## Install
 
-**LightForge 2.4.4 requires a fresh install.** The Android package name stays
-the same, but the [signing certificate](VERSIONING.md) changes.
+Download the **LightForge-2.4.5.apk** asset from
+[GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases)
+once published. LightForge requires Android 8 or newer and a current Android
+System WebView. Analysis uses substantial memory and temporary storage and
+can take longer than the song.
 
-1. Download the official 2.4.4 APK from [GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases) once it is available. Keep your current app installed until you have the APK.
-2. If you have 2.4.3 or earlier, **uninstalling deletes all local projects and settings**. To keep a show, first use **Export** and save its ZIP outside the app, for example in Downloads.
-3. Uninstall the old version once, then install the official APK. New users can install it directly. To recover a saved ZIP, use **My shows → Restore backup**.
+- **Official 2.4.4** — Keep it installed. Open the APK and choose **Update**.
+  Version 2.4.5 uses the [same signing certificate](VERSIONING.md).
+- **2.4.3 or earlier** — The certificate changed with 2.4.4.
+  **Uninstalling deletes local projects and settings.** Download the APK
+  first. Save each show's **Export** ZIP outside the app and verify the copies
+  before following the [migration steps](docs/USER_GUIDE.md#install-lightforge-245).
+- **New users** — Open the APK and choose **Install**.
 
-Future releases signed with the new certificate should install over 2.4.4.
-
-Android 8 or newer and a current Android System WebView are required. Analysis is
-memory- and storage-intensive and may take substantially longer than the song.
-The source version is maintained in [version.json](version.json); a version in
-source or a successful build is not, by itself, a published release.
+[version.json](version.json) tracks the source version.
+[GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases)
+lists published downloads.
 
 ## Create, edit and export
 
@@ -27,8 +31,15 @@ Tap **Choose a song**, pick a local audio file and a style, then tap
 **Create my light show**. Use **Play show** to preview it in 3D and
 **Export** to save it. **Customize** opens detailed settings. Studio uses full
 Deux separation. Balanced offers a lighter MDX alternative. Both
-include learned rhythm and sung-note analysis. Model outputs remain estimates,
-not lyric alignment or guaranteed musical accuracy.
+estimate rhythm and sung notes. Drum and lead detection can help place
+additional accents. The app does not align lyrics.
+
+Use **Find best take** to compare up to four arrangements. In **Edit show**,
+try three variations of a single passage and play the loop to compare them.
+**Director camera** follows the active lights through the song. **Export a
+video** makes a 1080p or 4K WebM on supported devices. For calibration, use
+[Match timing to my car](docs/USER_GUIDE.md#measure-the-car) with a local
+recording of the separate test show.
 
 The **Compose / Music / Outputs / Review** workspaces provide arrangements,
 voice/bass cues, individual output controls, timing corrections and a preview of
@@ -44,8 +55,10 @@ backup/restore, USB layout and troubleshooting.
 Analysis runs in an Android foreground service. Allow notifications and use
 **Allow screen-off processing** when Android offers the battery exemption.
 System limits and manufacturer battery restrictions still apply. After an
-interruption, **Resume analysis** can reuse matching, verified checkpoints;
-clearing cache does not replace the saved show as the export source of truth.
+interruption, **Resume analysis** can reuse matching, verified checkpoints.
+Studio checks the audio, model, runtime and stored data before reusing
+separation work across updates. The time estimate covers the active stage.
+Clearing the cache leaves the saved arrangement intact.
 
 Use **Guide → Export diagnostic log** after reproducing a problem. Reports stay
 local until exported and contain no attached music or saved-show payload. Review
@@ -61,28 +74,27 @@ diagnostics preserve both kinds of evidence. See
 
 ## Verification and limitations
 
-The 2.4.4 source uses Android version code **20404**. Its qualification replays
+The 2.4.5 source uses Android version code **20405**. Its qualification replays
 the original 2.4.2 registered
 [bounded host experiment](https://github.com/CyberBASSLord-666/LightForge/actions/runs/40085980189)
 that measured **18.8% lower median complete-passage time** (66.459 to 53.952 seconds),
 with all eight complete outputs byte-identical. It compared forced four-worker
 execution with a three-thread baseline on the same three assigned CPUs of a
-four-CPU-capacity host, using one original passage. The replay binds fresh
-candidate source/classes and session evidence; it is not another timing result.
-The 18.8% result is not an additional gain over published 2.4.1: its historical
-32.6% result and the earlier experimental 43.6% result used different conditions.
+four-CPU-capacity host, using one original passage. The replay checks that the candidate matches
+the original model and numerical implementation. It supplies no additional
+timing measurement. The earlier 32.6% and 43.6% results used different
+conditions and cannot be combined with this result.
 
-[Validation](VALIDATION.md) records the immutable evidence and its scope. A host
-experiment alone cannot qualify an APK. For each published download, check the
-version, source, signing certificate and payload hashes in that release’s
-verification report. The [2.4.3 report](https://github.com/CyberBASSLord-666/LightForge/releases/download/v2.4.3/release-verification.json)
-covers the [historical 2.4.3 release](https://github.com/CyberBASSLord-666/LightForge/releases/tag/v2.4.3) only.
+[Validation](VALIDATION.md) records the historical evidence and its scope.
+Each release requires its own application and Android checks. See the
+verification report attached to the specific release for the version,
+source, signing certificate and payload hashes.
 
 **Comparative musical quality, a 75% analysis-time reduction, whole-song
 acceleration and physical phone/Tesla performance remain unestablished.**
 The historical [vocal frontend benchmark](docs/VOCAL_FRONTEND_OPTIMIZATION.md)
 measured about 27% less frontend processing time, excluding model inference and
-complete analysis. Current-source [throughput observations](research/throughput-20261026/README.md)
+complete analysis. Historical [throughput observations](research/throughput-20261026/README.md)
 cover bounded native GAME session reuse, PCM conversion and WAV decoding; they
 retain the slower rejected case and do not establish a whole-analysis speedup.
 Phone thermal/battery behavior and actual vehicle timing
