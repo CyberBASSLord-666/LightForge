@@ -103,6 +103,17 @@ class ModelBrowserWorkflowTest(unittest.TestCase):
             with self.subTest(asset=name):
                 self.assertTrue(triggers_for('web/analysis/' + name))
 
+    def test_cache_identity_sources_trigger_and_reach_the_asset_check(self):
+        identity = json.loads((ROOT / 'web/analysis/deux-native-identity.json').read_text())
+        checkout = re.search(r'(?m)^          sparse-checkout: [|]\n((?:            [^\n]+\n)+)', WORKFLOW)
+        self.assertIsNotNone(checkout)
+        paths = {line.strip() for line in checkout.group(1).splitlines()}
+        for relative in identity['sources']:
+            with self.subTest(relative=relative):
+                self.assertTrue(triggers_for(relative))
+                self.assertTrue(any(relative.startswith(path + '/') for path in paths))
+                self.assertTrue((ROOT / relative).is_file())
+
     def test_unrelated_qa_verifier_tests_and_docs_do_not_match_paths(self):
         self.assertTrue(PR_PATHS)
         for broad in ('qa/**', 'tools/**', 'tests/**'):
