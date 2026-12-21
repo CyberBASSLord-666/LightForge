@@ -1,0 +1,15 @@
+{
+  "delta_sha256": "c3826575356eed29f68e130dc114029abc68809de019ba6812a3b2f0e88aef06",
+  "quality_gate_policy": {
+    "declaration_sha256": "8408d819d419fa03f9372bcccc73ff066063660e05c7d26c0ecaead271a43fa6",
+    "schema_version": 1,
+    "source_commit": "eff1f208acb5ff12cc574678707b5490115f84f9",
+    "source_tree_sha": "f267aec245a17a0318dc84f4bf2fc599518ce6f4"
+  },
+  "run_id": 50905323085,
+  "source_commit": "eff1f208acb5ff12cc574678707b5490115f84f9",
+  "version": {
+    "name": "2.4.6",
+    "code": 20406
+  }
+}
