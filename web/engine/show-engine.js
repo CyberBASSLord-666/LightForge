@@ -530,6 +530,12 @@
     try{
     if(!LIGHTS||!MOVEMENT)throw new Error('The musical composition tools are unavailable. Restart the app.');
     const warnings=[],s=normalizeSettings(settings),m=correctRhythm(CUES.overlay(correctVocalRegions(CUES.apply(normalizeMusic(music,warnings),s),s),s),s);
+    // Auxiliary lamp evidence never changes beats, semantic analysis, the
+    // movement clock or saved user cues. Playback remains the original WAV.
+    if(settings?.nativeAccents===true&&music.engine?.quality==='quick'){
+      const nativeHits=LIGHTS.nativeEvents?.(music.nativeCues,m.duration);
+      if(nativeHits?.length)m.nativeHits=nativeHits;
+    }
     if(m.silent&&s.manualCues.length){const i=warnings.findIndex(w=>w.includes('This audio is silent.'));if(i>=0)warnings[i]='This audio is silent. Automatic choreography is disabled; your manual cues still play.';}
     const step=s.stepMs/1000,n=Math.ceil(m.duration/step-1e-9),duration=n*step;
     const baseScenes=m.sections.map(section=>{

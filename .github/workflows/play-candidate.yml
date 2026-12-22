@@ -9,6 +9,10 @@ on:
       - 'tests/quick-mix-browser.cjs'
       - 'tests/quick-only.test.cjs'
       - 'tests/quick-window.test.cjs'
+      - 'tests/native-cues.test.cjs'
+      - 'tools/native_cues.py'
+      - 'web/engine/light-planner.js'
+      - 'android/src/com/cyberbasslord/lightforge/NativeCueJob.java'
       - 'web/analysis/worker.js'
       - '.github/workflows/play-candidate.yml'
 
@@ -38,7 +42,7 @@ jobs:
           python3 -m unittest discover -s play/tests
           python3 -m unittest discover -s store/tests
           npm ci --ignore-scripts --no-audit --no-fund
-          node --test tests/quick-only.test.cjs tests/quick-window.test.cjs tests/device-analysis-advice.test.cjs tests/main-beams.test.cjs tests/privacy.test.cjs tests/recurrence-worker.test.cjs
+          node --test tests/native-cues.test.cjs tests/quick-only.test.cjs tests/quick-window.test.cjs tests/device-analysis-advice.test.cjs tests/main-beams.test.cjs tests/privacy.test.cjs tests/recurrence-worker.test.cjs
       - name: Check the demo from import to exported frames
         run: |
           npx playwright install --with-deps chromium --only-shell
@@ -51,6 +55,19 @@ jobs:
           bash tools/build_play.sh --quick-only
           node tests/quick-mix-browser.cjs --quick-only
           cat build/play/quick-only/verified.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify native stereo detection and Android Quick Mix with C++20
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash play/tests/run-native.sh
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          bash tools/build_play.sh --native-cues
+          g++ -std=c++20 -O3 -ffp-contract=off play/native/{cues,measure}.cpp -o "$RUNNER_TEMP/measure"
+          export LF_TEST_CUES_JSON="$RUNNER_TEMP/cues.json"
+          "$RUNNER_TEMP/measure" web/demo/glass-castle.wav > "$LF_TEST_CUES_JSON"
+          node tests/quick-mix-browser.cjs --native-cues
+          cat build/play/native-cues/verified.json >> "$GITHUB_STEP_SUMMARY"
       - name: Recover only the pinned model graphs
         run: |
           curl -fsSL --max-time 600 --retry 2 https://github.com/CyberBASSLord-666/LightForge/releases/download/v2.4.6/LightForge-2.4.6.apk -o "$RUNNER_TEMP/old.apk"

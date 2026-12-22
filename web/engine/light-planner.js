@@ -17,6 +17,38 @@
   const AMBER_R=['right-front-turn','right-repeater','right-rear-turn'];
   const mirror=id=>id.startsWith('left-')?'right-'+id.slice(5):id.startsWith('right-')?'left-'+id.slice(6):null;
   const sourceLed=(voice,phrase)=>voice?.sourceSeparated===true&&voice.source==='separated-vocals'&&phrase.evidenceMode==='separation-led'&&phrase.kind==='vocal'&&phrase.stemEnergyRatio>=.025;
+  // Sample-indexed, lane-specific timing evidence. Reject the whole record
+  // on an invalid clock, impossible lane or duplicate, including on restore.
+  function nativeEvents(record,duration){
+    if(!record||record.version!==1||record.rate!==44100||typeof record.provider!=='string'||
+       !/^[a-zA-Z0-9_.-]{1,80}$/.test(record.provider)||!Number.isFinite(duration)||
+       !Number.isSafeInteger(record.frames)||record.frames<1||record.frames>44100*14400||
+       Math.abs(record.frames-duration*44100)>.51||!Number.isInteger(record.lanes)||
+       record.lanes<1||record.lanes>255||!Array.isArray(record.events)||record.events.length>8192)return null;
+    let previous=-1,last=-1;
+    const out=[];
+    for(const row of record.events){
+      if(!Array.isArray(row)||row.length!==4||!row.every(Number.isSafeInteger))return null;
+      const [frame,lane,power,pan]=row;
+      if(frame<0||frame<previous||frame>=record.frames||(frame===previous&&lane<=last)||
+         lane<0||lane>7||!(record.lanes&(1<<lane))||power<0||power>1000||Math.abs(pan)>1000)return null;
+      previous=frame;last=lane;
+      out.push({time:frame/44100,lane,strength:power/1000,pan:pan/1000});
+    }
+    return out;
+  }
+  function corroboration(m,ctx,t,window,lanes){
+    const cues=m.nativeHits;
+    if(!cues?.length)return null;
+    let best=null,score=-1;
+    for(let i=lower(cues,t-window,'time');i<cues.length&&cues[i].time<=t+window;i++){
+      const cue=cues[i];
+      if(cue.strength<.48||!lanes.includes(cue.lane)||!ctx.samePassage(t,cue.time))continue;
+      const weight=cue.strength-.34*Math.abs(cue.time-t)/window;
+      if(weight>score){score=weight;best=cue;}
+    }
+    return best;
+  }
   function context(m){
     const sections=m.sections,beats=m.beats,down=m.downbeats,meter=m.meter===3?3:4;
     // Activity regions can overlap after edits or source fusion. The previous
@@ -167,6 +199,10 @@
     // of onsets. A hit can be syncopated, so never round it onto the grid.
     const pool=[];
     for(const o of onsets)if(o.strength>=.48)pool.push(o);
+    // Only actual drum, kick and snare buses can propose new beam targets.
+    // A mixed stereo transient only refines an existing musical target.
+    for(const cue of m.nativeHits||[])if([1,2,3].includes(cue.lane)&&cue.strength>=.68)
+      pool.push({time:cue.time,band:'drum',strength:cue.strength});
     for(const h of hits)if(['kick','snare','crash'].includes(h.kind)&&h.confidence>=.68)
       pool.push({time:h.time,band:'drum',strength:h.strength*h.confidence});
     pool.sort((a,b)=>a.time-b.time);
@@ -179,7 +215,9 @@
       const bass=bands.bass?.strength||0,mid=bands.mid?.strength||0,high=bands.high?.strength||0,drum=bands.drum?.strength||0;
       const snap=high>=.85&&mid>=.65?bands.high:drum>.46?bands.drum:bass>=.85?bands.bass:mid>=high?bands.mid:bands.high;
       if(!snap)continue;
-      const t=snap.time,index=lower(beats,t),prior=beats[index-1],next=beats[index];
+      const aligned=!s.vehicleTimingCalibration?.enabled&&!sceneAt(snap.time).locked&&
+        corroboration(m,ctx,snap.time,.012,[0,1,2,3]);
+      const t=aligned?aligned.time:snap.time,index=lower(beats,t),prior=beats[index-1],next=beats[index];
       const bi=prior!=null&&(next==null||t-prior<next-t)?index-1:index;
       const period=beats.length?ctx.periodAt(bi):clamp(60/m.bpm,.22,1.5);
       const onBeat=beats.length>0&&Math.abs(beats[bi]-t)<=Math.min(.045,.115*period)&&ctx.samePassage(t,beats[bi]);
@@ -509,7 +547,9 @@
         // Only linked beats share this anchor. Syncopation stays independent.
         const t=measuredBeats.get(beat)??snap(beat,slot===0?'bass':'mid',Math.min(.035,period*.06));
         const beatAnchor={semanticRole:'rhythm',rhythmAnchorTime:beat};
-        const width=clamp(period*(.19+.17*power+.014*variant),.10,quiet?.30:.34),side=(slot+localBar+variant)%2===0;
+        const stereo=!scene.locked&&corroboration(m,ctx,t,.024,[0,1,2,3,4]);
+        const width=clamp(period*(.19+.17*power+.014*variant),.10,quiet?.30:.34);
+        const side=stereo&&Math.abs(stereo.pan)>=.38?stereo.pan<0:(slot+localBar+variant)%2===0;
         if(quiet){
           if(slot===0){
             breathe(variant%3===0?['left-signature','right-signature']:side?['left-signature','right-inner']:['right-signature','left-inner'],t,period*ctx.meter,14);
@@ -572,7 +612,9 @@
         const bucket=bins.get(bin)||[];bucket.push(item);bins.set(bin,bucket);selectedOnsets.push(item);
       }
       for(const {o,scene}of selectedOnsets.sort((a,b)=>a.o.time-b.o.time)){
-        const left=hash(Math.floor((o.time-ctx.sectionAt(o.time).start)*2),scene.seed)%2===0;
+        const stereo=!scene.locked&&o.band==='high'&&corroboration(m,ctx,o.time,.024,[0,1,4]);
+        const left=stereo&&Math.abs(stereo.pan)>=.38?stereo.pan<0:
+          hash(Math.floor((o.time-ctx.sectionAt(o.time).start)*2),scene.seed)%2===0;
         const mid=frontContrast&&!scene.locked&&leadBeams(o.time)?rearFirst:midRoute;
         const route=o.band==='bass'?['left-outer','right-outer','brakes']:o.band==='mid'?mid:(left?AMBER_L:AMBER_R);
         flash(route,o.time,.1+scene.intensity*.05,24+o.strength*10,'detected '+o.band+' attack',o.strength);
@@ -1071,5 +1113,5 @@
     return {matches,summary:{matched:matches.size,paired,structural:structural.size,enabledSides:lanes.size,highlights}};
   }
 
-  const api={compose,context,applyLampTiming,mainBeamTiming,version:'2.0.0'};root.LightPlanner=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
+  const api={compose,context,nativeEvents,applyLampTiming,mainBeamTiming,version:'2.0.0'};root.LightPlanner=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

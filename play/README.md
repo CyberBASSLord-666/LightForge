@@ -2,6 +2,10 @@
 
 This is an unsigned test build of `com.cyberbasslord.lightforge` for Android 8 and up. It targets API 36. The [Play version](version.json) sets code 20500 in the bundle, manifest and packaged web runtime. The root version files still identify the 2.4.6 GitHub release line. Existing release evidence applies only to the exact payload it measured. Do not publish a modified APK under the old version or reuse 20500 after it has been uploaded.
 
+## Optional C++20 processing
+
+Run `bash tools/build_play.sh --native-cues` with the pinned NDK to add stereo attack detection and the provider interface. See the [Android build and migration guide](native/README.md) and the [host-only four-stem comparison](native/evaluation/README.md). This variant ships neither SCNet nor a paid SDK.
+
 ## Quick Mix-only build
 
 Run `bash tools/build_play.sh --quick-only` on the same Android toolchain as the full edition below. This path works before recovery of the optional ONNX weights. It never stages the full model packs. It writes the unsigned bundle to `play/app/build/quick-only/outputs/bundle/release/app-release.aab` and the verified inventory to `build/play/quick-only/verified.json`. Use `node tests/quick-mix-browser.cjs --quick-only` after staging with npm and Chromium installed. An optional final argument points the browser test to web assets extracted from APK splits.

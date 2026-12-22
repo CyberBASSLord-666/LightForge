@@ -12,12 +12,14 @@ import zipfile
 
 import apk_archive
 import bootstrap_native_runtime
+import native_cues
 import verify_analysis_assets
 
 ROOT = Path(__file__).resolve().parents[1]
 PLAY = ROOT / 'play'
 STAGED = PLAY / 'build/staged'
 QUICK_STAGED = PLAY / 'build/staged-quick-only'
+CUE_STAGED = PLAY / 'build/staged-native-cues'
 QUICK_MODELS = frozenset({'analysis/models/beat-this-small.onnx', 'analysis/models/beat-this-mel.onnx'})
 MODEL_REGISTRY = 'analysis/models/model-manifest.json'
 ASSET_MANIFEST = 'analysis/ASSET_MANIFEST.json'
@@ -44,7 +46,7 @@ def version():
     return v
 
 
-def web_version(quick_only=False):
+def web_version(quick_only=False, cues=False):
     # Keep the baseline reproducible and bind cache keys to the candidate.
     old = json.loads((ROOT / 'version.json').read_text())
     js = (ROOT / 'web/version.js').read_text()
@@ -53,6 +55,9 @@ def web_version(quick_only=False):
     js = js.replace(old_json, json.dumps(version(), separators=(',', ':')))
     if quick_only:
         js += '\nglobalThis.LightForgeQuickOnly=true;\n'
+    if cues:
+        require(quick_only, 'Native cues require Quick Mix')
+        js += 'globalThis.LightForgeNativeCues=true;\n'
     return js.encode()
 
 
@@ -106,9 +111,16 @@ def checked_assets(quick_only=False):
     return files
 
 
-def generated_assets(files, quick_only):
-    generated = {'version.js': web_version(quick_only)}
+def generated_assets(files, quick_only, cues=False):
+    generated = {'version.js': web_version(quick_only, cues)}
     if quick_only:
+        if cues:
+            index = files['index.html'].read_bytes()
+            hook = b'<details class="notice-file" data-notice="licenses/onnxruntime-native-LICENSE.txt">'
+            require(index.count(hook) == 1, 'Missing license section')
+            generated['index.html'] = index.replace(hook,
+                b'<details class="notice-file" data-notice="licenses/native-cues.txt">'
+                b'<summary>Android NDK and C++ runtime</summary></details>' + hook)
         # The analyzer hashes this manifest for cache identity. Describe only
         # packaged analysis files, including the exact trimmed registry bytes.
         def encode(value):
@@ -164,11 +176,11 @@ def checked_manifest(quick_only=False):
     return manifest
 
 
-def stage(quick_only=False):
+def stage(quick_only=False, cues=False):
     files = checked_assets(quick_only)
     bootstrap_native_runtime.prepare(check=True)
     version()
-    targets = {'base': QUICK_STAGED if quick_only else STAGED}
+    targets = {'base': CUE_STAGED if cues else QUICK_STAGED if quick_only else STAGED}
     if not quick_only:
         for pack in PACKS.values():
             targets[pack] = PLAY / pack / 'src/main'
@@ -187,12 +199,15 @@ def stage(quick_only=False):
             stage_quick_assets(files, staged)
         else:
             apk_archive.stage_assets(ROOT / 'web', staged)
-        for name, data in generated_assets(files, quick_only).items():
+        for name, data in generated_assets(files, quick_only, cues).items():
             (staged / name).write_bytes(data)
         checked_manifest(quick_only).write(base / 'AndroidManifest.xml', encoding='utf-8', xml_declaration=True)
         runtime = bootstrap_native_runtime.DEST
         shutil.copyfile(runtime / 'classes.jar', base / 'classes.jar')
         bootstrap_native_runtime.prepare(check=True, stage=base / 'jni')
+        if cues:
+            native_cues.stage(base / 'jni')
+            shutil.copyfile(native_cues.notice(), staged / 'licenses/native-cues.txt')
         for name in files:
             target = module(name)
             if target == 'base':
@@ -239,12 +254,17 @@ def check_bundle_manifest(dump, quick_only=False):
                 'Missing install-time AI pack ' + pack)
 
 
-def validate_payload(path, quick_only=False):
+def validate_payload(path, quick_only=False, cues=False):
     source = checked_assets(quick_only)
+    if cues:
+        source['licenses/native-cues.txt'] = native_cues.notice()
     expected = {module(k) + '/assets/' + k: p for k, p in source.items()}
-    generated = {'base/assets/' + name: data for name, data in generated_assets(source, quick_only).items()}
+    generated = {'base/assets/' + name: data for name, data in generated_assets(source, quick_only, cues).items()}
     native = json.loads((ROOT / 'android/native-runtime.json').read_text())
     libraries = {'base/lib/' + k[4:]: v for k, v in native['files'].items() if k.startswith('jni/')}
+    if cues:
+        for abi, sha in native_cues.pins().items():
+            libraries[f'base/lib/{abi}/{native_cues.LIBRARY}'] = {'sha256': sha}
     sizes = {'base': 0} if quick_only else {k: 0 for k in ['base', *PACKS.values()]}
     with zipfile.ZipFile(path) as z:
         files = [i for i in z.infolist() if not i.is_dir()]
@@ -289,17 +309,19 @@ def validate_payload(path, quick_only=False):
     report = {'uncompressed_module_bytes': sizes, 'assets': len(expected), 'native_libraries': len(libraries)}
     if quick_only:
         report.update(quick_only=True, models=sorted(QUICK_MODELS))
+    if cues:
+        report.update(native_cues=True, ndk=native_cues.NDK)
     return report
 
 
-def verify(path, jar, quick_only=False):
+def verify(path, jar, quick_only=False, cues=False):
     def run(*args):
         return subprocess.check_output(['java', '-Xmx2g', '-jar', str(jar), *args,
                                         '--bundle=' + str(path)], text=True)
     run('validate')
     check_bundle_manifest(lambda m: run('dump','manifest','--module='+m), quick_only)
     require('PAGE_ALIGNMENT_16K' in run('dump','config'), 'Missing 16 KB page alignment')
-    report = validate_payload(path, quick_only)
+    report = validate_payload(path, quick_only, cues)
     with path.open('rb') as f:
         report.update(sha256=hashlib.file_digest(f, 'sha256').hexdigest(), version=version(),
                       bytes=path.stat().st_size, target_sdk=36, bundletool='passed')
@@ -312,11 +334,12 @@ if __name__ == '__main__':
     stage_args = sub.add_parser('stage')
     args = sub.add_parser('verify')
     for action in (stage_args, args):
+        action.add_argument('--native-cues', action='store_true', help='Quick Mix with the optional C++20 attack detector')
         action.add_argument('--quick-only', action='store_true', help='Quick Mix only, without optional analysis models or AI packs')
     args.add_argument('bundle', type=Path)
     args.add_argument('--bundletool', type=Path, required=True)
     opts = parser.parse_args()
     if opts.action == 'stage':
-        stage(opts.quick_only)
+        stage(opts.quick_only or opts.native_cues, opts.native_cues)
     else:
-        verify(opts.bundle, opts.bundletool, opts.quick_only)
+        verify(opts.bundle, opts.bundletool, opts.quick_only or opts.native_cues, opts.native_cues)

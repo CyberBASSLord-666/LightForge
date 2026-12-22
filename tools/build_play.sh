@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 flags=()
 quick=false
+cues=false
 out=build/play
 app_build=play/app/build
 if [[ $# == 1 && $1 == --quick-only ]]; then
@@ -11,8 +12,14 @@ if [[ $# == 1 && $1 == --quick-only ]]; then
     quick=true
     out+=/quick-only
     app_build+=/quick-only
+elif [[ $# == 1 && $1 == --native-cues ]]; then
+    flags=(--native-cues)
+    quick=true
+    cues=true
+    out+=/native-cues
+    app_build+=/native-cues
 elif [[ $# != 0 ]]; then
-    echo 'Usage: tools/build_play.sh [--quick-only]' >&2
+    echo 'Usage: tools/build_play.sh [--quick-only | --native-cues]' >&2
     exit 2
 fi
 mkdir -p "$out"
@@ -33,7 +40,7 @@ python3 tools/sync_version.py --check
 python3 tools/bootstrap_native_runtime.py
 python3 -m unittest discover -s play/tests
 python3 tools/play_bundle.py stage "${flags[@]}"
-play/gradlew -p play --no-daemon --console plain "-PlightforgeQuickOnly=$quick" :app:bundleRelease
+play/gradlew -p play --no-daemon --console plain "-PlightforgeQuickOnly=$quick" "-PlightforgeNativeCues=$cues" :app:bundleRelease
 bundle="$app_build/outputs/bundle/release/app-release.aab"
 python3 tools/play_bundle.py verify "$bundle" --bundletool "$bundletool" "${flags[@]}" >"$out/verified.tmp"
 mv "$out/verified.tmp" "$out/verified.json"

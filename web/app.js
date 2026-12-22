@@ -334,6 +334,17 @@ function drawHeatGradient(colors){
 }
 function syncRouting(s){
  $('mainBeamAccents').checked=s.mainBeamAccents===true;
+ const stereo=$('nativeAccents');
+ if(stereo){
+  const current=state.music?.engine?.quality==='quick'&&state.music.nativeCues;
+  const available=!!current?.events?.length;
+  $('nativeAccentControl').hidden=!available&&!globalThis.LightForgeNativeCues;
+  stereo.disabled=!!state.music&&!available;
+  stereo.checked=!stereo.disabled&&(s.nativeAccents===true||(!state.music&&s.nativeAccents===undefined));
+  text($('nativeAccentNote'),available?'Use '+current.events.length+' measured attacks for timing and left or right emphasis.':
+    !state.music?'Match sharp attacks and steer side lights toward the louder channel.':
+    current?'No distinct attacks found. Using standard timing.':'Standard timing in use. Re-analyze with Quick Mix to check stereo attacks.');
+ }
  const heat=s.palette==='heat',enabled=!!s.enabled.interior;
  $('heatLegend').hidden=!heat||!enabled;
  if(heat&&enabled){
@@ -762,6 +773,30 @@ async function startBackgroundGeneration(){
  if($('backgroundRecovery'))$('backgroundRecovery').hidden=true;
  await handleBackgroundJob(job);
 }
+// One opaque job per project. Optional enhancement failure leaves the
+// analysis from Quick Mix intact and never starts a second audio model.
+async function readNativeCues(project,music,signal){
+ const host=window.Android;
+ if(!globalThis.LightForgeNativeCues||!host?.startNativeCues||!host.pollNativeCues||!host.cancelNativeCues)return null;
+ let token;
+ try{
+  if(signal.aborted)return null;
+  token=host.startNativeCues(project.id);
+  if(!token)return null;
+  const start=performance.now();
+  while(!signal.aborted&&state.project===project&&performance.now()-start<120000){
+   const payload=host.pollNativeCues(token);
+   if(payload!==''){
+    if(typeof payload!=='string'||payload.length>524288)return null;
+    const result=JSON.parse(payload);
+    return window.LightPlanner?.nativeEvents(result,music.duration)?result:null;
+   }
+   await new Promise(resolve=>setTimeout(resolve,65));
+  }
+ }catch(_){return null;}
+ finally{if(token)try{host.cancelNativeCues(token);}catch(_){}}
+ return null;
+}
 async function generate(request){
  stopInspection();if(!state.project||state.busy||state.loadingProject||state.saveBlocked)return;
  if(!window.MusicAnalyzer||!window.ShowCompiler){toast('The show tools are still loading. Try again in a moment.',true);return;}
@@ -790,12 +825,24 @@ async function generate(request){
    state.analysisExecutionMode='resume';
    music=await MusicAnalyzer.analyze(project.audioUrl,{...binding,sensitivity:settings.sensitivity,bpmOverride:settings.bpmOverride||undefined,analysisQuality:settings.analysisQuality,vocalSemanticEnrichment:!quickOnly&&settings.vocalSemanticEnrichment===true,recurrenceAnalysis:settings.recurrenceAnalysis===true,...(settings.instrumentDetail===true?{instrumentDetail:true}:{}),projectId:project.id,analysisUrl:project.analysisUrl||undefined},p=>{if(job===state.job)setProgress({...p,progress:.96*Math.max(0,Math.min(1,Number(p.progress)||0))});},signal);
   }
+  if(job!==state.job)return;
+  if(quick&&globalThis.LightForgeNativeCues&&music.engine?.quality==='quick'&&!music.nativeCues){
+   const project=state.project,signal=state.abort.signal;
+   setProgress({progress:.955,stage:'generate',detail:'Checking stereo attacks against the soundtrack.'});
+   const nativeCues=await readNativeCues(project,music,signal);
+   if(job!==state.job||project!==state.project||signal.aborted)return;
+   if(nativeCues){
+    music={...music,nativeCues};
+    if(settings.nativeAccents===undefined)settings.nativeAccents=true;
+   }
+  }
   if(job!==state.job)return;setProgress({progress:.96,stage:'generate',detail:'Composing phrases and preparing movements for musical arrivals.'});
   music=alignedMusic(music);
   const result=await ShowCompiler.generate(music,settings,p=>{if(job===state.job)setProgress({...p,progress:.96+.04*Math.max(0,Math.min(1,Number(p.progress)||0))});},state.abort.signal);
   if(job!==state.job)return;
   if(previous.music){state.history.push(previous);trimHistory(state.history);state.future=[];}
   analysisFallback=null;state.music=music;state.needAnalysis=false;state.analysisExecutionMode='resume';state.settings=settings;adoptShow(result,music,settings);
+  if(globalThis.LightForgeNativeCues)syncRouting(settings);
   const saved=await saveProject();if(job!==state.job)return;endBusy();await refreshAuditionAvailability({force:true});if(job!==state.job)return;if(saved)toast('Your show is ready. Press play and make it yours.');$('previewBadge').focus?.();
  }catch(e){diagnostics?.log(e.name==='AbortError'?'info':'error','analysis',e);if(job!==state.job)return;restoreAnalysisFallback();endBusy();await refreshAuditionAvailability({force:true});if(job!==state.job)return;if(e.name!=='AbortError')toast('Could not create this show. '+(e.message||'Please try again.'),true);}updateButtons();
 }
@@ -929,6 +976,10 @@ async function duplicateProject(p){
  }
 }
 $('musicalExpression').onchange=async()=>{const enabled=$('musicalExpression').checked;try{await commitChannelSettings(Object.fromEntries(musicalExpressionKeys.map(key=>[key,enabled])));}catch(error){syncControls();toast(error.message,true);}};
+if($('nativeAccents'))$('nativeAccents').onchange=()=>{
+ if(state.saveBlocked||state.loadingProject||state.busy){syncRouting(state.settings);return;}
+ snapshot();state.settings.nativeAccents=$('nativeAccents').checked;settingsChanged();
+};
 $('mainBeamAccents').onchange=()=>{snapshot();state.settings.mainBeamAccents=$('mainBeamAccents').checked;settingsChanged();};
 // Preview while the picker is open. One committed color is one undo step.
 const readHeatColors=()=>heatInputs.map(id=>$(id).value);

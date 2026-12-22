@@ -45,6 +45,7 @@ public final class MainActivity extends Activity {
         if(callback!=null)callback.onReceiveValue(uri!=null&&owner==web?new Uri[]{uri}:null);
     }
     private volatile WebView web;
+    private volatile Bridge previewBridge;
     private MovieExportBridge movieExport;
     private MovieJobBridge movieJobs;
     private volatile long previewGeneration;
@@ -204,7 +205,8 @@ public final class MainActivity extends Activity {
         s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMediaPlaybackRequiresUserGesture(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSupportMultipleWindows(false);
         s.setBuiltInZoomControls(false);s.setTextZoom(100);s.setDatabaseEnabled(false);
-        created.addJavascriptInterface(new Bridge(created,createdGeneration),"Android");
+        previewBridge=new Bridge(created,createdGeneration);
+        created.addJavascriptInterface(previewBridge,"Android");
         movieExport=new MovieExportBridge(this,created);
         created.addJavascriptInterface(movieExport,"AndroidMovie");
         movieJobs=new MovieJobBridge(this,created,()->web==created&&created!=completedRestoreTerminatingWebView
@@ -259,6 +261,7 @@ public final class MainActivity extends Activity {
     // switch. This method only performs production recovery behavior.
     boolean handlePreviewRenderProcessGone(WebView view,boolean crashed){
         boolean current=view==web;
+        retireNativeCues(view);
         AppDiagnostics.record(this,"preview-renderer",new IOException(crashed?"Preview renderer crashed.":"Android reclaimed the preview renderer."));
         // A callback/phase-stall recovery on API 29+ first terminates the
         // renderer. Complete its same-Activity replacement from that callback,
@@ -612,8 +615,16 @@ public final class MainActivity extends Activity {
         WebView previous=web;web=null;
         releasePreview(previous);
     }
+    private void retireNativeCues(WebView previous){
+        Bridge bridge=previewBridge;
+        if(bridge!=null&&bridge.ownerWeb==previous){
+            previewBridge=null;
+            bridge.nativeCues.close();
+        }
+    }
     private void releasePreview(WebView previous){
         if(previous==null||!retiredWebViews.add(previous))return;
+        retireNativeCues(previous);
         if(movieExport!=null&&movieExport.owns(previous)){movieExport.dispose();movieExport=null;}
         try{previous.removeJavascriptInterface("AndroidMovie");}catch(RuntimeException error){AppDiagnostics.record(this,"movie-bridge-cleanup",error);}
         if(movieJobs!=null&&movieJobs.owns(previous)){movieJobs.dispose();movieJobs=null;}
@@ -741,6 +752,7 @@ public final class MainActivity extends Activity {
     public final class Bridge {
         private final WebView ownerWeb;
         private final long ownerGeneration;
+        private final NativeCueJob nativeCues=new NativeCueJob();
         Bridge(WebView ownerWeb,long ownerGeneration){this.ownerWeb=ownerWeb;this.ownerGeneration=ownerGeneration;}
         private boolean ownsCurrentCompletedRestoreBridge(){
             return ownerWeb!=null&&ownerWeb==web&&ownerWeb!=completedRestoreTerminatingWebView&&ownerGeneration==previewGeneration
@@ -839,6 +851,23 @@ public final class MainActivity extends Activity {
                     AppDiagnostics.log(MainActivity.this,"WARN","completed-restore-watchdog","ignored foreign failed event job="+jobId);
                 return accepted;
             }
+        }
+        @JavascriptInterface public String startNativeCues(String projectId){
+            if(previewBridge!=this||!ownsCurrentCompletedRestoreBridge()||!foreground||importing||exporting)return "";
+            String token=nativeCues.start(projects,projectId);
+            if(previewBridge!=this||!ownsCurrentCompletedRestoreBridge()){
+                nativeCues.cancel(token);
+                return "";
+            }
+            return token;
+        }
+        @JavascriptInterface public String pollNativeCues(String token){
+            if(previewBridge!=this||!ownsCurrentCompletedRestoreBridge())return "null";
+            String result=nativeCues.poll(token);
+            return previewBridge==this&&ownsCurrentCompletedRestoreBridge()?result:"null";
+        }
+        @JavascriptInterface public void cancelNativeCues(String token){
+            if(previewBridge==this&&ownsCurrentCompletedRestoreBridge())nativeCues.cancel(token);
         }
         @JavascriptInterface public String startAnalysis(String projectId){return beginAnalysis(projectId,false);}
         @JavascriptInterface public String startFreshAnalysis(String projectId){return beginAnalysis(projectId,true);}

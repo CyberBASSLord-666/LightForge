@@ -4,9 +4,11 @@ plugins { id 'com.android.application' }
 
 def candidate = new JsonSlurper().parse(rootProject.file('version.json'))
 def quickOnly = providers.gradleProperty('lightforgeQuickOnly').orElse('false').get().toBoolean()
-def staged = rootProject.file(quickOnly ? 'build/staged-quick-only' : 'build/staged')
+def cues = providers.gradleProperty('lightforgeNativeCues').orElse('false').get().toBoolean()
+if (cues && !quickOnly) throw new GradleException('Native cues require Quick Mix')
+def staged = rootProject.file(cues ? 'build/staged-native-cues' : quickOnly ? 'build/staged-quick-only' : 'build/staged')
 if (quickOnly) {
-    layout.buildDirectory.set(file('build/quick-only'))
+    layout.buildDirectory.set(file(cues ? 'build/native-cues' : 'build/quick-only'))
 }
 
 android {

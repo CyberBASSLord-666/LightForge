@@ -1,0 +1,60 @@
+# Native audio processing for Quick Mix
+
+This optional Android build adds a C++20 stereo attack detector to Quick Mix. It still uses the compact rhythm transformer in the web worker. No provider SDK, separation graph, network client or secret is part of this build. The [Linux experiment](evaluation/README.md) exercises a real four-stem separator behind the same C++ interface.
+
+## Reproduce the Android build
+
+Use the [Play build dependencies](../README.md) and Linux x86-64 NDK r28c. The NDK can be installed with the Android SDK manager. From the repository root run
+
+```bash
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+bash play/tests/run-native.sh
+bash tools/build_play.sh --native-cues
+```
+
+The unsigned AAB is in `play/app/build/native-cues/outputs/bundle/release/app-release.aab`. Read `build/play/native-cues/verified.json` for the inventory. This variant uses the same version code and package ID as the other candidates. Upload only one. The ordinary Quick Mix and full builds do not require an NDK.
+
+The cross-compiler targets API 26 for ARM64, ARMv7, x86 and x86-64. Each library has 16 KB segment alignment. The native libraries are independently pinned in [runtime.json](runtime.json). The verifier also checks every bundled graph, the existing runtime libraries and the NDK notice. When changing compiled sources, rebuild in a clean directory with the pinned toolchain, review the new binaries and update the four digests together. Preserve the full release's existing runtime verification.
+
+### Browser replay
+
+After installing the repo's npm dependencies and Chromium, run
+
+```bash
+work=$(mktemp -d)
+g++ -std=c++20 -O3 -ffp-contract=off play/native/{cues,measure}.cpp -o "$work/measure"
+export LF_TEST_CUES_JSON="$work/demo.json"
+"$work/measure" web/demo/glass-castle.wav > "$LF_TEST_CUES_JSON"
+node tests/quick-mix-browser.cjs --native-cues
+```
+
+This test injects a real host cue record at the WebView boundary. Use the Linux SCNet runner on the same WAV and point the variable to its JSON to check the second provider. The script exercises the shipped compiler, playback, 200-channel export, frame hash, restore and take comparison. The separate JNI test runs the Java job and shared library together. Neither test exercises a phone.
+
+## Follow one song through the app
+
+1. Quick Mix measures the rhythm and phrase structure as usual. For a new analysis the optional edition asks Android for a cue record. The Java job accepts only a current private project and reads its canonical 44.1 kHz stereo PCM16 WAV. Cancellation, a changed source, a stale WebView, timeout, failure or incomplete coverage discards the result. The normal analysis remains available if the provider fails.
+2. The detector measures level rises against a local envelope using stereo power in 88-sample blocks. The directional value is the difference in right and left power divided by total power. Mixed cues can refine a qualified beam attack by at most 12 ms and steer directional details toward clear stereo attacks. They cannot independently create main-beam targets. The detector does not identify instruments or sung notes.
+3. A future isolated drum, kick or snare lane can propose additional main-beam candidates. The normal energy, context, spacing, priority, manual and output rules still apply. Vocal and bass lanes are retained for evaluation. This release does not convert those attacks into pitches. The native sidecar is consumed only during lighting decisions, leaving movement planning and the semantic analysis unchanged.
+4. The saved project includes the provider revision and cues in its compiled input digest. Reopening or comparing takes reuses them. **Stereo accents** in Compose switches between the enhanced and baseline arrangement without another inference pass. An older project requires explicit reanalysis to obtain the cues. The detector thins events on long songs to fit 8,192 rows. The host bridge also caps the transfer at 512 KiB.
+
+## Adding a licensed provider
+
+Implement [Provider](cues.hpp) in a private translation unit. Keep licensed SDKs, headers, credentials and weights outside the public repository. Select the implementation at the factory call in [jni.cpp](jni.cpp) in an appropriately licensed variant. Use the same interface for the host runner. Do not store a client secret in an AAB. Confirm an offline activation arrangement with the vendor before packaging.
+
+- Set a stable ASCII identifier containing model revision, preprocessing and delay policy. Declare the actual lanes. A combined drum stem is lane 1. Claim kick, snare and hat lanes only if independently available. Confirm that a single inference can return separate buses.
+- Start one processing instance per song. Each push borrows up to 4,096 interleaved stereo frames. Copy any data retained past the call. Adapters can buffer or emit several blocks per push. Convert planar or device-specific output to floating-point stereo at the original sample rate. The last nonempty push must flush all delayed samples.
+- Map processing latency onto the original sample clock before calling Output.write. Use a measured impulse train and check the start, window seams and end. Each declared lane must cover exactly frame zero through the last source frame in order. The collector rejects gaps, repeats, nonfinite values, unannounced lanes and short or excess output. Never publish unverified partial work.
+- Check Output.cancelled during processing. A blocking provider call needs its own abort mechanism. The Java timeout invalidates ownership but cannot force a third-party native call to stop. Recheck RAM, heat, cancellation and sustained speed with real ARM64 hardware.
+- Retain **Quick Mix** as the fallback. Recheck distribution terms, device activation, 16 KB loading, model provenance, the privacy policy and Play declarations for each licensed package. Compare against [the other candidates](../ANALYZERS.md) on identical material.
+
+### Event format v1
+
+The object records version, provider, rate, frames, lanes and events. The lanes field is a bit mask. Each ordered event is a four-integer row containing the zero-based PCM frame, lane number, relative attack strength from 0 to 1,000 and stereo balance from −1,000 (left) to +1,000 (right). Strength is a detector score, separate from classification confidence.
+
+| Lane | Source | Lane | Source |
+| --- | --- | --- | --- |
+| 0 | Original mix | 4 | Hi-hat |
+| 1 | Drums | 5 | Bass |
+| 2 | Kick | 6 | Vocals |
+| 3 | Snare | 7 | Other |

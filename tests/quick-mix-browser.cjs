@@ -12,10 +12,11 @@ const {chromium} = require('playwright');
 
 // --quick-only runs against the actual filtered Play staging directory.
 // A second argument can point at the assets extracted from the verified splits.
-const quickOnly = process.argv[2]==='--quick-only';
-if (process.argv.length>2&&!quickOnly || process.argv.length>4) throw Error('Usage: node tests/quick-mix-browser.cjs [--quick-only [assets]]');
+const cues = process.argv[2]==='--native-cues';
+const quickOnly = cues||process.argv[2]==='--quick-only';
+if (process.argv.length>2&&!quickOnly || process.argv.length>4) throw Error('Usage: node tests/quick-mix-browser.cjs [--quick-only|--native-cues [assets]]');
 const web = quickOnly
-  ? path.resolve(process.argv[3]||path.join(__dirname,'../play/build/staged-quick-only/assets'))
+  ? path.resolve(process.argv[3]||path.join(__dirname,cues?'../play/build/staged-native-cues/assets':'../play/build/staged-quick-only/assets'))
   : path.resolve(__dirname, '../web');
 const headers = {'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'};
 const mime = {'.js':'text/javascript','.mjs':'text/javascript','.html':'text/html','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.wav':'audio/wav','.glb':'model/gltf-binary','.svg':'image/svg+xml','.png':'image/png'};
@@ -54,6 +55,19 @@ async function main() {
       if(!localStorage.getItem('lightforge-settings'))
         localStorage.setItem('lightforge-settings',JSON.stringify({analysisQuality:'precision',instrumentDetail:true}));
     });
+    // Browser test seam. The data comes from the real host C++ detector.
+    // The platform-specific job lifecycle and JNI path run in run-native.sh.
+    let nativeInput=null;
+    if(cues){
+      nativeInput=JSON.parse(fs.readFileSync(process.env.LF_TEST_CUES_JSON,'utf8'));
+      await page.addInitScript(payload=>{
+        window.Android={
+          startNativeCues(id){return id;},
+          pollNativeCues(id){return id?JSON.stringify(payload):'null';},
+          cancelNativeCues(){}
+        };
+      },nativeInput);
+    }
     await page.goto(origin+'/index.html');
     await page.locator('#loadDemo').click();
     const mode = page.locator('#analysisQuality');
@@ -92,6 +106,13 @@ async function main() {
     assert.equal(proof.source,'mix-feature-estimate');
     assert.equal(proof.stems,0);
     assert.ok(!proof.separated && !proof.notes && proof.valid && proof.lit && proof.digest);
+    if(cues){
+      const actual=await page.evaluate(()=>LightForgeApp.state.music.nativeCues);
+      assert.deepEqual(actual,nativeInput);
+      assert.equal(await page.locator('#nativeAccents').isChecked(),true);
+      assert.equal(await page.locator('#nativeAccents').isDisabled(),false);
+      console.log('Native input verified',actual.provider,actual.events.length);
+    }
     await page.locator('#playShow').click();
     await page.waitForFunction(() => document.querySelector('#audio').currentTime>.1 && LightForgeApp.vehiclePreview.renderCount>0);
     await page.locator('#playShow').click();
@@ -121,6 +142,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     await page.waitForFunction(() => LightForgeApp.state.show?.validation.valid && !LightForgeApp.state.loadingProject);
     assert.equal(await mode.inputValue(),'quick');
     assert.equal(await page.evaluate(()=>LightForgeApp.state.compiled.sha256),proof.digest);
+    if(cues)assert.deepEqual(await page.evaluate(()=>LightForgeApp.state.music.nativeCues),nativeInput);
     // A round trip through the quality selector invalidates the arrangement.
     // Quick Mix can still use its own verified rhythm cache after a reload.
     models.clear();

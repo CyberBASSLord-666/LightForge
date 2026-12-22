@@ -122,3 +122,35 @@ test('full edition retains the mode picker and native job for the saved Balanced
  await app.generate();
  assert.deepEqual(calls,[]);assert.deepEqual(starts,['song']);
 });
+
+test('native enhancement is tied to the project, survives edits and drops malformed output',async t=>{
+ const {w,$,app,open,calls}=editor(t);
+ w.LightForgeNativeCues=true;
+ w.LightPlanner=require('../web/engine/light-planner.js');
+ const cues={version:1,provider:'stereo-attack-v1',rate:44100,frames:352800,lanes:1,events:[[88200,0,850,-750]]};
+ const stopped=[];
+ let polls=0;
+ Object.assign(w.Android,{
+   startNativeCues(id){assert.equal(id,'song');return 'job';},
+   pollNativeCues(key){assert.equal(key,'job');return polls++?JSON.stringify(cues):'';},
+   cancelNativeCues(key){stopped.push(key);}
+ });
+ await open();await app.generate();
+ assert.equal(app.state.music.nativeCues.provider,cues.provider);
+ assert.equal($('nativeAccentControl').hidden,false);
+ assert.equal($('nativeAccents').checked,true);
+ assert.deepEqual(stopped,['job']);
+ await app.commitChannelSettings({nativeAccents:false});
+ assert.equal(calls.length,1);
+ assert.equal(app.state.settings.nativeAccents,false);
+ w.Android.pollNativeCues=()=>JSON.stringify({...cues,frames:33});
+ await app.generate({freshQuick:true});
+ assert.equal(app.state.music.nativeCues,undefined);
+ assert.equal(app.state.show.validation.valid,true);
+ assert.equal($('nativeAccents').disabled,true);
+ w.Android.pollNativeCues=()=>{throw Error('unavailable');};
+ await app.generate({freshQuick:true});
+ assert.equal(app.state.show.validation.valid,true);
+ assert.equal(app.state.music.nativeCues,undefined);
+ assert.equal(stopped.length,3);
+});
