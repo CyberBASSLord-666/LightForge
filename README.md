@@ -5,11 +5,15 @@ The vehicle profile targets the **2025 Model 3 Long Range RWD, North America**.
 Models, audio tools, vehicle geometry and required notices are bundled in the APK;
 there is no account, API key, backend or runtime model download.
 
+## Google Play candidate
+
+The [2.5.0 build and launch checks](play/README.md) cover the unsigned Android App Bundle, Quick Mix, lighting changes and [store materials](store/README.md). The published 2.4.6 APK predates these changes.
+
 ## Install
 
 Download the **LightForge-2.4.6.apk** asset from
 [GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases)
-once published. LightForge requires Android 8 or newer and a current Android
+to install the published version. LightForge requires Android 8 or newer and a current Android
 System WebView. Analysis uses substantial memory and temporary storage and
 can take longer than the song.
 
@@ -29,10 +33,18 @@ lists published downloads.
 
 Tap **Choose a song**, pick a local audio file and a style, then tap
 **Create my light show**. Use **Play show** to preview it in 3D and
-**Export** to save it. **Customize** opens detailed settings. Studio uses full
-Deux separation. Balanced offers a lighter MDX alternative. Both
-estimate rhythm and sung notes. Drum and lead detection can help place
-additional accents. The app does not align lyrics.
+**Export** to save it. **Customize** opens detailed settings.
+
+Choose a mode under **On this phone** before creating the show. All three
+work offline and support editing, 3D playback and USB export.
+
+- **Studio** (default) uses full Deux separation and the full Beat This! model.
+- **Balanced** uses less memory with MDX separation and compact Beat This!
+  Both Studio and Balanced estimate sung notes and bass lines. They can
+  also use the backing track for drum and lead accents.
+- **Quick Mix** uses compact Beat This! and measures attacks and energy in the
+  full song. It skips separation and vocal, bass and lead transcription.
+  **Keep LightForge open** while it runs.
 
 New shows default to **Main beams on strong hits** and **Beat heatmap**.
 In **Customize → What leads the show?**, try either option using a saved
@@ -62,8 +74,8 @@ backup/restore, USB layout and troubleshooting.
 
 ## Background processing and diagnostics
 
-Analysis runs in an Android foreground service. Allow notifications and use
-**Allow screen-off processing** when Android offers the battery exemption.
+Studio and Balanced run in an Android foreground service. Notifications are optional.
+If Android restricts screen-off work, open **App settings** and review Battery.
 System limits and manufacturer battery restrictions still apply. After an
 interruption, **Resume analysis** can reuse matching, verified checkpoints.
 Studio checks the audio, model, runtime and stored data before reusing

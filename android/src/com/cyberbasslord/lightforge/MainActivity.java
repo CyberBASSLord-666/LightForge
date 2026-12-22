@@ -108,6 +108,7 @@ public final class MainActivity extends Activity {
             "batteryRestricted",Build.VERSION.SDK_INT>=28&&manager.isBackgroundRestricted(),
             "batteryOptimized",!power.isIgnoringBatteryOptimizations(getPackageName()),
             "memoryBytes",memory.totalMem,"availableMemoryBytes",memory.availMem,
+            "appStorageFreeBytes",getFilesDir().getUsableSpace(),"lowRamDevice",manager.isLowRamDevice(),
             "lowMemory",memory.lowMemory,"cpuCores",Runtime.getRuntime().availableProcessors());
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(completedRestoreMonitor!=null)completedRestoreMonitor.setForeground(hasWindowFocus());AppDiagnostics.log(this,"INFO","activity","resumed");if(web!=null)web.evaluateJavascript("window.resumePreview && window.resumePreview()",null);sendAnalysisStatus();event("deviceCapabilities",deviceCapabilities());showPreviewRecovery();}
@@ -855,8 +856,7 @@ public final class MainActivity extends Activity {
             try{
                 Intent intent;
                 if("notifications".equals(kind))intent=new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName());
-                else if("power".equals(kind)&&!((PowerManager)getSystemService(POWER_SERVICE)).isIgnoringBatteryOptimizations(getPackageName()))
-                    intent=new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,Uri.parse("package:"+getPackageName()));
+                // Open the ordinary app settings page. Android controls battery restrictions.
                 else intent=new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()));
                 startActivity(intent);
             }catch(Exception e){error(e);}
@@ -1246,7 +1246,8 @@ public final class MainActivity extends Activity {
             "Select the custom show in Toybox > Light Show > Schedule Show and follow the vehicle prompts.\n\n"+
             "Audio is 44.1 kHz stereo 16-bit PCM. Sequence is FSEQ 2.0 uncompressed, 200 channels.\n"+
             "LightForge validates the file format and movement budget. Preview displays commands; Tesla determines physical motion speed and travel.\n"+
-            "Allow room for enabled moving parts. This generated show has not been physically tested on your car.\n\n"+
+            "Park outdoors away from public roads and follow the vehicle prompts. Warn viewers about flashing lights.\n"+
+            "Keep everyone clear of moving parts, including the windows, mirrors and trunk. This generated show has not been physically tested on your car.\n\n"+
             "Official guide: https://github.com/teslamotors/light-show\n";
         JSONObject report=json("app","LightForge "+appVersion(),"versionCode",appVersionCode(),"target","2025 Tesla Model 3 Long Range RWD","nativeChecks",nativeReport,"choreographyChecks",session.meta.optJSONObject("validation"),"createdAt",System.currentTimeMillis());
         try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(

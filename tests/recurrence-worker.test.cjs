@@ -109,10 +109,47 @@ test('recurrence cache rejects cap-only and wrong-clock changes, then rebuilds o
  assert.equal(Recurrence.validate(repaired.result.recurrenceSidecar,repaired.result.semanticTimeline,repaired.result.recurrenceEvidence).valid,true);
 });
 
-test('analyzer adds the recurrence stage only for an explicit analysis option',()=>{
+test('analyzer adds the recurrence stage only for an explicit analysis option in every mode',async()=>{
  const analyzer=fs.readFileSync(path.join(__dirname,'../web/analysis/analyzer.js'),'utf8');
- assert.match(analyzer,/const stagesFor=options=>options\?\.recurrenceAnalysis===true\?\[\.\.\.BASE_STAGES,'recurrence'\]:BASE_STAGES;/);
- assert.match(analyzer,/for\(const stage of stages\)/);
+ const calls=[];
+ const context=vm.createContext({
+  URL,TextEncoder,crypto,DOMException,AbortController,setInterval,clearInterval,
+  LightForgeVersion:{name:'test'},document:{currentScript:{src:'https://app.test/analysis/analyzer.js'}},
+  fetch:async()=>({ok:true,text:async()=>fs.readFileSync(path.join(__dirname,'../web/analysis/ASSET_MANIFEST.json'),'utf8')}),
+  Worker:class {
+   terminate(){}
+   postMessage(request){
+    calls.push(structuredClone(request));
+    this.onmessage({data:{type:'progress',value:{progress:request.stage==='rhythm'?.4:1}}});
+    this.onmessage({data:{type:'result',value:{engine:{}}}});
+   }
+  }
+ });
+ context.window=context;context.self=context;
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/analysis/work-store.js'),'utf8'),context);
+ vm.runInContext(analyzer,context);
+ const ids=new Set();
+ for(const analysisQuality of ['precision','balanced','quick']){
+  const base=analysisQuality==='quick'?['rhythm']:['rhythm','separation','voice','bass'];
+  const options={analysisQuality,analysisIdentity:key,studioPcmSha256:key};
+  const identity=await context.MusicAnalyzer.cacheIdentity(options);
+  assert.equal(identity.persistent,true);
+  ids.add(identity.workId);
+  for(const recurrenceAnalysis of [undefined,false,'true',true]){
+   calls.length=0;
+   const progress=[];
+   const provided=analysisQuality==='quick'?{nativePredict(){},nativeMdx(){},nativeGame(){}}:{};
+   const result=await context.MusicAnalyzer.analyze('song.wav',{...options,...provided,recurrenceAnalysis},p=>progress.push(p.progress));
+   assert.deepEqual(calls.map(c=>c.stage),recurrenceAnalysis===true?[...base,'recurrence']:base);
+   assert.equal(progress.at(-1),1);
+   assert.equal(result.engine.cacheIdentity.workId,identity.workId);
+   if(analysisQuality==='quick'){
+    assert.ok(calls.every(({options:o})=>!o.supportsNativeDeux&&!o.supportsNativeMdx&&!o.supportsNativeGame&&!o.studioWorkId));
+    if(recurrenceAnalysis===true)assert.ok(progress[0]<1);
+   }
+  }
+ }
+ assert.equal(ids.size,3,'quality-specific checkpoints must never alias');
 });
 
 

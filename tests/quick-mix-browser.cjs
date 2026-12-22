@@ -1,0 +1,123 @@
+// Run with node tests/quick-mix-browser.cjs after npm ci and installing Chromium.
+// Real demo WAV, compact inference, preview, playback, restore and USB export.
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const {once} = require('node:events');
+const {allowLocalRequest} = require('../qa/locked-benchmark/local-http-security.cjs');
+const assert = require('node:assert/strict');
+const {execFileSync} = require('node:child_process');
+const {chromium} = require('playwright');
+
+const web = path.resolve(__dirname, '../web');
+const headers = {'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'};
+const mime = {'.js':'text/javascript','.mjs':'text/javascript','.html':'text/html','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.wav':'audio/wav','.glb':'model/gltf-binary','.svg':'image/svg+xml','.png':'image/png'};
+
+async function main() {
+  const browser = await chromium.launch({
+    executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH || undefined,
+    args:['--enable-unsafe-swiftshader']
+  });
+  const errors = [], models = new Set();
+  const page = await browser.newPage({viewport:{width:393,height:852},acceptDownloads:true});
+  page.setDefaultTimeout(90000);
+  page.on('pageerror', error => errors.push(error.message));
+  const server=http.createServer((req,res)=>{
+    if (!allowLocalRequest(req,res)) return;
+    const file=path.resolve(web,'.'+req.url.split('?')[0]);
+    const stat=file.startsWith(web+path.sep)&&fs.statSync(file,{throwIfNoEntry:false});
+    if (!stat||!stat.isFile()) return res.writeHead(404).end();
+    if (file.endsWith('.onnx')) models.add(path.basename(file));
+    res.writeHead(200,{...headers,'Content-Type':mime[path.extname(file)]||'application/octet-stream','Content-Length':stat.size});
+    fs.createReadStream(file).pipe(res);
+  });
+  try {
+    server.listen(0,'127.0.0.1');
+    await once(server,'listening');
+    const origin='http://127.0.0.1:'+server.address().port;
+    page.context().on('request',request=>{
+      const url=new URL(request.url());
+      if (!['blob:','data:'].includes(url.protocol)&&url.origin!==origin) errors.push('Unexpected request '+url.href);
+    });
+    await page.goto(origin+'/index.html');
+    await page.locator('#loadDemo').click();
+    const mode = page.locator('#analysisQuality');
+    await mode.waitFor();
+    assert.equal(await mode.inputValue(),'precision');
+    await mode.selectOption('quick');
+    await page.waitForFunction(() => LightForgeApp.state.settings.analysisQuality === 'quick');
+    assert.match(await page.locator('#analysisQualityNote').textContent(), /Keep LightForge open/);
+    await page.locator('#quickAction').click();
+    await page.waitForFunction(() => !LightForgeApp.state.busy, null, {timeout:180000});
+    const proof = await page.evaluate(() => {
+      const {show,music,compiled} = LightForgeApp.state;
+      if (!show) throw Error(document.querySelector('#toast').textContent);
+      return {
+        analysis:music.engine.quality,stages:Object.keys(music.engine.stages),
+        beats:music.beats.length,onsets:music.onsets.length,source:music.percussionAnalysis.source,
+        hits:music.percussionAnalysis.events.length,stems:music.stemRouting.stems.length,
+        separated:music.roleAnalysis.sourceSeparated,notes:!!(music.bassNotes||music.vocals||music.leadAnalysis||music.stemCache||music.separation),
+        valid:show.validation.valid,frames:show.frameCount,lit:show.frames.some(value=>value!==0),
+        digest:compiled.sha256,recurrence:music.recurrenceAnalysis?.enabled
+      };
+    });
+    assert.deepEqual([...models].sort(),['beat-this-mel.onnx','beat-this-small.onnx']);
+    assert.equal(proof.analysis,'quick');
+    assert.deepEqual(proof.stages,['rhythm','recurrence']);
+    assert.ok(proof.beats>0 && proof.onsets>0 && proof.hits>0 && proof.recurrence);
+    assert.equal(proof.source,'mix-feature-estimate');
+    assert.equal(proof.stems,0);
+    assert.ok(!proof.separated && !proof.notes && proof.valid && proof.lit && proof.digest);
+    await page.locator('#playShow').click();
+    await page.waitForFunction(() => document.querySelector('#audio').currentTime>.1 && LightForgeApp.vehiclePreview.renderCount>0);
+    await page.locator('#playShow').click();
+    const pending = page.waitForEvent('download');
+    await page.locator('#quickAction').click();
+    const zip = await (await pending).path();
+    execFileSync('python3',['-c',`
+import io, json, sys, wave, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    assert z.testzip() is None
+    project=json.loads(z.read('Review/LightForge_Project.json'))
+    assert project['settings']['analysisQuality']=='quick'
+    assert project['compiled']['sha256']==sys.argv[2]
+    assert json.loads(z.read('Review/Validation.json'))['valid']
+    fseq=z.read('LightShow/lightshow.fseq')
+    assert fseq[:4]==b'PSEQ' and len(fseq)==int.from_bytes(fseq[4:6],'little')+200*int(sys.argv[3])
+    with wave.open(io.BytesIO(z.read('LightShow/lightshow.wav')),'rb') as audio:
+        assert audio.getnchannels()==2 and audio.getframerate()==44100
+        assert abs(audio.getnframes()/44100-project['music']['duration'])<.001
+`,zip,proof.digest,String(proof.frames)]);
+    await page.reload();
+    await page.waitForFunction(() => LightForgeApp.state.show?.validation.valid && !LightForgeApp.state.loadingProject);
+    assert.equal(await mode.inputValue(),'quick');
+    assert.equal(await page.evaluate(()=>LightForgeApp.state.compiled.sha256),proof.digest);
+    // A round trip through the quality selector invalidates the arrangement.
+    // Quick Mix can still use its own verified rhythm cache after a reload.
+    models.clear();
+    await page.locator('#quickTune').click();
+    await page.locator('#panel-compose .advanced > summary').click();
+    await mode.selectOption('balanced');
+    await page.waitForFunction(()=>LightForgeApp.state.needAnalysis && LightForgeApp.state.settings.analysisQuality==='balanced');
+    await mode.selectOption('quick');
+    await page.waitForFunction(()=>LightForgeApp.state.settings.analysisQuality==='quick');
+    await page.locator('#quickAction').click();
+    await page.waitForFunction(()=>!LightForgeApp.state.busy);
+    const restored=await page.evaluate(()=>{
+      const {music,compiled,needAnalysis}=LightForgeApp.state;
+      return {hit:music.engine.stages.rhythm.restored,valid:!needAnalysis,stems:music.stemRouting.stems.length,digest:compiled?.sha256};
+    });
+    assert.deepEqual(restored,{hit:true,valid:true,stems:0,digest:proof.digest});
+    assert.equal(models.size,0);
+    assert.deepEqual(errors,[]);
+    console.log('Quick Mix browser test passed',proof);
+  } catch(error) {
+    console.error('Browser errors',errors,await page.locator('#toast').textContent({timeout:1000}).catch(()=>null));
+    throw error;
+  } finally {
+    server.close();
+    await browser.close();
+  }
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

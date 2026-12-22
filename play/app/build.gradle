@@ -1,0 +1,77 @@
+import groovy.json.JsonSlurper
+
+plugins { id 'com.android.application' }
+
+def candidate = new JsonSlurper().parse(rootProject.file('version.json'))
+def staged = rootProject.file('build/staged')
+
+android {
+    namespace 'com.cyberbasslord.lightforge'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.cyberbasslord.lightforge'
+        minSdk 26
+        targetSdk 36
+        versionCode candidate.code
+        versionName candidate.name
+    }
+    sourceSets {
+        main {
+            manifest.srcFile new File(staged, 'AndroidManifest.xml')
+            java.srcDirs = [rootProject.file('../android/src')]
+            res.srcDirs = [rootProject.file('../android/res')]
+            assets.srcDirs = [new File(staged, 'assets')]
+            jniLibs.srcDirs = [new File(staged, 'jni')]
+        }
+    }
+    assetPacks = [':lf_game', ':lf_deux']
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+            keepDebugSymbols += ['**/*.so']
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies { implementation files(new File(staged, 'classes.jar')) }
+
+// The Android asset merger expands .gz inputs and drops the suffix. The WebView
+// fetches the original gzip stream by name and decompresses it in the renderer.
+abstract class PreserveEnvironment extends DefaultTask {
+    @InputDirectory @PathSensitive(PathSensitivity.RELATIVE)
+    abstract DirectoryProperty getMerged()
+
+    @InputFile @PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract RegularFileProperty getEnvironment()
+
+    @OutputDirectory
+    abstract DirectoryProperty getRestored()
+
+    @javax.inject.Inject
+    abstract FileSystemOperations getFiles()
+
+    @TaskAction
+    void restore() {
+        files.sync {
+            from(merged) {
+                exclude 'preview/models/studio-environment.rgba16f'
+                exclude 'preview/models/studio-environment.rgba16f.gz'
+            }
+            from(environment) { into 'preview/models' }
+            into restored
+        }
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    def preserve = tasks.register("preserve${variant.name.capitalize()}Environment", PreserveEnvironment) {
+        environment.set(new File(staged, 'assets/preview/models/studio-environment.rgba16f.gz'))
+    }
+    variant.artifacts.use(preserve)
+        .wiredWithDirectories({ it.merged }, { it.restored })
+        .toTransform(com.android.build.api.artifact.SingleArtifact.ASSETS.INSTANCE)
+}

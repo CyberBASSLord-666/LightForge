@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RELEASE = json.loads((ROOT / 'version.json').read_text())['name']
 VERIFY = ROOT / f'qa/release-{RELEASE}/verify-analysis.py'
 # Reviewed current source inventory only, never a passing execution receipt.
-EXPECTED_MANIFEST_SHA256 = '1e6f39ae76fe629432457d6420f34da25c45473cd13fdad5708720325d8d154e'
+EXPECTED_MANIFEST_SHA256 = 'e7826aa9bd9fd876ea5204e2ac35475fd2c8cd6607631b0e4cd7da1b61005c0a'
 EXPECTED_MANIFEST_ENTRY_COUNT = 88
 SPEC = spec_from_file_location('lightforge_verify_analysis_current_inventory', VERIFY)
 assert SPEC is not None and SPEC.loader is not None

@@ -12,6 +12,15 @@ there are no runtime downloads, keys, subscriptions or remote services.
 | Sung-note transcription | GAME Large 1.0.3 | Same |
 | Bass notes | Harmonic tracking in vocal-separated accompaniment mixture (not a bass stem) | Same |
 
+**Quick Mix** (`analysisQuality: 'quick'`) is an optional foreground mode.
+It uses the compact Beat This! model, the original mix's PCM attacks,
+spectral changes, energy and sections, and optional recurrence. It skips
+separation, vocal activity, note transcription and backing-track analysis.
+Low-trust percussion estimates retain their original-mix provenance and
+salience cap. No stems are created. Quick Mix has a separate rhythm cache
+identity, uses the regular show compiler and exports the complete song.
+Keep the editor open during this pass. Studio remains the default.
+
 ## Separation and original audio clock
 
 Deux runs the author's full 13-second context, original checkpoint values as

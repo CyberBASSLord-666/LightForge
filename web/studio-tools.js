@@ -367,7 +367,7 @@
       button.disabled = !state.project || unavailable() || auditionSwitching || typeof app.setAudition !== 'function' || (button.dataset.audition !== 'mix' && !available);
     }
     $('auditionModeLabel').textContent = auditionSwitching ? 'Opening layer…' : mode === 'vocals' ? 'Voice' : mode === 'accompaniment' ? 'Backing' : 'Full song';
-    $('auditionStatus').textContent = auditionSwitching ? 'Keeping your place in the music…' : available ? mode === 'mix' ? 'Switch layers to hear the voice and instrumentation that guide the show.' : 'Separated audio is a listening aid and may contain bleed. Export uses your full song.' : state.busy ? 'Separated listening previews will be ready when analysis finishes.' : 'Re-analyze this track to create voice and backing listening previews.';
+    $('auditionStatus').textContent = auditionSwitching ? 'Keeping your place in the music…' : available ? mode === 'mix' ? 'Switch layers to hear the voice and instrumentation that guide the show.' : 'Separated audio is a listening aid and may contain bleed. Export uses your full song.' : state.settings.analysisQuality === 'quick' ? 'Quick Mix plays the full song. Choose Balanced or Studio and recreate for separate layers.' : state.busy ? 'Separated listening previews will be ready when analysis finishes.' : 'Re-analyze this track to create voice and backing listening previews.';
   }
 
   const list = $('showList'), cardProjects = new WeakMap();
@@ -445,7 +445,10 @@
     $('rhythmConfidence').textContent = `${Number(corrected.bpm || state.music?.bpm || 0).toFixed(1)} BPM · ${corrected.meter || state.music?.meter || 4} beats per bar. ${Number.isFinite(confidence) ? `Meter estimate: ${confidence >= .75 ? 'strong' : confidence >= .45 ? 'moderate' : 'uncertain'}. ` : ''}Listen for the bar’s first beat; automatic grouping can need correction.`;
     $('downbeatAnchorStatus').textContent = settings.downbeatAnchor != null ? `Your bar anchor: ${stamp(settings.downbeatAnchor)}${Number.isFinite(correction.snappedAnchor) ? ` · snapped to beat ${stamp(correction.snappedAnchor)}` : ''}.` : 'Pause on the first beat of any bar to align the arrangement.';
     $('analysisQuality').value = settings.analysisQuality || 'precision'; $('analysisQuality').disabled = !state.project || unavailable();
-    $('analysisQualityNote').textContent = state.music && state.needAnalysis
+    const quick = settings.analysisQuality === 'quick';
+    $('analysisQualityNote').textContent = quick
+      ? 'Keep LightForge open. Uses beats, attacks and energy from the full mix. Skips separation and vocal, bass and lead notes.'
+      : state.music && state.needAnalysis
       ? 'Recreate to apply the new analysis settings. Your edits stay saved.'
       : settings.analysisQuality === 'balanced'
         ? 'Uses less memory. Still follows vocals, bass and beats.'
@@ -455,15 +458,18 @@
     $('movementDensityValue').textContent = `${Math.round(Number($('movementDensity').value) * 100)}%`;
     $('movementDensity').style.setProperty('--fill', `${Number($('movementDensity').value) * 100}%`);
     const legacyRoles = !!state.music && (state.music.analysisVersion || 1) < 5;
+    const noFocus = legacyRoles || quick;
     for (const [id, fallback] of Object.entries(focusDefaults)) {
       if (!state.composing) $(id).value = settings[id] ?? fallback;
-      $(id).disabled = !state.project || unavailable() || legacyRoles;
+      $(id).disabled = !state.project || unavailable() || noFocus;
       renderFocusInput(id);
     }
-    $('resetMusicalFocus').disabled = !state.project || unavailable() || legacyRoles;
-    $('analyzeMusicalFocus').hidden = !legacyRoles;
+    $('resetMusicalFocus').disabled = !state.project || unavailable() || noFocus;
+    $('analyzeMusicalFocus').hidden = quick || !legacyRoles;
     $('analyzeMusicalFocus').disabled = !state.project || unavailable();
-    $('musicalFocusStatus').textContent = legacyRoles
+    $('musicalFocusStatus').textContent = quick
+      ? 'Quick Mix uses rhythm and dynamics. Switch to Balanced or Studio to apply vocal and bass focus.'
+      : legacyRoles
       ? 'Upgrade this track’s analysis to separate the voice and inspect finer phrasing. Your custom cues and voice guides are preserved.'
       : state.needAnalysis ? 'Create or re-analyze to apply the current music settings. Your emphasis choices are saved.'
       : !state.show ? 'Your focus choices will shape the show when you create it.'
@@ -471,7 +477,7 @@
 
     for (const button of document.querySelectorAll('[data-musical-focus]')) {
       const preset = focusPresets[button.dataset.musicalFocus], selected = Object.entries(preset).every(([key, value]) => Math.abs(Number(settings[key] ?? focusDefaults[key]) - value) < .001);
-      button.classList.toggle('selected', selected); button.setAttribute('aria-pressed', String(selected)); button.disabled = !state.project || unavailable() || legacyRoles;
+      button.classList.toggle('selected', selected); button.setAttribute('aria-pressed', String(selected)); button.disabled = !state.project || unavailable() || noFocus;
     }
     renderVoiceGuides();
 

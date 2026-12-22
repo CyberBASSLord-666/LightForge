@@ -8,7 +8,7 @@ ROOT=Path(__file__).resolve().parents[1]
 VERSION=json.loads((ROOT/'version.json').read_text())['name']
 OUT=ROOT/('qa/release-'+VERSION)
 OUT.mkdir(parents=True,exist_ok=True)
-TESTS=['take-selection.test.cjs','passage-estimate.test.cjs','section-takes.test.cjs','preview-cinematic.test.cjs',
+TESTS=['device-analysis-advice.test.cjs','privacy.test.cjs','take-selection.test.cjs','passage-estimate.test.cjs','section-takes.test.cjs','preview-cinematic.test.cjs',
        'movie-export.test.cjs','movie-ui.test.cjs','main-beams.test.cjs','beat-heat.test.cjs',
        'percussion-detail.test.cjs','vehicle-calibration.test.cjs','lamp-timing.test.cjs',
        'arrangement-hierarchy-refinement.test.cjs','semantic-density-refinement.test.cjs','interior-timing-refinement.test.cjs','calibrated-closure-preview.test.cjs','web-interaction-reliability.test.cjs','browser-transfer-lifecycle.test.cjs','analysis-timing-wiring.test.cjs','compiler-timing.test.cjs','analysis-dsp-timing.test.cjs','wav-reader-timing.test.cjs','wav-reader-integrity.test.cjs','wav-reader-pcm-fastpath.test.cjs','frontend-routing.test.cjs','runtime-timing-probes.test.cjs','engine.test.cjs','engine-manual.test.cjs','preview-engine.test.cjs','preview-camera.test.cjs','preview-lifecycle.test.cjs','preview-startup.test.cjs','light-planner.test.cjs','recorded-music-fixture-contract.test.cjs','collision-resolver.test.cjs','semantic-collision-allocation.test.cjs','semantic-allocation-integration.test.cjs','analysis-performance-projection.test.cjs','analysis-run-observation.test.cjs',

@@ -1,0 +1,30 @@
+What should happen when the chorus hits? Flash both headlights together, let the tail lights hold the bass note, or sweep a wave of color through the cabin. LightForge turns a song on your phone into a light show you can edit, preview and take to your car.
+
+Designed for the North American 2025 Tesla Model 3 Long Range RWD. LightForge is an independent Android app with no affiliation to or endorsement from Tesla. It works offline without a sign-in or a connection to your car.
+
+Start with a song
+
+Pick a local music file and choose Festival, Cinematic or Pulse. Quick Mix follows the beat and energy of the whole song. Choose Studio or Balanced for vocal and backing track detail. Change styles after analysis without starting over.
+
+Shape the moment
+
+• Loop a highlight and compare two versions at the same point in the song.
+• Give the headlights a sharp accent or let them rest through a quieter verse.
+• Choose colors for quiet passages, beats and peaks across six cabin zones.
+• Listen to the isolated voice or backing track and correct a missed cue.
+• Redo a single section while keeping the rest of the show intact.
+
+See it from every angle
+
+Drag the 3D preview to check the front, rear or cabin. Save a short clip, a rehearsal loop or the full performance as a WebM video on supported devices.
+
+Take it to the car
+
+Export a ZIP with the light sequence, soundtrack and editable project backup. Extract the LightShow folder to a compatible USB drive and use the car’s built-in Light Show controls. Keep backups outside the app if you change phones or uninstall.
+
+Before you start
+
+• Use music you have permission to use. Protected streaming downloads cannot be imported. Audio formats and video export options depend on your device.
+• Analysis runs on your phone and can take longer than the song. Allow space for the offline models, temporary files and exports. Balanced uses less memory than Studio. Keep LightForge open while using Quick Mix.
+• Previews and shows contain flashing lights. The preview estimates brightness and movement. Actual behavior depends on vehicle hardware and software.
+• Run shows only while parked outdoors. Keep people clear of moving parts and follow the vehicle’s setup and safety instructions.

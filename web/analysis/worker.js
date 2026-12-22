@@ -130,6 +130,20 @@ function ensureMusicSalience(result,timeline){
  result.musicSalience=musicSalience;
  return musicSalience;
 }
+// Finalize the same rhythm evidence on both the cold and restored paths.
+// Keep the checkpoint itself a rhythm record. No stem or pitch model ran.
+function finishQuickMix(result,selected,frontend){
+ result.analysisVersion=8;
+ result.roleAnalysis={version:5,clock:'Original decoded audio',sourceSeparated:false,lyricsAligned:false,
+  vocalSource:null,bassSource:null,accompanimentStemSeparated:false,bassInstrumentSeparated:false};
+ result.engine={quality:'quick',name:'Quick Mix · Beat This! compact',neural:true,
+  detail:'Beat timing, section energy and attacks measured in the full mix. No separated audio or vocal, lead and bass note transcription.',
+  model:selected.model,modelId:selected.id,modelSha256:selected.sha256,frontendSha256:frontend.sha256,
+  runtime:'ONNX Runtime Web 1.20.1'};
+ result.recommendedAudio={sampleRate:44100,channels:2,format:'PCM16 WAV'};
+ ensureStemRouting(result);
+ ensureMusicSalience(result,ensureSemanticTimeline(result));
+}
 function recurrenceAnalysisEnabled(options){return options?.recurrenceAnalysis===true;}
 function clearRecurrenceAnalysis(result){
  if(!result)return;
@@ -378,7 +392,7 @@ function rhythmTransform(audioIdentity,configIdentity,config,duration){
 }
 function studioRhythmIdentity(options){
  const valid=id=>typeof id==='string'&&/^[a-f0-9]{64}$/.test(id);
- return options.analysisQuality!=='balanced'&&valid(options.studioWorkId)&&valid(options.studioRhythmId)?options.studioRhythmId:null;
+ return options.analysisQuality!=='balanced'&&options.analysisQuality!=='quick'&&valid(options.studioWorkId)&&valid(options.studioRhythmId)?options.studioRhythmId:null;
 }
 // Persist the transformer's two Float32 outputs before tempo decoding. A hit
 // still runs summarize() and rhythm hierarchy with this project's controls.
@@ -507,7 +521,9 @@ self.onmessage=async e=>{
  let session,melSession,separator,game,cacheWriter;let nativeMdxFallback=false,nativeDeuxFallback=false,nativeMdxFencing=false,nativeDeuxFencing=false,nativeMdxFence=null,nativeDeuxFence=null;const workerClock=createDiagnosticClock(),started=workerClock.mark();try{
  const {audioUrl,options={},stage}=e.data;
  if(!['rhythm','separation','voice','bass','recurrence'].includes(stage))throw Error('Invalid music analysis stage.');
- const cacheKey=options.cacheKey,quality=options.analysisQuality==='balanced'?'balanced':'precision';
+ const quick=options.analysisQuality==='quick';
+ if(quick&&stage!=='rhythm'&&stage!=='recurrence')throw Error('Quick Mix does not run separated audio stages.');
+ const cacheKey=options.cacheKey,quality=quick?'quick':options.analysisQuality==='balanced'?'balanced':'precision';
  const telemetry=createTelemetry(stage,{quality});
  if(stage==='voice'&&options.voiceRetrySource)await verifyVoiceRetry(options,e.data.value,telemetry,quality);
  const storeOpen=telemetry.begin('store.open');
@@ -538,12 +554,16 @@ self.onmessage=async e=>{
   return;
  }
  const manifestLoad=telemetry.begin('model.manifest');
- const config=await(await fetch('models/features.json')).json(),models=await(await fetch('models/model-manifest.json')).json(),selected=models[quality];
+ const config=await(await fetch('models/features.json')).json(),models=await(await fetch('models/model-manifest.json')).json(),selected=models[quick?'balanced':quality];
  telemetry.end(manifestLoad);
  const cacheRead=telemetry.begin('cache.read');
  let result=e.data.value||{};
  clearRecurrenceAnalysis(result);
  let cached=await store.read(stage),voiceRepair=null,repairDonor=null;
+ // Quick Mix must have the original-mix detector's provenance, never
+ // a saved accompaniment or detected notes from a different mode.
+ if(quick&&cached&&(cached.percussionAnalysis?.source!=='mix-feature-estimate'||
+    cached.stemCache||cached.separation||cached.vocals||cached.bassNotes||cached.leadAnalysis))cached=null;
  telemetry.end(cacheRead,{hit:!!cached});
  if(cached&&stage==='separation')try{
   const meta=cached.stemCache;
@@ -599,6 +619,7 @@ self.onmessage=async e=>{
     telemetry.end(hierarchyPhase,{restored:true,attached:hierarchy.attached,reused:hierarchy.reused,beatCount:hierarchy.hierarchy.beats.length,barCount:hierarchy.hierarchy.bars.length});
     if(hierarchy.attached)await store.write(stage,restored);
    }else if(Object.prototype.hasOwnProperty.call(restored,'rhythmHierarchy'))delete restored.rhythmHierarchy;
+   if(quick)finishQuickMix(restored,selected,models.frontend);
   }
   // For shared voice inference, build the optional sidecar once in the
   // project-specific bass stage using the current project's reconciled clock.
@@ -683,14 +704,14 @@ self.onmessage=async e=>{
    const features=new Float32Array(length*128),mel=await melForFrames(reader,melSession,lo,hi-lo,config,telemetry);telemetry.allocation?.(features.byteLength,1);features.set(mel,(lo-first)*128);telemetry.copy?.(mel.byteLength,1);
    const input=new ort.Tensor('float32',features,[1,length,128]);let out;
    try{out=await telemetry.measureAsync('performance.model_inference',()=>session.run({spectrogram:input}),{scope:'rhythm-transformer-session-run'});telemetry.measure('performance.postprocessing',()=>{const beats=out.beat.data,down=out.downbeat.data;const begin=Math.max(copiedUntil,0,first+border),end=Math.min(n,first+length-border);for(let i=begin;i<end;i++){const b=sigmoid(beats[i-first]),d=sigmoid(down[i-first]);data.beat[i]=Math.max(0,b-d);data.down[i]=d;}copiedUntil=Math.max(copiedUntil,end);},{scope:'rhythm-probability-stitch'});}finally{if(out)dispose(out);input.dispose();}
-   report(.24+.15*(k+1)/starts.length,'Understanding beats and bar accents',`${Math.min(reader.duration,copiedUntil*.02).toFixed(0)} / ${reader.duration.toFixed(0)} seconds • ${quality==='precision'?'Precision':'Balanced'}`);
+   report(.24+.15*(k+1)/starts.length,'Understanding beats and bar accents',`${Math.min(reader.duration,copiedUntil*.02).toFixed(0)} / ${reader.duration.toFixed(0)} seconds • ${quick?'Quick Mix':quality==='precision'?'Precision':'Balanced'}`);
   }
   if(copiedUntil!==n)throw new Error('The music analysis did not cover the full track. Please try again.');
   if(session)await session.release();session=null;if(melSession)await melSession.release();melSession=null;
   await beatCache.save?.(data);
  }
  report(.40,'Recognizing musical structure','Finding recurring passages, groove and confident movement moments');
- result=LightForgeDSP.summarize(data,{...options,decoder:'transformer',telemetry});
+ result=LightForgeDSP.summarize(data,{...options,...(quick?{enableEstimatedPercussionEvidence:true}:{}),decoder:'transformer',telemetry});
  if(options.rhythmHierarchy===true){
   const hierarchyPhase=telemetry.begin('rhythm.hierarchy');
   const hierarchy=ensureRhythmHierarchy(result,options);
@@ -701,6 +722,7 @@ self.onmessage=async e=>{
  data=null;
 
   await store.write(stage,result);
+  if(quick)finishQuickMix(result,selected,models.frontend);
   // OPFS has a durable, checksummed rhythm result even before the Java
   // checkpoint is committed. Surface that fact immediately so a killed
   // renderer offers Resume instead of reporting a blank status.

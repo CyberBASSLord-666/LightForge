@@ -34,6 +34,20 @@
       if(m.waveform.length)return (m.waveform[Math.min(m.waveform.length-1,Math.floor(t/m.duration*m.waveform.length))]||0)>.002;
       return sectionAt(t).energy>.005;
     };
+    // Stop an automatic gesture at the first rest. Skipping just the silent
+    // frames used to relight the tail of an old pulse on the next pickup.
+    // Older analyses carry only the waveform. Inspect the cue's span alone.
+    const activeEnd=(t,until)=>{
+      if(ranges)return Math.min(until,ranges[lower(ranges,t+1e-8,'start')-1]?.end??t);
+      if(m.waveform.length){
+        const n=m.waveform.length;
+        for(let i=Math.floor(t/m.duration*n)+1;i<n&&i*m.duration/n<until;i++)
+          if(!(m.waveform[i]>.002))return i*m.duration/n;
+      }
+      return until;
+    };
+    const samePassage=(t,other)=>active(other)&&sectionAt(t)===sectionAt(other)&&
+      activeEnd(Math.min(t,other),Math.max(t,other))>=Math.max(t,other);
     const energyAt=t=>{
       if(!active(t))return 0;
       if(m.energy?.length&&m.energyStep>0){const x=clamp(t/m.energyStep,0,m.energy.length-1),i=Math.floor(x),f=x-i;return clamp(m.energy[i]*(1-f)+(m.energy[Math.min(i+1,m.energy.length-1)]||0)*f);}
@@ -55,7 +69,7 @@
     // prefix end index lets the held source resume without scanning its history.
     const roleAt=({events,ends},t)=>{let i=lower(events,t+1e-8,'start')-1;while(i>=0&&ends[i]>t){if(events[i].end>t)return events[i];i--;}return null;};
     const roleEnvelope=(role,t,fallback)=>{if(!role.envelope?.length||!(role.envelopeStep>0))return clamp(fallback);const x=clamp((t-(role.envelopeOffset||0))/role.envelopeStep,0,role.envelope.length-1),i=Math.floor(x),f=x-i;return clamp(role.envelope[i]*(1-f)+(role.envelope[Math.min(i+1,role.envelope.length-1)]||0)*f);};
-    return {active,energyAt,sectionAt,periodAt,beatInfo,phraseAt,meter,vocalAt:t=>roleAt(voiceIndex,t),vocalNoteAt:t=>roleAt(noteIndex,t),bassAt:t=>roleAt(bassIndex,t),roleEnvelope};
+    return {active,activeEnd,samePassage,energyAt,sectionAt,periodAt,beatInfo,phraseAt,meter,vocalAt:t=>roleAt(voiceIndex,t),vocalNoteAt:t=>roleAt(noteIndex,t),bassAt:t=>roleAt(bassIndex,t),roleEnvelope};
   }
   // Additional instruments only use idle lanes. All existing source events,
   // downbeats, semantic rescues, physical recovery gaps and user edits have
@@ -168,7 +182,7 @@
       const t=snap.time,index=lower(beats,t),prior=beats[index-1],next=beats[index];
       const bi=prior!=null&&(next==null||t-prior<next-t)?index-1:index;
       const period=beats.length?ctx.periodAt(bi):clamp(60/m.bpm,.22,1.5);
-      const onBeat=beats.length>0&&Math.abs(beats[bi]-t)<=Math.min(.045,.115*period);
+      const onBeat=beats.length>0&&Math.abs(beats[bi]-t)<=Math.min(.045,.115*period)&&ctx.samePassage(t,beats[bi]);
       const down=onBeat&&ctx.beatInfo(bi).slot===0;
       const scene=sceneAt(t),power=scene.intensity,energy=ctx.energyAt(t);
       if(!ctx.active(t)||energy<.11||power<.12||scene.locked)continue;
@@ -182,8 +196,12 @@
       // Limit repeats by the local tempo and leave enough actual dark
       // frames for the next hit even across a tempo or section change.
       const spacing=clamp(period*(cinema?1.7:quiet?1.2:.60),.24,cinema?1.5:.72);
-      const width=clamp(period*(down?.42:.33),.115,Math.min(spacing-.10,.24));
-      if(Math.min(ctx.sectionAt(t).end,m.duration-step)-t<.1)continue;
+      // Binary beams express dynamics through time. A softer attack leaves
+      // more negative space while the strongest hit keeps its full beat width.
+      // Retain calibrated durations and never extend into the recovery gap.
+      const full=clamp(period*(down?.42:.33),.115,Math.min(spacing-.10,.24));
+      const width=s.vehicleTimingCalibration?.enabled?full:.115+(full-.115)*energy*snap.strength;
+      if(ctx.activeEnd(t,Math.min(ctx.sectionAt(t).end,m.duration-step,t+width))-t<.1-1e-8)continue;
       accents.push({time:t,score,width,spacing,down,broad,low,beat:onBeat?beats[bi]:null});
     }
     const bins=new Map(),chosen=[];
@@ -214,6 +232,8 @@
     const primary=['outer','inner','combined'].find(lens=>enabled('left-'+lens)||enabled('right-'+lens));
     const onPrimary=id=>id==='left-'+primary||id==='right-'+primary;
     const accents=s.mainBeamAccents&&!m.silent&&primary?mainAccents(m,s,ctx,sceneAt):[];
+    const measuredBeats=new Map();
+    for(const accent of accents)if(accent.beat!==null)measuredBeats.set(accent.beat,accent.time);
     const accentedSections=new Set(accents.map(a=>ctx.sectionAt(a.time).index));
     const leadBeams=t=>accentedSections.size>0&&accentedSections.has(ctx.sectionAt(t).index);
     const nearAccent=(time,radius)=>{
@@ -367,14 +387,19 @@
     function snap(t,band,radius=.035){
       let best=t,score=.12;const start=lower(m.onsets,t-radius,'time');
       for(let i=start;i<m.onsets.length&&m.onsets[i].time<=t+radius;i++){
-        const o=m.onsets[i];if(o.band!==band||o.strength<.35)continue;
+        const o=m.onsets[i];if(o.band!==band||o.strength<.35||!ctx.samePassage(t,o.time))continue;
         const value=o.strength*(1-Math.abs(t-o.time)/radius*.55);if(value>score){best=o.time;score=value;}
       }return best;
     }
     function add(ids,t,duration,priority,kind,strength=1,fade=0,absolute=false,details={}){
       const musicTime=absolute?t-shift:t;if(!ctx.active(musicTime))return;
       const section=ctx.sectionAt(musicTime),requestedStart=absolute?t:t+shift,requestedEnd=requestedStart+duration;
-      const start=details.preserveSpan?Math.max(0,requestedStart):requestedStart,stop=Math.min(end,requestedEnd,details.preserveSpan?end:section.end+shift);
+      const start=details.preserveSpan?Math.max(0,requestedStart):requestedStart;
+      let stop=Math.min(end,requestedEnd,details.preserveSpan?end:section.end+shift);
+      if(!details.preserveSpan){
+        const rest=ctx.activeEnd(musicTime,stop-shift);
+        if(rest<stop-shift)stop=rest+shift;
+      }
       if(start<0||stop-start<step)return;
       const boundaryClip=details.preserveSpan&&(requestedStart<0||requestedEnd>end)?{start:requestedStart<0,end:requestedEnd>end,requestedStart,requestedEnd,realizedStart:start,realizedEnd:stop}:null;
       // This is a redistribution, not an extra layer over every beat.
@@ -471,7 +496,10 @@
         const {slot,bar}=ctx.beatInfo(i),period=ctx.periodAt(i),energy=ctx.energyAt(beat),scene=sceneAt(beat),power=scene.intensity;
         const section=ctx.sectionAt(beat),phrase=Math.max(0,ctx.phraseAt(beat)-ctx.phraseAt(section.start)),baseBeat=Math.min(m.beats.length-1,lower(m.beats,section.start)),localBar=Math.max(0,bar-ctx.beatInfo(baseBeat).bar);
         const variant=(scene.variant+Math.floor(phrase/2))%6,quiet=energy<.29||(scene.style==='cinematic'&&energy<.59);
-        const t=snap(beat,slot===0?'bass':'mid',Math.min(.035,period*.06));
+        // The same beat used to split across two clocks when its measured
+        // headlight hit fell outside the narrower band-specific snap window.
+        // Only linked beats share this anchor. Syncopation stays independent.
+        const t=measuredBeats.get(beat)??snap(beat,slot===0?'bass':'mid',Math.min(.035,period*.06));
         const beatAnchor={semanticRole:'rhythm',rhythmAnchorTime:beat};
         const width=clamp(period*(.19+.17*power+.014*variant),.10,quiet?.30:.34),side=(slot+localBar+variant)%2===0;
         if(quiet){

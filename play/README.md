@@ -1,0 +1,40 @@
+# Play candidate 2.5.0
+
+This is an unsigned test build of `com.cyberbasslord.lightforge` for Android 8 and up. It targets API 36. The [Play version](version.json) sets code 20500 in the bundle, manifest and packaged web runtime. The root version files still identify the 2.4.6 GitHub release line. Existing release evidence applies only to the exact payload it measured. Do not publish a modified APK under the old version or reuse 20500 after it has been uploaded.
+
+## Reproduce the build
+
+On Linux use Java 17, Python 3.12, an Android SDK at `ANDROID_HOME` with platform 36 and build tools 35.0.0, curl, flock and ample scratch space. The Gradle wrapper pins Gradle 8.13. If the converted models are missing, recover them from the official APK before building. The recovery tool checks both the entire APK and the individual ONNX graphs.
+
+```sh
+curl -fL --retry 2 https://github.com/CyberBASSLord-666/LightForge/releases/download/v2.4.6/LightForge-2.4.6.apk -o /tmp/LightForge-2.4.6.apk
+python3 tools/restore_play_models.py /tmp/LightForge-2.4.6.apk
+bash tools/build_play.sh
+```
+
+The output is `play/app/build/outputs/bundle/release/app-release.aab`. The build writes `build/play/verified.json` only after validation succeeds. To reuse a downloaded bundletool 1.18.2, set `BUNDLETOOL_JAR` to its absolute path. The build checks its SHA-256 either way.
+
+The base holds the app, notices, preview, compact and full beat models, MDX and related runtime inputs. The two install-time [AI packs](https://developer.android.com/google/play/on-device-ai) carry 27 Deux graphs and 5 GAME graphs at their existing AssetManager paths. **Every install still includes both packs**, even if a user selects Quick Mix. Generated pack source directories are disposable and marked by the stage tool. Do not hand-edit them.
+
+Verification checks bundletool validation, package identity, delivery type, permissions, every web asset, the native library allowlist and hashes, ELF page alignment and the bundle's 16 KB setting. The app module restores the original compressed environment map after the Android asset merger automatically expands it. A renamed or changed file fails validation. Local byte budgets are conservative. Check Google's per-device size calculations and actual delivery in [Play Console](https://support.google.com/googleplay/android-developer/answer/9859372).
+
+## Check the listening and lighting changes
+
+```sh
+npm ci --ignore-scripts
+npx playwright install chromium --only-shell
+node tests/quick-mix-browser.cjs
+node play/tests/compare-light-planner.cjs
+python3 -m unittest discover -s store/tests
+python3 -m unittest discover -s play/tests
+```
+
+The comparison requires the baseline Git commit and the six QA snapshots in a full checkout. See the [frame comparison](tests/lighting-comparison.md) and [audio evaluation plan](ANALYZERS.md). Browser tests cannot qualify native processing, WebView memory pressure, Play delivery or physical lamp delays.
+
+## Before any rollout
+
+- [ ] Confirm the distribution model and [rights to models, music and artwork](../store/RIGHTS.md). Confirm the issuer and public support address. Publish the reviewed [privacy policy](../docs/privacy.html) to stable HTTPS and check it signed out. Keep private support details out of Git until cleared for publication.
+- [ ] Preserve [signing continuity](../VERSIONING.md) for existing installations. Before enrolling in [Play App Signing](https://developer.android.com/studio/publish/app-signing), confirm the app signing key matches the 2.4.4–2.4.6 certificate if in-place updates must work. Keep the upload key separate and credentials out of source control. Verify a Play-signed upgrade keeps projects and settings on a test device with a backup.
+- [ ] Test a first install and update from the actual Play track. Open in airplane mode, confirm both packs load, complete the demo and a full track in all three modes, then reopen, edit, export, cancel, interrupt and resume. Check background notifications, process loss, thermal and storage pressure, Android 16 edge-to-edge layouts, video encoding and a 16 KB page-size device.
+- [ ] Verify the preview and exported show against a parked compatible vehicle with a cleared track. Compare lamp timing and drift across the song. Record any physical offsets in calibration and retest.
+- [ ] Use the [listing package](../store/README.md) and [declarations](../store/DECLARATIONS.md) to check the served build, record foreground service demonstrations, complete Console forms, satisfy applicable account testing requirements and review pre-launch reports before authorizing production.

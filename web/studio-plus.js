@@ -321,8 +321,12 @@
   finally{refresh();}
  };
  function instrumentStatus(){
-  const enabled=state.settings.instrumentDetail===true;
-  $('instrumentDetail').disabled=locked();$('instrumentDetail').checked=enabled;
+  const quick=state.settings.analysisQuality==='quick',enabled=!quick&&state.settings.instrumentDetail===true;
+  $('instrumentDetail').disabled=quick||locked();$('instrumentDetail').checked=enabled;
+  if(quick){
+   $('instrumentNote').textContent='Quick Mix measures attacks in the full song. Choose Balanced or Studio for backing-track detail.';
+   return;
+  }
   const result=state.show?.choreography?.lighting?.instruments;
   let message=enabled?'Estimates use the separated accompaniment.':'Enable this to add instrument accents.';
   if(enabled&&state.needAnalysis)message='Tap Analyze & recreate to read these instruments.';

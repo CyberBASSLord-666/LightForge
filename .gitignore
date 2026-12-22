@@ -53,3 +53,9 @@ qa/**/*activations*.json
 # Retired transfer copies are not build inputs; use Releases or Git history.
 /migration/
 /releases/*/parts/
+
+# Play build inputs staged from verified source, and generated outputs.
+/play/**/build/
+/play/lf_*/src/main/
+*.aab
+*.apks

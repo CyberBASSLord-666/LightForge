@@ -43,6 +43,8 @@
     "web/music-insights.js",
     "web/passage-estimate.js",
     "web/precision-studio.js",
+    "web/privacy.css",
+    "web/privacy.js",
     "web/preview/models/highland.glb",
     "web/preview/models/studio-environment.rgba16f.gz",
     "web/preview/models/studio-environment.rgba16f.gz.json",

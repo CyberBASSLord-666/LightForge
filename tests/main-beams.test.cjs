@@ -14,6 +14,51 @@ function song(edits={}){
 }
 const accents=show=>show.lightEvents.filter(e=>e.mainAccent);
 const lamp=(show,t,c)=>show.frames[Math.round(t*1000/show.stepMs)*200+c-1];
+test('the backing pulse and primary beams strike together, with more dark space after a softer hit',()=>{
+ const music=song({onsets:chords([2.12,4.12]),bassNotes:[],impacts:[],
+  energy:Array.from({length:400},(_,i)=>i<180?.36:1)});
+ for(const stepMs of [15,20])for(const offsetMs of [-51,0,69]){
+  const show=engine.generate(music,{...settings,style:'pulse',stepMs,offsetMs});
+  const widths=[2.12,4.12].map(time=>{
+   // Both downbeats arrive 40 ms early, outside the old 30 ms bass snap.
+   const frame=Math.round((time+offsetMs/1000)/(stepMs/1000));
+   const row=show.lightEvents.filter(c=>Math.abs(c.rhythmAnchorTime-(time+.04))<1e-6);
+   assert.ok(row.some(c=>c.kind==='beat pulse')&&row.some(c=>c.mainAccent));
+   assert.ok(row.every(c=>c.a===frame));
+   for(const channel of [1,2,17,25]){
+    assert.equal(show.frames[200*(frame-1)+channel-1],0);
+    assert.equal(show.frames[200*frame+channel-1],255);
+   }
+   const pair=row.filter(c=>c.mainAccent&&c.id.endsWith('-outer'));
+   assert.equal(pair.length,2);assert.equal(pair[0].b,pair[1].b);
+   return (pair[0].b-frame)*stepMs;
+  });
+  assert.ok(widths[0]>=100&&widths[1]>widths[0]);
+  assert.equal(show.validation.valid,true);
+ }
+});
+test('a short rest ends automatic pulses without a second attack at the pickup or loss of the next beat',()=>{
+ const beats=[.2,.7,1.2,1.7,2.2,2.7,3.2];
+ for(const stepMs of [15,20])for(const offsetMs of [-51,0,69])for(const explicit of [true,false]){
+  const waveform=Array(400).fill(.9);
+  if(!explicit)waveform.fill(0,112,117);
+  const input=song({beats,downbeats:[.2,2.2],waveform,onsets:[],bassNotes:[],impacts:[],
+   ...(explicit?{activityRanges:[{start:0,end:2.24},{start:2.34,end:8}]}:{})});
+  const show=engine.generate(input,{...settings,style:'pulse',stepMs,offsetMs});
+  const frame=t=>Math.round((t+offsetMs/1000)/(stepMs/1000));
+  assert.equal(show.frames[frame(2.2)*200],255);
+  for(let f=frame(2.24);f<frame(2.7);f++)
+   assert.ok(!show.frames.subarray(f*200,f*200+30).some(Boolean),'unearned relight at '+f);
+  assert.equal(show.frames[frame(2.7)*200+2],255);
+ }
+});
+test('an onset in silence cannot pull a pickup into the gap and erase it',()=>{
+ const m=song({activityRanges:[{start:2.16,end:8}],onsets:[{band:'bass',time:2.14,strength:1}],bassNotes:[],impacts:[]});
+ for(const stepMs of [15,20]){
+  const show=engine.generate(m,{...settings,style:'pulse',stepMs});
+  assert.equal(lamp(show,2.16,1),255);assert.equal(lamp(show,2.16,25),255);
+ }
+});
 test('paired primary attacks follow original transients including syncopation and user offset',()=>{
  for(const stepMs of [15,20])for(const offsetMs of [0,87,-60]){
   const m=song(),before=JSON.stringify(m),show=engine.generate(m,{...settings,stepMs,offsetMs});

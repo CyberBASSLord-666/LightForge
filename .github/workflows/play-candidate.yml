@@ -1,0 +1,54 @@
+name: Verify offline Play candidate
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'play/**'
+      - 'store/**'
+      - 'tools/*play*'
+      - 'tests/quick-mix-browser.cjs'
+      - '.github/workflows/play-candidate.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12.14'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - name: Check pack and listing contracts
+        run: |
+          python3 -m unittest discover -s play/tests
+          python3 -m unittest discover -s store/tests
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --test tests/device-analysis-advice.test.cjs tests/main-beams.test.cjs tests/privacy.test.cjs tests/recurrence-worker.test.cjs
+      - name: Check the demo from import to exported frames
+        run: |
+          npx playwright install --with-deps chromium --only-shell
+          node tests/quick-mix-browser.cjs
+      - name: Recover only the pinned model graphs
+        run: |
+          curl -fsSL --max-time 600 --retry 2 https://github.com/CyberBASSLord-666/LightForge/releases/download/v2.4.6/LightForge-2.4.6.apk -o "$RUNNER_TEMP/old.apk"
+          python3 tools/restore_play_models.py "$RUNNER_TEMP/old.apk"
+          rm "$RUNNER_TEMP/old.apk"
+      - name: Validate release bundle without signing credentials
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
+          bash tools/build_play.sh
+          cat build/play/verified.json >> "$GITHUB_STEP_SUMMARY"

@@ -106,6 +106,7 @@ function setCompletedRestorePreviewDeferred(deferred){
 function nav(view){if(view!=='studio')stopInspection();if(!['studio','shows','guide'].includes(view))view='studio';state.view=view;document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.id===view));document.querySelectorAll('.nav-item').forEach(el=>{el.classList.toggle('active',el.dataset.navigate===view);if(el.dataset.navigate===view)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});if(view==='shows'){if(native()&&!state.busy)applyBootstrap(parse(bridge('getBootstrap'),{}));else renderProjects();}window.scrollTo({top:0,behavior:'instant'});resizeCanvases();}
 async function readBootstrap(){
  let background=null;
+ text($('appVersion'),window.LightForgeVersion?.name);
  if(native()){
   const data=parse(bridge('getBootstrap'),{});background=data.backgroundJob||null;state.backgroundJob=background;
   state.backgroundSyncPending=completedRestoreNeedsPreviewDeferral(background);setCompletedRestorePreviewDeferred(state.backgroundSyncPending);
@@ -338,7 +339,7 @@ function settingsChanged(needsAnalysis=false){
  state.compileAbort?.abort();state.compileId++;state.composing=false;clearTimeout(regenTimer);
  if(needsAnalysis){state.needAnalysis=true;state.analysisExecutionMode='resume';}syncControls();scheduleSave();
  if(state.music&&!needsAnalysis&&!state.needAnalysis){state.composing=true;updateButtons();regenTimer=setTimeout(()=>regenerate(),220);}
- else if(state.needAnalysis&&state.music){$('validationCard').hidden=true;text($('generationHint'),state.settings.analysisQuality==='balanced'?'Create again to update the beat timing.':'Create again to update the beat timing. Studio will reuse matching voice and backing tracks.');}
+ else if(state.needAnalysis&&state.music){$('validationCard').hidden=true;text($('generationHint'),state.settings.analysisQuality==='quick'?'Recreate with Quick Mix. Keep LightForge open.':state.settings.analysisQuality==='balanced'?'Create again to update the beat timing.':'Create again to update the beat timing. Studio will reuse matching voice and backing tracks.');}
 }
 function updateButtons(){
  const has=!!state.show,waiting=state.busy||state.loadingProject||state.composing||state.auditionLoading,ready=currentShowMatches()&&state.show.validation?.valid;
@@ -351,7 +352,84 @@ function updateButtons(){
  $('export').disabled=waiting||!ready;$('noShowOverlay').hidden=has;
  if(state.saveBlocked)text($('generationHint'),'Retry opening this show before making edits.');
  else if(!state.needAnalysis)text($('generationHint'),state.composing?'Updating the arrangement in the background…':state.music&&(state.music.analysisVersion||1)<6?'Your saved arrangement is preserved. Re-analyze for GAME Large singing transcription and studio source separation.':has?'Tweak a setting to update the preview. Your show saves automatically.':'On-device music analysis. No subscription. No uploads.');
+ updateAnalysisAdvice();
  document.dispatchEvent(new CustomEvent('lightforge:changed'));
+}
+
+// Closed form of analysis/worker.js separationStoragePlan and work-store.js
+// reserve for a fresh pass. Never open, hash or prune checkpoints on the UI
+// thread. Only the worker can credit verified work or admit a real run.
+function freshAnalysisSpace(duration,balanced){
+ if(!Number.isFinite(duration)||duration<1||duration>14400)return null;
+ const frames=Math.round(duration*44100),stems=132+Math.ceil(frames/2)*8+frames*4;
+ // MDX uses a 255-hop FFT input minus its two half-window trims. Deux
+ // saves both 13-second channels. Each model overlaps its owned cores by half.
+ const samples=balanced?255*1024:13*44100,core=balanced?samples-7680:10*44100;
+ const count=1+Math.max(0,Math.ceil((frames-core)/(core/2)));
+ return stems+count*(4100+samples*(balanced?4:8))+64*1024*1024;
+}
+let analysisResources=null,adviceBox=null;
+function updateAnalysisAdvice(device){
+ if(state.settings.analysisQuality==='quick'||!state.project||state.loadingProject||state.saveBlocked||state.busy||(state.music&&!state.needAnalysis)){
+  analysisResources=null;
+ }else if(device||analysisResources?.selection!==state.selection){
+  // Import can consume substantial space after the initial Android bootstrap.
+  // Read once per pending analysis or resume, never on slider input or a frame.
+  if(!device)try{device=parse(window.Android?.getDeviceCapabilities?.(),null);}catch{}
+  const check=analysisResources={selection:state.selection,device:device||state.deviceCapabilities||{}};
+  checkAnalysisQuota(check);
+ }
+ renderAnalysisAdvice();
+}
+async function checkAnalysisQuota(check){
+ // Origin storage quota and device free space are independent upper bounds.
+ // Neither a missing API nor a slow result can delay creation or cross tracks.
+ let value;
+ try{value=await navigator.storage?.estimate?.();}catch{return;}
+ if(check!==analysisResources||!Number.isFinite(value?.quota)||value.quota<=0||!Number.isFinite(value.usage)||value.usage<0)return;
+ check.quotaFree=Math.max(0,value.quota-value.usage);
+ renderAnalysisAdvice();
+}
+function renderAnalysisAdvice(){
+ const notes=[];
+ let offerBalanced=false;
+ if(analysisResources){
+  const {device,quotaFree}=analysisResources,balanced=state.settings.analysisQuality==='balanced';
+  const bytes=device.appStorageFreeBytes;
+  const free=Math.min(Number.isSafeInteger(bytes)&&bytes>=0?bytes:Infinity,quotaFree??Infinity);
+  const required=freshAnalysisSpace(state.project.duration,balanced);
+  const lighter=freshAnalysisSpace(state.project.duration,true);
+  const pressure=device.lowMemory===true||(!balanced&&device.lowRamDevice===true);
+  const short=required!==null&&free<required;
+  offerBalanced=!balanced&&(short||pressure)&&(lighter===null||free>=lighter);
+  if(short){
+   const mb=n=>Math.ceil(n/1e6).toLocaleString()+' MB';
+   notes.push(`A fresh ${balanced?'Balanced':'Studio'} pass may need ${mb(required)} for audio and progress. About ${Math.floor(free/1e6).toLocaleString()} MB available.`);
+   notes.push(offerBalanced?`Free up space or try Balanced (about ${mb(lighter)}).`:'Free up space. Saved progress may reduce the estimate. Quick Mix skips separation.');
+  }
+  if(device.lowMemory===true)notes.push('Android reports low memory. Close unused apps.');
+  if(pressure&&offerBalanced&&!short)notes.push('Balanced uses less memory and still follows vocals, bass and beats.');
+ }
+ if(!notes.length){if(adviceBox)adviceBox.hidden=true;return;}
+ if(!adviceBox){
+  adviceBox=document.createElement('div');adviceBox.id='analysisAdvice';
+  const message=document.createElement('p');message.id='analysisAdviceText';message.setAttribute('role','status');
+  const button=document.createElement('button');button.type='button';button.textContent='Use Balanced';
+  button.setAttribute('aria-describedby',message.id);
+  button.onclick=async()=>{
+   if(adviceBox.hidden||button.hidden||button.disabled||!analysisResources)return;
+   const selection=state.selection;
+   try{
+    await commitChannelSettings({analysisQuality:'balanced'});
+    if(selection===state.selection){$('quickAction').focus();toast('Balanced selected. Tap '+$('quickAction').textContent+' when ready.');}
+   }catch(error){toast(error.message,true);}
+  };
+  adviceBox.append(message,button);$('startStyle').after(adviceBox);
+ }
+ const message=adviceBox.firstElementChild,button=adviceBox.lastElementChild,copy=notes.join(' ');
+ adviceBox.hidden=false;
+ if(message.textContent!==copy)message.textContent=copy;
+ button.hidden=!offerBalanced;button.disabled=state.composing||state.auditionLoading;
 }
 function elapsedLabel(milliseconds){
  const seconds=Math.max(0,Math.floor(milliseconds/1000)),minutes=Math.floor(seconds/60),hours=Math.floor(minutes/60);
@@ -392,14 +470,14 @@ function renderBackgroundNote(){
  let guidance='Keep LightForge open for this operation.';
  if(active&&restricted)guidance='Keep LightForge open and the screen on. Android is restricting background work.';
  else if(active){
-  const powerAdvice=device.batteryOptimized?'For long jobs with the screen off, allow background battery use.':'You can switch apps or lock the screen.';
+  const powerAdvice=device.batteryOptimized?'Android may pause long jobs with the screen off.':'You can switch apps or lock the screen.';
   guidance=powerAdvice+(device.notifications===false?' Notifications are off. Reopen LightForge for progress.':' Follow progress in your notification.');
  }
  if(note)text(note,guidance);
  if($('backgroundContinue'))$('backgroundContinue').hidden=!active||restricted;
  if(power){
   power.hidden=!(active&&(restricted||device.batteryOptimized));
-  text(power,restricted?'Open battery settings':'Allow screen-off processing');
+  text(power,'App settings');
  }
 }
 function renderDeviceCapabilities(data){
@@ -407,8 +485,9 @@ function renderDeviceCapabilities(data){
  const panel=$('backgroundDevice');if(panel)panel.hidden=false;
  const gb=Number(data.memoryBytes)/(1024**3);
  text($('backgroundDeviceSummary'),`${data.cpuCores||'—'} CPU cores · ${Number.isFinite(gb)?gb.toFixed(1):'—'} GB memory · Android API ${data.androidSdk||'—'}`);
- text($('backgroundDeviceStatus'),data.batteryRestricted?'Android is restricting background work. Open Battery settings and allow unrestricted use for LightForge.':data.notifications===false?'Background analysis is available. Enable notifications to see progress and completion outside the app.':data.batteryOptimized?'Background analysis is ready. Allow background battery use for long jobs with the screen off.':'Background analysis is ready. Progress and Cancel stay available in your notification.');
+ text($('backgroundDeviceStatus'),data.batteryRestricted?'Android is restricting background work. Keep LightForge open or review Battery under App settings.':data.notifications===false?'Notifications are off. Reopen LightForge to check progress or cancel.':data.batteryOptimized?'Android may pause long jobs with the screen off. You can review Battery under App settings.':'Background analysis is ready. Use the notification to check progress or cancel.');
  renderBackgroundNote();
+ updateAnalysisAdvice(data);
 }
 function completedRestoreNonce(){completedRestoreEpoch++;return `${Date.now().toString(36)}-${completedRestoreEpoch.toString(36)}-${Math.random().toString(36).slice(2,14)}`;}
 function beginCompletedRestore(job){
@@ -671,13 +750,17 @@ async function generate(){
  stopInspection();if(!state.project||state.busy||state.loadingProject||state.saveBlocked)return;
  if(!window.MusicAnalyzer||!window.ShowCompiler){toast('The show tools are still loading. Try again in a moment.',true);return;}
  clearTimeout(regenTimer);state.compileAbort?.abort();state.compileId++;state.composing=false;
- if(backgroundSupported()){await startBackgroundGeneration();return;}
- const previous=captureSnapshot(),job=beginBusy('Listening to the music','Separating the voice and reading the musical detail on this device.');state.abort=new AbortController();
+ // Quick Mix has no native stem job. Use the existing cancellable editor
+ // pipeline and keep the same compiler, project and USB export paths.
+ const quick=state.settings.analysisQuality==='quick';
+ if(!quick&&backgroundSupported()){await startBackgroundGeneration();return;}
+ if(quick&&$('backgroundRecovery'))$('backgroundRecovery').hidden=true;
+ const previous=captureSnapshot(),job=beginBusy('Listening to the music',quick?'Quick Mix is measuring beats and attacks in the full song.':'Separating the voice and reading the musical detail on this device.');state.abort=new AbortController();
  analysisFallback=previous.show&&previous.showMusic===previous.music&&previous.renderedSettingsKey===JSON.stringify(previous.settings)?{music:previous.music,settingsKey:previous.renderedSettingsKey}:null;
  try{
   await setAudition('mix',{internal:true,resume:false});if(job!==state.job)return;
   let music=state.music;const settings=clone(state.settings);
-  if(!music||state.needAnalysis||(music.analysisVersion||1)<5){
+  if(!music||state.needAnalysis||(music.analysisVersion||1)<5||quick!==(music.engine?.quality==='quick')){
    const project=state.project,signal=state.abort.signal;
    // Only Android persists a forced-refresh epoch for retries. A one-off
    // browser refresh keeps its completed audition files, but must not leave
@@ -1001,7 +1084,7 @@ function enrichCompletedMusicalEvidence(music,settings){
   if(timelineApi.validate(timeline)?.valid!==true)return null;
   const salience=salienceApi.build(timeline);if(salienceApi.validate(salience,timeline)?.valid!==true)return null;
   next.semanticTimeline=timeline;next.musicSalience=salience;
-  if(settings.vocalSemanticEnrichment===true){
+  if(settings.vocalSemanticEnrichment===true&&music.engine?.quality!=='quick'){
    if(!vocalApi)return null;const input={duration:next.duration,vocals:next.vocals},sidecar=vocalApi.build(input);
    if(vocalApi.validate(sidecar,input)?.valid!==true)return null;
    next.vocalSemantics=sidecar;next.vocalSemanticLinks=vocalApi.linkTimeline(sidecar,timeline);
@@ -1022,7 +1105,7 @@ async function applyChannelSettings(patch){
  if(state.saveBlocked)throw new Error('Reopen this show before editing it.');
  if(state.busy||state.loadingProject)throw new Error('Wait for the current operation to finish.');
  const next=mergeSettings(clone({...state.settings,...patch}));if(JSON.stringify(next)===JSON.stringify(state.settings))return true;let needsAnalysis=['analysisQuality','bpmOverride','sensitivity'].some(k=>next[k]!==state.settings[k]);
- if(next.instrumentDetail===true&&state.settings.instrumentDetail!==true&&
+ if(next.analysisQuality!=='quick'&&next.instrumentDetail===true&&state.settings.instrumentDetail!==true&&
     (state.music?.percussionAnalysis?.source!=='accompaniment-transients-v1'||state.music?.leadAnalysis?.source!=='accompaniment-melody-v1'))needsAnalysis=true;
  const expressionChanged=['vocalSemanticEnrichment','recurrenceAnalysis'].some(k=>next[k]===true&&state.settings[k]!==true);
  let enriched=null;if(expressionChanged&&!needsAnalysis&&!state.needAnalysis)enriched=enrichCompletedMusicalEvidence(state.music,next);

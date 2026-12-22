@@ -1,0 +1,90 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="1024" height="500" viewBox="0 0 1024 500">
+  <title>LightForge</title>
+  <desc>Two headlights meet a wave of blue and pink sound on a glossy night stage.</desc>
+  <defs>
+    <linearGradient id="spectrum">
+      <stop stop-color="#22c6ff"/><stop offset=".22" stop-color="#66f8fb"/>
+      <stop offset=".49" stop-color="#857bff"/><stop offset=".7" stop-color="#c25dff"/>
+      <stop offset="1" stop-color="#ff5ebc"/>
+    </linearGradient>
+    <linearGradient id="paint" x2="0" y2="1">
+      <stop stop-color="#6e74a6"/><stop offset=".06" stop-color="#1c2854"/>
+      <stop offset=".35" stop-color="#090d22"/><stop offset=".46" stop-color="#373967"/>
+      <stop offset=".52" stop-color="#111935"/><stop offset=".72" stop-color="#080c20"/>
+      <stop offset=".95" stop-color="#18213d"/><stop offset="1" stop-color="#050820"/>
+    </linearGradient>
+    <linearGradient id="glass" x2="0" y2="1">
+      <stop stop-color="#304984"/><stop offset=".1" stop-color="#141e42"/>
+      <stop offset="1" stop-color="#06091a"/>
+    </linearGradient>
+    <linearGradient id="floor" x2="0" y2="1">
+      <stop stop-color="#090d1d" stop-opacity="0"/><stop offset="1" stop-color="#090d1d"/>
+    </linearGradient>
+    <radialGradient id="aura">
+      <stop stop-color="#ffffff" stop-opacity=".96"/><stop offset=".14" stop-color="#97e4ff" stop-opacity=".85"/>
+      <stop offset=".55" stop-color="#5d91fe" stop-opacity=".22"/><stop offset="1" stop-color="#396cf7" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="glow" x="-50%" y="-150%" width="200%" height="400%"><feGaussianBlur stdDeviation="5"/></filter>
+    <filter id="haze" x="-60%" y="-220%" width="220%" height="540%"><feGaussianBlur stdDeviation="35"/></filter>
+    <filter id="reflection" x="-50%" y="-100%" width="200%" height="400%"><feGaussianBlur stdDeviation="10 2"/></filter>
+    <path id="wave" d="M-40 214C91 218 104 390 205 246S346 122 411 214S537 350 657 209S833 134 885 253S1008 341 1064 221"/>
+    <g id="stage" stroke="url(#spectrum)" fill="none">
+      <use xlink:href="#wave" stroke-width="4" filter="url(#glow)"/>
+      <use xlink:href="#wave" stroke-width="2"/>
+      <use xlink:href="#wave" transform="translate(0 21) scale(1 .93)" opacity=".9"/>
+      <use xlink:href="#wave" transform="translate(0 42) scale(1 .86)" opacity=".8"/>
+      <use xlink:href="#wave" transform="translate(0 63) scale(1 .79)" opacity=".7"/>
+      <use xlink:href="#wave" transform="translate(0 84) scale(1 .72)" opacity=".6"/>
+      <use xlink:href="#wave" transform="translate(0 105) scale(1 .65)" opacity=".5"/>
+      <use xlink:href="#wave" transform="translate(0 126) scale(1 .58)" opacity=".4"/>
+      <use xlink:href="#wave" transform="translate(0 147) scale(1 .51)" opacity=".3"/>
+      <use xlink:href="#wave" transform="translate(0 168) scale(1 .44)" opacity=".2"/>
+      <use xlink:href="#wave" transform="translate(0 189) scale(1 .37)" opacity=".1"/>
+      <path d="M-10 305 C132 54 183 355 303 271S517 143 697 282S846 280 1034 159" stroke-width="6" filter="url(#glow)"/>
+      <path d="M-10 305 C132 54 183 355 303 271S517 143 697 282S846 280 1034 159" stroke-width="2.5"/>
+    </g>
+    <g id="half">
+      <path fill="#030518" d="M260 297H316V386Q315 395 305 395H274Q260 395 260 380Z"/>
+      <path fill="#191d41" stroke="currentColor" stroke-width="1.5" d="M333 243L276 230Q261 227 259 218Q258 207 269 207Q309 208 311 218L317 233L333 237"/>
+      <path fill="url(#paint)" d="M513 166Q441 166 392 172C357 176 330 226 316 233Q292 236 272 256Q253 271 253 310L261 365Q262 377 300 377L513 380Z"/>
+      <path fill="currentColor" opacity=".21" d="M336 225Q287 263 270 276L262 345L256 316Q248 260 282 247L310 236L322 232Z"/>
+      <path fill="url(#glass)" d="M513 173Q448 173 401 179Q381 180 339 232Q406 226 513 226Z"/>
+      <path fill="currentColor" opacity=".14" d="M394 182Q365 194 339 232L395 227L430 178Z"/>
+      <path fill="none" stroke="currentColor" stroke-width="2.5" d="M512 166Q441 166 392 172C357 176 330 226 316 233Q292 236 272 256Q253 271 253 310"/>
+      <path fill="none" stroke="currentColor" opacity=".6" stroke-width="1.4" d="M513 229Q376 229 316 236M329 236Q366 248 412 294M256 302L289 314Q365 326 513 326"/>
+      <path fill="#050a1b" d="M278 247Q305 266 336 268Q373 272 404 297Q364 295 296 287Q265 281 278 247"/>
+      <path fill="#040719" d="M286 319L342 340L311 351L275 355Z"/>
+      <path fill="none" stroke="currentColor" stroke-width="2" opacity=".8" d="M276 319L285 352L326 354M265 362Q283 370 513 370"/>
+      <path fill="#020517" d="M330 365L368 349Q398 345 513 344V364Z"/>
+      <path fill="none" stroke="#566a95" stroke-width="1.8" d="M513 344Q395 344 368 349L331 365"/>
+      <path fill="none" stroke="currentColor" stroke-width="2" opacity=".45" d="M267 220L302 225M263 307Q281 296 330 299"/>
+      <ellipse cx="303" cy="279" rx="113" ry="59" fill="url(#aura)" opacity=".57"/>
+      <path id="lamp" fill="none" stroke-linecap="round" stroke-width="6" d="M279 261Q286 281 306 282L385 290"/>
+      <use xlink:href="#lamp" stroke="currentColor" stroke-width="12" filter="url(#glow)"/>
+      <use xlink:href="#lamp" stroke="#f4fdff"/>
+      <path fill="none" stroke="#b4f2ff" stroke-width="2.5" d="M291 264L300 274L352 280"/>
+      <ellipse cx="300" cy="280" rx="150" ry="4" fill="url(#aura)" opacity=".9"/>
+      <ellipse cx="303" cy="281" rx="45" ry="20" fill="url(#aura)"/>
+    </g>
+    <g id="car">
+      <use xlink:href="#half" color="#55deff"/>
+      <use xlink:href="#half" color="#f696fe" transform="translate(1024 0) scale(-1 1)"/>
+      <path d="M391 172Q512 160 633 172" stroke="#c7d6ff" stroke-width="2" fill="none"/>
+      <path d="M406 301Q512 308 618 301" fill="none" stroke="#6273a0" stroke-width="1"/>
+    </g>
+  </defs>
+  <rect width="1024" height="500" fill="#080c21"/>
+  <ellipse cx="512" cy="276" rx="582" ry="118" fill="url(#spectrum)" filter="url(#haze)" opacity=".54"/>
+  <use xlink:href="#stage"/>
+  <path d="M0 349H1024V500H0Z" fill="#0b1231"/>
+  <ellipse cx="512" cy="378" rx="585" ry="49" fill="url(#spectrum)" filter="url(#haze)" opacity=".8"/>
+  <use xlink:href="#stage" transform="translate(0 518) scale(1 -.5)" filter="url(#reflection)" opacity=".7"/>
+  <ellipse cx="512" cy="395" rx="276" ry="15" fill="#030719" filter="url(#glow)"/>
+  <use xlink:href="#car" transform="translate(0 616) scale(1 -.56)" filter="url(#reflection)" opacity=".6"/>
+  <rect y="394" width="1024" height="106" fill="url(#floor)"/>
+  <use xlink:href="#car"/>
+  <g id="wordmark" transform="translate(506 0)">
+    <g id="brand" transform="translate(-194 60) scale(1.95)"/>
+    <text x="-113" y="111" fill="#eff6ff" font-size="68" letter-spacing="-3" font-weight="720" font-family="Inter Variable">LightForge</text>
+  </g>
+</svg>

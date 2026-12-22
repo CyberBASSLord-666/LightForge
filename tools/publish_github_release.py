@@ -1000,7 +1000,9 @@ def verify_apk(apk, version):
     build_signing(version, signature)
     run(str(sdk / 'zipalign'), '-c', '-P', '16', '4', str(apk))
     badging = run(str(sdk / 'aapt2'), 'dump', 'badging', str(apk))
-    for marker in ["package: name='com.cyberbasslord.lightforge'", f"versionName='{version['name']}'", f"versionCode='{version['code']}'", "minSdkVersion:'26'", "targetSdkVersion:'35'"]:
+    # Older release archives retain their original target SDK.
+    target_sdk = 36 if version['code'] >= 20500 else 35
+    for marker in ["package: name='com.cyberbasslord.lightforge'", f"versionName='{version['name']}'", f"versionCode='{version['code']}'", "minSdkVersion:'26'", f"targetSdkVersion:'{target_sdk}'"]:
         require(marker in badging, 'Manifest mismatch: ' + marker)
     require('android.permission.INTERNET' not in badging, 'Unexpected Internet permission')
     with zipfile.ZipFile(apk) as archive:

@@ -122,13 +122,14 @@
   function renderRoles(s) {
     const music = s.music, show = s.show, analyzedVocals = music?.vocals, vocals = show?.choreography?.vocalDetail || analyzedVocals, bass = music?.bassAnalysis;
     const legacy = !music || (music.analysisVersion || 1) < 4;
+    const quick = music?.engine?.quality === 'quick';
     duration = Number(music?.duration || show?.audioDuration || s.project?.duration) || 0;
     roleMusic = legacy ? null : music;
     vocalPhrases = legacy ? [] : validSpans(vocals?.phrases);
     vocalNotes = legacy ? [] : validSpans(vocals?.notes);
     sourceSeparated = vocals?.sourceSeparated === true && vocals?.source === 'separated-vocals';
     bassNotes = legacy ? [] : validSpans(music?.bassNotes);
-    $('musicalNow').hidden = legacy || !show;
+    $('musicalNow').hidden = legacy || !show || (quick && !vocalPhrases.length);
     $('musicalRoleTimelines').hidden = legacy || (!vocalPhrases.length && !bassNotes.length);
     $('vocalNoteCount').textContent = legacy ? '—' : String(vocalNotes.length);
     $('vocalNoteSource').textContent = legacy || (music?.analysisVersion || 1) < 5 ? 'Upgrade analysis' : sourceSeparated ? 'Separated voice' : 'Detail unavailable';
@@ -159,6 +160,16 @@
     $('roleArrangementText').textContent = Number.isFinite(vocalCues) && Number.isFinite(bassCues)
       ? `${vocalCues} vocal ${vocalCues === 1 ? 'cue' : 'cues'} · ${bassCues} bass-note ${bassCues === 1 ? 'cue' : 'cues'}. Percussion, melody and energy remain part of the arrangement. Motor gestures use phrase-level arrivals and recovery time.`
       : 'Percussion, melody and the wider arrangement stay involved. Motor gestures follow phrase-level arrivals with time to travel and recover.';
+    if (quick) {
+      $('roleAnalysisBadge').textContent = 'QUICK MIX';
+      $('roleAnalysisStatus').textContent = 'Full mix only. Choose Balanced or Studio and recreate for separate audio layers and pitch estimates.';
+      $('vocalNoteSource').textContent = $('bassConfidence').textContent = 'Skipped';
+      $('vocalNoteCount').textContent = $('bassNoteCount').textContent = '—';
+      if (!vocalPhrases.length) $('vocalConfidence').textContent = 'Skipped';
+      $('vocalMethodText').textContent = 'Quick Mix skips vocal detection. You can add your own voice guides.';
+      $('bassMethodText').textContent = 'Low-frequency attacks are measured in the full mix. Bass notes are not transcribed.';
+      $('roleArrangementText').textContent = 'Beats, energy, musical attacks and your manual cues shape this arrangement.';
+    }
     for (const role of ['vocal', 'bass']) { $(role + 'TimelineSeek').max = duration || 1; $(role + 'TimelineSeek').value = clamp(audio.currentTime || 0, 0, duration); }
     drawTimelines(); startTick();
   }
@@ -183,6 +194,9 @@
     $('insightMoments').textContent = grouped.size;
     const refined = (music.analysisVersion || 1) >= 5;
     $('musicInsightText').textContent = show.stats.silent ? 'This track is silent. Automatic lights and movements stay off.' : !refined ? 'Re-analyze this track to add separated voice detail. Your custom lighting cues and voice guides are preserved.' : s.settings.dance === 'off' ? 'Voice phrasing, bass notes and neural beats shape the lights. Percussion adds detail; quiet passages have room to breathe.' : 'The music shapes both light accents and larger gestures. Movements prepare ahead of musical arrivals, with travel time, recovery and command limits accounted for.';
+    if (music.engine?.quality === 'quick' && !show.stats.silent) {
+      $('musicInsightText').textContent = 'Quick Mix follows the beat, changing energy and attacks across the full song.';
+    }
     $('reanalyzeMusic').classList.toggle('upgrade-available', !refined);
     $('reanalyzeMusic').textContent = refined ? 'Re-analyze music' : 'Analyze voice detail';
     renderRoles(s);
