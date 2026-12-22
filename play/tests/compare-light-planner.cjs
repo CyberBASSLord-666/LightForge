@@ -37,7 +37,7 @@ function load(code){
  return scope.ShowEngine;
 }
 const before=load(source),after=load(current);
-const totals=()=>({shows:0,validated:0,targets:0,paired:0,sharedBeats:0,splitBeats:0,leftAttacks:0,shortestLeftMs:null});
+const totals=()=>({shows:0,validated:0,targets:0,paired:0,sharedBeats:0,splitBeats:0,leftAttacks:0,shortestLeftMs:null,frontBusy:0,frontShortRest:0,frontClear:0});
 const report={ref,referenceSHA256:hash(source),candidateSHA256:hash(current),fixtures:fixtures.length,
  before:totals(),after:totals(),retainedLeftAttacks:0,changedLeftDurations:0};
 function measure(api,music,options,stats){
@@ -53,6 +53,17 @@ function measure(api,music,options,stats){
    if(cue.a>0)assert.equal(show.frames[(cue.a-1)*200],0);
    const ms=(cue.b-cue.a)*show.stepMs;
    holds.set(cue.a,ms);
+   // Count only the preceding 100 ms. A high command is a proxy, not
+   // measured light output. Ramps may persist after a release command.
+   let gap=0;
+   for(let f=cue.a-1;f>=0&&gap<100;f--){
+     const p=f*show.channels;
+     if(show.frames.subarray(p,p+12).some(value=>value>127))break;
+     gap+=show.stepMs;
+   }
+   if(gap===0)stats.frontBusy++;
+   else if(gap<100)stats.frontShortRest++;
+   else stats.frontClear++;
    stats.shortestLeftMs=Math.min(stats.shortestLeftMs??Infinity,ms);
   }
   if(!Number.isFinite(cue.rhythmAnchorTime))continue;

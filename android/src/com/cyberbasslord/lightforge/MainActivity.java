@@ -1283,11 +1283,18 @@ public final class MainActivity extends Activity {
         byte[] head=new byte[32];long frames;int step,offset;
         try(RandomAccessFile r=new RandomAccessFile(sequence,"r")) {
             r.readFully(head);offset=AudioImporter.u16(head,4);frames=AudioImporter.u32(head,14);step=head[18]&255;
-            if(head[0]!='P'||head[1]!='S'||head[2]!='E'||head[3]!='Q'||head[6]!=0||head[7]!=2||head[20]!=0||offset<32||AudioImporter.u32(head,10)!=200||(step!=15&&step!=20)||frames<1)
+            // LightForge writes a fixed 32-byte v2.0 header and dense, uncompressed frames.
+            if(head[0]!='P'||head[1]!='S'||head[2]!='E'||head[3]!='Q'||head[6]!=0||head[7]!=2
+                    ||offset<head.length||AudioImporter.u16(head,8)!=head.length||AudioImporter.u32(head,10)!=200
+                    ||(step!=15&&step!=20)||frames<1||head[19]!=0||head[20]!=0||head[21]!=0||head[22]!=0||head[23]!=0)
                 throw new IOException("The generated FSEQ header is invalid.");
             if(sequence.length()!=offset+frames*200 || frames*step>14_400_000L)throw new IOException("The generated sequence has an invalid length.");
-            byte[] wav=new byte[44];try(RandomAccessFile w=new RandomAccessFile(audio,"r")){w.readFully(wav);}
-            if(AudioImporter.u32(wav,24)!=44100||AudioImporter.u16(wav,22)!=2||AudioImporter.u16(wav,34)!=16||AudioImporter.u16(wav,20)!=1)throw new IOException("The soundtrack must be 44.1 kHz stereo PCM WAV.");
+            byte[] wav=new byte[44];
+            try(RandomAccessFile w=new RandomAccessFile(audio,"r")){
+                w.readFully(wav);
+                if(!ProjectStore.canonicalPcmHeader(wav,w.length(),44100,2))
+                    throw new IOException("The soundtrack must be a complete 44.1 kHz stereo PCM WAV.");
+            }
             long samples=AudioImporter.u32(wav,40)/4;long expected=(samples*1000+44100L*step-1)/(44100L*step);
             if(frames!=expected)throw new IOException("The sequence and soundtrack durations do not match.");
             // Mirror the public closure semantics: short Open/Close requests

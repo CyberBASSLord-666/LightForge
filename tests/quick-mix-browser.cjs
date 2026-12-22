@@ -109,6 +109,15 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       return {hit:music.engine.stages.rhythm.restored,valid:!needAnalysis,stems:music.stemRouting.stems.length,digest:compiled?.sha256};
     });
     assert.deepEqual(restored,{hit:true,valid:true,stems:0,digest:proof.digest});
+    // Compare the restored project through the production worker. A new
+    // analysis pass or a model download here would break offline editing.
+    await page.locator('#bestTake').click();
+    await page.waitForFunction(()=>document.querySelectorAll('#bestScores li').length===4&&!LightForgeApp.state.busy);
+    const scores=page.locator('#bestScores');
+    assert.equal(await scores.locator('.lf-winner').count(),1);
+    assert.match(await scores.textContent(),/strong attacks within one frame/);
+    assert.match(await scores.textContent(),/Flash spacing/);
+    assert.equal(await page.evaluate(()=>LightForgeApp.state.show.validation.valid),true);
     assert.equal(models.size,0);
     assert.deepEqual(errors,[]);
     console.log('Quick Mix browser test passed',proof);

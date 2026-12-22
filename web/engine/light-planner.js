@@ -232,6 +232,14 @@
     const primary=['outer','inner','combined'].find(lens=>enabled('left-'+lens)||enabled('right-'+lens));
     const onPrimary=id=>id==='left-'+primary||id==='right-'+primary;
     const accents=s.mainBeamAccents&&!m.silent&&primary?mainAccents(m,s,ctx,sceneAt):[];
+    // A mid-band pickup normally has two copies. Offer the rear pair first
+    // so we can prove the pickup survives before yielding the front copy.
+    // Manual edits and lamp corrections run later and can invalidate that proof.
+    const midRoute=['left-inner','right-inner','left-tail','right-tail'];
+    const rearFirst=['left-tail','right-tail','left-inner','right-inner'];
+    const contrastLamps=midRoute.concat('left-outer','right-outer');
+    const frontContrast=accents.length>0&&primary==='outer'&&!s.vehicleTimingCalibration?.enabled&&
+      contrastLamps.every(enabled)&&!s.manualCues?.some(c=>contrastLamps.includes(c.outputId));
     const measuredBeats=new Map();
     for(const accent of accents)if(accent.beat!==null)measuredBeats.set(accent.beat,accent.time);
     const accentedSections=new Set(accents.map(a=>ctx.sectionAt(a.time).index));
@@ -565,7 +573,8 @@
       }
       for(const {o,scene}of selectedOnsets.sort((a,b)=>a.o.time-b.o.time)){
         const left=hash(Math.floor((o.time-ctx.sectionAt(o.time).start)*2),scene.seed)%2===0;
-        const route=o.band==='bass'?['left-outer','right-outer','brakes']:o.band==='mid'?['left-inner','right-inner','left-tail','right-tail']:(left?AMBER_L:AMBER_R);
+        const mid=frontContrast&&!scene.locked&&leadBeams(o.time)?rearFirst:midRoute;
+        const route=o.band==='bass'?['left-outer','right-outer','brakes']:o.band==='mid'?mid:(left?AMBER_L:AMBER_R);
         flash(route,o.time,.1+scene.intensity*.05,24+o.strength*10,'detected '+o.band+' attack',o.strength);
       }
       // Reserve whole-car accents for selected structural moments. Rank first,
@@ -663,6 +672,30 @@
       for(let f=a;f<b;f++)if(!ctx.active((f+.5)*step-shift))return;
       return pair.map(c=>{const cue={...c,end:b*step,releaseStart:b*step};return {cue,slot:placement(cue)};});
     }
+    // Use the actual export clock. Only a confirmed, higher-priority main
+    // pair can claim the final 100 ms, and only from a redundant decoration.
+    // Never carve a hole in an accepted span, fade, vocal or structural cue.
+    function redundantPickup(staged){
+      if(!frontContrast||staged.length!==2)return false;
+      const {cue,slot:{a,b}}=staged[0];
+      if(cue.kind!=='detected mid attack'||cue.id!=='left-inner'||staged[1].cue.id!=='right-inner'||
+         show.sections[cue.sectionIndex]?.locked)return false;
+      for(const entry of staged){
+        const c=entry.cue;
+        if(c.manual||c.role||c.fade||c.release||c.semanticTargetAttack||c.semanticRhythmAttack||
+           c.semanticTier&&!['micro','secondary','primary'].includes(c.semanticTier))return false;
+      }
+      let attack;
+      for(const side of ['left','right']){
+        const rear=lanes.get(side+'-tail'),copy=rear[lower(rear,a,'a')];
+        if(copy?.kind!==cue.kind||copy.start!==cue.start||copy.a!==a||copy.b!==b)return false;
+        const front=lanes.get(side+'-outer'),hit=front[lower(front,a+1,'a')];
+        if(!hit?.mainAccent||hit.sectionIndex!==cue.sectionIndex||hit.priority<=cue.priority||
+           (hit.a-b)*s.stepMs>=100||attack!==undefined&&hit.a!==attack)return false;
+        attack=hit.a;
+      }
+      return true;
+    }
     const bilateralGroups=new Map();
     for(const cue of scheduledCandidates)if(cue.bilateralGroup){const pair=bilateralGroups.get(cue.bilateralGroup)||[];pair.push(cue);bilateralGroups.set(cue.bilateralGroup,pair);}
     const scheduledPairs=new Set();let rejected=0;
@@ -677,6 +710,11 @@
         rejected+=pair.length;
         if(cue.bilateralGroup){if(incomplete)symmetry.filteredPairs++;else symmetry.collisionSuppressedPairs++;}
         if(failed?.slot.reason==='collision')for(const entry of staged){const group=groupBySerial.get(entry.cue.serial);if(group)group.collided++;}
+        continue;
+      }
+      if(redundantPickup(staged)){
+        symmetry.filteredPairs++;
+        symmetry.contrastSuppressedPairs=(symmetry.contrastSuppressedPairs||0)+1;
         continue;
       }
       for(const entry of staged)accept(entry.cue,entry.slot);

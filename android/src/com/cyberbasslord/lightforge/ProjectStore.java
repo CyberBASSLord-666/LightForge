@@ -221,7 +221,7 @@ final class ProjectStore {
         } catch (IOException invalid) { return false; }
     }
 
-    private static boolean canonicalPcmHeader(byte[] h, long length, int rate, int channels) {
+    static boolean canonicalPcmHeader(byte[] h, long length, int rate, int channels) {
         int align = channels * 2;
         long data = AudioImporter.u32(h, 40);
         return "RIFF".equals(new String(h, 0, 4, StandardCharsets.US_ASCII))

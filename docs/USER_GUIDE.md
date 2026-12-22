@@ -130,6 +130,10 @@ physical response of each lamp.
 
 After the first show is ready, tap **Find best take**. LightForge uses the saved song analysis to compare the current arrangement with up to three alternatives. It checks the finished frames for timing, contrast, pacing and musical coverage. A take that loses protected cues or changes a manual track cannot win. **How the takes compared** explains the choice. Scores are a listening aid. You decide which sounds and looks right.
 
+**Tight beat accents** adds short responses at existing rhythmic cues. **Build and release** reduces detail before a rise and gives strong moments more room. When energy stays even, look for **Peak accents** instead. **Call and response** alternates pairs of lights. With enough vocal or bass evidence, this option follows those parts and its name changes to match.
+
+The scorecard estimates timing from the original song analysis and the final exterior commands. The attack percentage counts strong musical events with a new light start within one frame. Multiple lamps at the same time count once. Flash spacing gives more credit to on and off intervals up to 100 ms on on/off lights. The returning motifs score measures how closely a repeated section follows the first one, allowing left and right to swap. A measure without enough evidence stays hidden. These numbers cannot measure the response of your car.
+
 With **Main beams on strong hits** enabled, the comparison also protects the
 headlight hits already present on each side. Use **A** and **B** to compare at
 the same playback position. Undo restores the previous arrangement. If the

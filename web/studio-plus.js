@@ -31,6 +31,18 @@
    const beamScore=take.metrics?.mainBeams;
    const beams=Number.isFinite(beamScore)?' · '+Math.round(beamScore)+'% of planned headlight hits':'';
    row.textContent=take.name+' · '+text+beams;
+   if(take.eligible&&take.metrics){
+    const {alignment,spacing,phrasing}=take.metrics;
+    const details=[];
+    if(Number.isFinite(alignment))details.push(Math.round(alignment)+'% of strong attacks within one frame');
+    if(Number.isFinite(spacing))details.push('Flash spacing '+Math.round(spacing)+'/100');
+    if(Number.isFinite(phrasing))details.push('Returning motifs '+Math.round(phrasing)+'/100');
+    if(details.length){
+     const note=document.createElement('small');
+     note.textContent=details.join(' · ');
+     row.append(document.createElement('br'),note);
+    }
+   }
    if(report.winner===i)row.className='lf-winner';
    $('bestScores').append(row);
   }
