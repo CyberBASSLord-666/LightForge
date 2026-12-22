@@ -91,6 +91,7 @@ def digest(p):
 
 REGRESSION_EXTRA_INPUTS=(
     'docs/EXPERIMENTAL_HOST_QUALIFICATION.md',
+    'docs/privacy.html',
     'tools/inference_replay_policy.json',
 )
 

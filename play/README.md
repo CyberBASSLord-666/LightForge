@@ -29,7 +29,7 @@ python3 -m unittest discover -s store/tests
 python3 -m unittest discover -s play/tests
 ```
 
-The comparison requires the baseline Git commit and the six QA snapshots in a full checkout. See the [frame comparison](tests/lighting-comparison.md) and [audio evaluation plan](ANALYZERS.md). Browser tests cannot qualify native processing, WebView memory pressure, Play delivery or physical lamp delays.
+The comparison requires the baseline Git commit and the six QA snapshots in a full checkout. See the [frame comparison](tests/lighting-comparison.md), [controlled timing tests](tests/rhythm-results.md) and [audio evaluation plan](ANALYZERS.md). Browser tests cannot qualify native processing, WebView memory pressure, Play delivery or physical lamp delays.
 
 ## Before any rollout
 
