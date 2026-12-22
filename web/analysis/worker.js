@@ -699,11 +699,16 @@ self.onmessage=async e=>{
   let copiedUntil=0;
   for(let k=0;k<starts.length;k++){
    const first=starts[k],length=Math.min(chunk,n+border-first),lo=Math.max(0,first),hi=Math.min(n,first+length);let peak=0;for(let i=lo;i<hi;i++)peak=Math.max(peak,data.rms[i]);
-   if(peak<=1e-7){copiedUntil=Math.max(copiedUntil,Math.min(n,first+length-border));report(.24+.15*(k+1)/starts.length,'Recognizing a quiet passage','Keeping complete silence clear of invented beats');continue;}
+   // The last window shifts back to fill its context. In Quick Mix, split
+   // that extra overlap where the two windows have equal edge distance.
+   // Ordinary strides still meet at the border. Silence owns the same span.
+   const nominalEnd=Math.min(n,first+length-border);
+   const end=quick&&k+1<starts.length?Math.min(nominalEnd,Math.floor((first+length+starts[k+1])/2)):nominalEnd;
+   if(peak<=1e-7){copiedUntil=Math.max(copiedUntil,end);report(.24+.15*(k+1)/starts.length,'Recognizing a quiet passage','Keeping complete silence clear of invented beats');continue;}
    if(!session){session=await telemetry.measureAsync('performance.model_initialization',()=>ort.InferenceSession.create(new URL('models/'+selected.file,self.location.href).href,sessionOptions),{scope:'rhythm-transformer-session'});melSession=await telemetry.measureAsync('performance.model_initialization',()=>ort.InferenceSession.create(new URL('models/'+models.frontend.file,self.location.href).href,sessionOptions),{scope:'rhythm-mel-session'});}
    const features=new Float32Array(length*128),mel=await melForFrames(reader,melSession,lo,hi-lo,config,telemetry);telemetry.allocation?.(features.byteLength,1);features.set(mel,(lo-first)*128);telemetry.copy?.(mel.byteLength,1);
    const input=new ort.Tensor('float32',features,[1,length,128]);let out;
-   try{out=await telemetry.measureAsync('performance.model_inference',()=>session.run({spectrogram:input}),{scope:'rhythm-transformer-session-run'});telemetry.measure('performance.postprocessing',()=>{const beats=out.beat.data,down=out.downbeat.data;const begin=Math.max(copiedUntil,0,first+border),end=Math.min(n,first+length-border);for(let i=begin;i<end;i++){const b=sigmoid(beats[i-first]),d=sigmoid(down[i-first]);data.beat[i]=Math.max(0,b-d);data.down[i]=d;}copiedUntil=Math.max(copiedUntil,end);},{scope:'rhythm-probability-stitch'});}finally{if(out)dispose(out);input.dispose();}
+   try{out=await telemetry.measureAsync('performance.model_inference',()=>session.run({spectrogram:input}),{scope:'rhythm-transformer-session-run'});telemetry.measure('performance.postprocessing',()=>{const beats=out.beat.data,down=out.downbeat.data;const begin=Math.max(copiedUntil,0,first+border);for(let i=begin;i<end;i++){const b=sigmoid(beats[i-first]),d=sigmoid(down[i-first]);data.beat[i]=Math.max(0,b-d);data.down[i]=d;}copiedUntil=Math.max(copiedUntil,end);},{scope:'rhythm-probability-stitch'});}finally{if(out)dispose(out);input.dispose();}
    report(.24+.15*(k+1)/starts.length,'Understanding beats and bar accents',`${Math.min(reader.duration,copiedUntil*.02).toFixed(0)} / ${reader.duration.toFixed(0)} seconds • ${quick?'Quick Mix':quality==='precision'?'Precision':'Balanced'}`);
   }
   if(copiedUntil!==n)throw new Error('The music analysis did not cover the full track. Please try again.');

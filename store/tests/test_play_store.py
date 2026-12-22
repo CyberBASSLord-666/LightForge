@@ -97,6 +97,22 @@ class StoreTests(unittest.TestCase):
                 if os.name == "posix":
                     self.assertEqual(target.stat().st_mode & 0o777, 0o600)
             self.assertEqual(list(target.parent.iterdir()), [target])
+            existing = target.read_bytes()
+            result = subprocess.run([sys.executable, str(script), "--quick-only"],
+                                    env={**os.environ, "LIGHTFORGE_SUPPORT_EMAIL": alias},
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn(alias, result.stdout + result.stderr)
+            self.assertEqual(target.read_bytes(), existing)
+            quick = target.with_name("listing-quick-only.json")
+            slim = json.loads(quick.read_text(encoding="utf-8"))
+            self.assertEqual(slim["contactEmail"], alias)
+            self.assertIn("Quick Mix", slim["fullDescription"])
+            self.assertIn("flashing lights", slim["fullDescription"])
+            self.assertNotRegex(slim["fullDescription"], r"Studio|Balanced|isolated|separated|stem separation")
+            self.assertIn("no affiliation", slim["fullDescription"])
+            if os.name == "posix":
+                self.assertEqual(quick.stat().st_mode & 0o777, 0o600)
 
 
 if __name__ == "__main__":

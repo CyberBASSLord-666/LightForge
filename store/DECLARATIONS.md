@@ -2,12 +2,18 @@
 
 Use the final Play-distributed build of `com.cyberbasslord.lightforge` to verify these draft answers. This file records no submission, approval or rating. Recheck every active build, including test tracks, before signing the forms.
 
+## Quick Mix edition
+
+For a distribution that contains only the Quick Mix build, use the [dedicated listing](en-US/full-description-quick-only.txt). The two Beat This! graphs support beat timing. The editor estimates percussion and sections from the mix. The app has no automatic vocal transcription, isolated listening tracks or audio uploads in this edition. In the walkthrough, the only analysis mode is already selected. Keep the app open until the show appears.
+
+The Quick Mix manifest retains only the video rendering service. Its foreground work is a user-initiated local transcode of a preview and soundtrack to a video. Record the video export, notification and cancellation flow. Delaying or interrupting it postpones or restarts that export. Existing projects remain on the phone. Do not claim background song processing for this edition. The combined service answers below apply to the full edition. Review all active release tracks when completing the Play forms.
+
 ## Store settings and app content
 
 | Console item | Proposed answer and check before submission |
 | --- | --- |
 | Listing | English (United States). Android phone app. Music & Audio is the suggested category because making a show from a song is the primary workflow. This is a phone editor. It does not run on the car’s display. |
-| Distribution | Proposed free, ad-free, noncommercial release. Confirm the intended business model and territories against the [rights review](RIGHTS.md). The North American vehicle profile is a compatibility limit, separate from distribution territory. |
+| Distribution | Pricing is undecided. Confirm the release edition, business model and territories against the [rights review](RIGHTS.md). The North American vehicle profile is a compatibility limit, separate from distribution territory. |
 | Contact | Enter a working, monitored public support email. Check delivery and outgoing sender identity before publication. The private [listing generator](README.md#public-contact) keeps the address out of the public repository. |
 | Sign-in details / App access | All functionality is available without credentials, payment, membership, pairing or a location check. The reviewer can use the demo or a local song. A compatible parked car and USB drive are needed only to perform an exported show. |
 | Ads / Advertising ID | No advertising or Advertising ID use in this build. Check the final manifest for `AD_ID` and verify every SDK after bundling. |

@@ -2,6 +2,7 @@
 """Assemble a private local copy of store text. No Play or mail API calls."""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -19,7 +20,7 @@ FIELDS = {
 }
 
 
-def listing(root: Path, support_email: str) -> dict[str, str]:
+def listing(root: Path, support_email: str, *, quick_only: bool = False) -> dict[str, str]:
     """Accept a simple ASCII mailbox including a Gmail plus tag. Never echo it."""
     if len(support_email) > 254 or not re.fullmatch(
         r"[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@"
@@ -29,6 +30,8 @@ def listing(root: Path, support_email: str) -> dict[str, str]:
         raise ValueError("Set LIGHTFORGE_SUPPORT_EMAIL to the public support mailbox.")
     result = {"language": "en-US", "contactEmail": support_email}
     for field, (name, limit) in FIELDS.items():
+        if quick_only and field == "fullDescription":
+            name = "full-description-quick-only.txt"
         value = (root / "store" / "en-US" / name).read_text(encoding="utf-8").strip()
         if not value or len(value.encode("utf-16-le")) // 2 > limit:
             raise ValueError(f"Invalid text length for {name}.")
@@ -38,9 +41,10 @@ def listing(root: Path, support_email: str) -> dict[str, str]:
     return result
 
 
-def write_listing(root: Path, support_email: str) -> None:
-    data = listing(root, support_email)
-    output = root / DESTINATION
+def write_listing(root: Path, support_email: str, *, quick_only: bool = False) -> Path:
+    data = listing(root, support_email, quick_only=quick_only)
+    filename = DESTINATION.with_name("listing-quick-only.json") if quick_only else DESTINATION
+    output = root / filename
     for folder in (root / "build", output.parent.parent, output.parent):
         if folder.is_symlink():
             raise ValueError("Private output directories must not be symlinks.")
@@ -56,11 +60,15 @@ def write_listing(root: Path, support_email: str) -> None:
             temp_path.replace(output)
         finally:
             temp_path.unlink(missing_ok=True)
+    return filename
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--quick-only", action="store_true", help="Use Quick Mix-only listing copy.")
+    args = parser.parse_args()
     try:
-        write_listing(ROOT, os.environ.get("LIGHTFORGE_SUPPORT_EMAIL", ""))
+        location = write_listing(ROOT, os.environ.get("LIGHTFORGE_SUPPORT_EMAIL", ""), quick_only=args.quick_only)
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
-    print(f"Private listing saved to {DESTINATION}. No network request was made.")
+    print(f"Private listing saved to {location}. No network request was made.")

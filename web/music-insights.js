@@ -3,6 +3,7 @@
   'use strict';
   const app = window.LightForgeApp, $ = id => document.getElementById(id);
   if (!app) return;
+  const quickOnly = globalThis.LightForgeQuickOnly === true;
   const audio = $('audio'), clamp = (x, a, b) => Math.max(a, Math.min(b, x));
   let shown = null, roleMusic = null, roleFrame = 0, lastTick = 0, nowVisible = false, lanesVisible = false;
   let vocalPhrases = [], vocalNotes = [], bassNotes = [], duration = 0, sourceSeparated = false;
@@ -162,13 +163,19 @@
       : 'Percussion, melody and the wider arrangement stay involved. Motor gestures follow phrase-level arrivals with time to travel and recover.';
     if (quick) {
       $('roleAnalysisBadge').textContent = 'QUICK MIX';
-      $('roleAnalysisStatus').textContent = 'Full mix only. Choose Balanced or Studio and recreate for separate audio layers and pitch estimates.';
+      $('roleAnalysisStatus').textContent = quickOnly ? 'Full song only. Quick Mix skips voice separation and automatic note detection.' : 'Full mix only. Choose Balanced or Studio and recreate for separate audio layers and pitch estimates.';
       $('vocalNoteSource').textContent = $('bassConfidence').textContent = 'Skipped';
       $('vocalNoteCount').textContent = $('bassNoteCount').textContent = '—';
       if (!vocalPhrases.length) $('vocalConfidence').textContent = 'Skipped';
       $('vocalMethodText').textContent = 'Quick Mix skips vocal detection. You can add your own voice guides.';
       $('bassMethodText').textContent = 'Low-frequency attacks are measured in the full mix. Bass notes are not transcribed.';
       $('roleArrangementText').textContent = 'Beats, energy, musical attacks and your manual cues shape this arrangement.';
+    }
+    if (quickOnly && !quick) {
+      $('roleAnalysisStatus').textContent = 'These details come from your saved project. Re-analyzing with Quick Mix replaces them.';
+      if (legacy) {
+        $('vocalNoteSource').textContent = $('vocalConfidence').textContent = $('bassConfidence').textContent = 'Unavailable';
+      }
     }
     for (const role of ['vocal', 'bass']) { $(role + 'TimelineSeek').max = duration || 1; $(role + 'TimelineSeek').value = clamp(audio.currentTime || 0, 0, duration); }
     drawTimelines(); startTick();
@@ -197,8 +204,11 @@
     if (music.engine?.quality === 'quick' && !show.stats.silent) {
       $('musicInsightText').textContent = 'Quick Mix follows the beat, changing energy and attacks across the full song.';
     }
-    $('reanalyzeMusic').classList.toggle('upgrade-available', !refined);
-    $('reanalyzeMusic').textContent = refined ? 'Re-analyze music' : 'Analyze voice detail';
+    if (quickOnly && music.engine?.quality !== 'quick' && !show.stats.silent) {
+      $('musicInsightText').textContent = 'Saved analysis. Export a backup to keep this version before switching to Quick Mix.';
+    }
+    $('reanalyzeMusic').classList.toggle('upgrade-available', !quickOnly && !refined);
+    $('reanalyzeMusic').textContent = quickOnly ? 'Re-analyze with Quick Mix' : refined ? 'Re-analyze music' : 'Analyze voice detail';
     renderRoles(s);
     $('nextVocalPhrase').disabled = busy || !vocalPhrases.length;
     $('nextBassNote').disabled = busy || !bassNotes.length;
@@ -218,7 +228,10 @@
     }
   }
   $('recomposeShow').onclick = async () => { if (window.StudioTools) return window.StudioTools.newVariation(); try { const seed = new Uint32Array(1); crypto.getRandomValues(seed); await app.commitChannelSettings({ seed: seed[0] }); app.toast('New musical variation ready. Your custom cues stay in place.'); } catch (e) { app.toast(e.message, true); } };
-  $('reanalyzeMusic').onclick = async () => { if (app.state.busy || app.state.composing || app.state.loadingProject || app.state.auditionLoading) return; try { app.state.needAnalysis = true; app.state.analysisExecutionMode = 'fresh'; await app.generate(); } catch (e) { app.toast(e.message, true); } };
+  $('reanalyzeMusic').onclick = async () => { if (app.state.busy || app.state.composing || app.state.loadingProject || app.state.auditionLoading) return; try {
+    if (quickOnly) await app.generate({freshQuick:true});
+    else { app.state.needAnalysis = true; app.state.analysisExecutionMode = 'fresh'; await app.generate(); }
+  } catch (e) { app.toast(e.message, true); } };
   document.addEventListener('lightforge:changed', refresh);
   window.MusicInsights = { refresh, roleStateAt };
   refresh();

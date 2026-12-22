@@ -2,6 +2,7 @@
 (() => {
   'use strict';
   const app = window.LightForgeApp;
+  const quickOnly = globalThis.LightForgeQuickOnly === true;
   if (!app) return;
   const $ = id => document.getElementById(id), audio = $('audio');
   const clone = value => JSON.parse(JSON.stringify(value));
@@ -134,7 +135,16 @@
   });
   $('anchorDownbeat').onclick = () => commit({ downbeatAnchor: audio.currentTime || 0 }, 'Bar start aligned to the nearest musical beat.');
   $('resetRhythm').onclick = () => commit({ tempoScale: 1, meterOverride: null, downbeatAnchor: null }, 'Detected rhythm restored.');
-  $('analysisQuality').onchange = () => commit({ analysisQuality: $('analysisQuality').value }, app.state.music ? 'Recreate to apply the new analysis mode.' : null);
+  if (quickOnly) {
+    for (const id of ['vocalFocus','bassFocus']) {
+      const slider = $(id);
+      slider.hidden = true;
+      document.querySelector('label[for="'+id+'"]').hidden = true;
+      slider.nextElementSibling.hidden = true;
+      $(id+'Help').hidden = true;
+    }
+  }
+  $('analysisQuality').onchange = () => quickOnly ? undefined : commit({ analysisQuality: $('analysisQuality').value }, app.state.music ? 'Recreate to apply the new analysis mode.' : null);
   $('movementDensity').oninput = () => {
     const value = Number($('movementDensity').value);
     $('movementDensityValue').textContent = `${Math.round(value * 100)}%`;
@@ -205,7 +215,7 @@
     if (!ready() || !range.valid) return;
     const guides = overlayVoiceRegion(app.state.settings.vocalRegions || [], range.start, range.end, kind);
     if (guides.length > 1000) { app.toast('This project has reached 1,000 voice guides. Restore or combine a nearby passage first.', true); return; }
-    await commit({ vocalRegions: guides }, kind === 'voice' ? 'Voice phrasing added to this passage. Measured notes are preserved.' : kind === 'instrumental' ? 'Voice accents removed from this passage. Other musical layers stay involved.' : 'This passage follows the original voice analysis again.');
+    await commit({ vocalRegions: guides }, kind === 'voice' ? (quickOnly ? 'Voice guide added to this passage.' : 'Voice phrasing added to this passage. Measured notes are preserved.') : kind === 'instrumental' ? 'Voice accents removed from this passage. Other musical layers stay involved.' : 'This passage follows the original voice analysis again.');
   }
   for (const id of ['voiceRangeStart', 'voiceRangeEnd']) $(id).oninput = renderVoiceRange;
   $('voiceStartAtPlayhead').onclick = () => { $('voiceRangeStart').value = (audio.currentTime || 0).toFixed(2); renderVoiceRange(); };
@@ -220,7 +230,7 @@
   function renderVoiceGuides() {
     const entries = app.state.settings.vocalRegions || [], blocked = !ready(), pages = Math.max(1, Math.ceil(entries.length / 6));
     vocalRegionPage = Math.min(vocalRegionPage, pages - 1);
-    $('voiceCorrectionCount').textContent = entries.length ? `${entries.length} ${entries.length === 1 ? 'guide' : 'guides'}` : 'Auto';
+    $('voiceCorrectionCount').textContent = entries.length ? `${entries.length} ${entries.length === 1 ? 'guide' : 'guides'}` : quickOnly ? 'No guides' : 'Auto';
     $('voiceRegionPagination').hidden = pages < 2;
     $('previousVoiceRegionPage').disabled = blocked || vocalRegionPage === 0;
     $('nextVoiceRegionPage').disabled = blocked || vocalRegionPage >= pages - 1;
@@ -360,7 +370,11 @@
   });
   function renderAudition() {
     const state = app.state, mode = state.audition || 'mix', available = state.auditionAvailable === true;
-    $('auditionControls').hidden = !state.project;
+    $('auditionControls').hidden = quickOnly || !state.project;
+    if (quickOnly) {
+      $('auditionStatus').textContent = 'Quick Mix plays the full song.';
+      return;
+    }
     for (const button of document.querySelectorAll('[data-audition]')) {
       const selected = button.dataset.audition === mode;
       button.classList.toggle('selected', selected); button.setAttribute('aria-pressed', String(selected));
@@ -444,9 +458,12 @@
     const confidence = Number(state.music?.meterConfidence);
     $('rhythmConfidence').textContent = `${Number(corrected.bpm || state.music?.bpm || 0).toFixed(1)} BPM · ${corrected.meter || state.music?.meter || 4} beats per bar. ${Number.isFinite(confidence) ? `Meter estimate: ${confidence >= .75 ? 'strong' : confidence >= .45 ? 'moderate' : 'uncertain'}. ` : ''}Listen for the bar’s first beat; automatic grouping can need correction.`;
     $('downbeatAnchorStatus').textContent = settings.downbeatAnchor != null ? `Your bar anchor: ${stamp(settings.downbeatAnchor)}${Number.isFinite(correction.snappedAnchor) ? ` · snapped to beat ${stamp(correction.snappedAnchor)}` : ''}.` : 'Pause on the first beat of any bar to align the arrangement.';
-    $('analysisQuality').value = settings.analysisQuality || 'precision'; $('analysisQuality').disabled = !state.project || unavailable();
-    const quick = settings.analysisQuality === 'quick';
-    $('analysisQualityNote').textContent = quick
+    $('analysisQuality').value = quickOnly ? 'quick' : settings.analysisQuality || 'precision';
+    $('analysisQuality').disabled = quickOnly || !state.project || unavailable();
+    const quick = quickOnly || settings.analysisQuality === 'quick';
+    $('analysisQualityNote').textContent = quickOnly && state.music && state.music.engine?.quality !== 'quick'
+      ? 'New analysis uses Quick Mix and replaces the saved analysis. Export a backup first to keep both.'
+      : quick
       ? 'Keep LightForge open. Uses beats, attacks and energy from the full mix. Skips separation and vocal, bass and lead notes.'
       : state.music && state.needAnalysis
       ? 'Recreate to apply the new analysis settings. Your edits stay saved.'
@@ -467,7 +484,9 @@
     $('resetMusicalFocus').disabled = !state.project || unavailable() || noFocus;
     $('analyzeMusicalFocus').hidden = quick || !legacyRoles;
     $('analyzeMusicalFocus').disabled = !state.project || unavailable();
-    $('musicalFocusStatus').textContent = quick
+    $('musicalFocusStatus').textContent = quickOnly
+      ? 'Add your own voice and bass accents under Edit musical cues.'
+      : quick
       ? 'Quick Mix uses rhythm and dynamics. Switch to Balanced or Studio to apply vocal and bass focus.'
       : legacyRoles
       ? 'Upgrade this track’s analysis to separate the voice and inspect finer phrasing. Your custom cues and voice guides are preserved.'

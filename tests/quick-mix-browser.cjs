@@ -10,7 +10,13 @@ const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
 const {chromium} = require('playwright');
 
-const web = path.resolve(__dirname, '../web');
+// --quick-only runs against the actual filtered Play staging directory.
+// A second argument can point at the assets extracted from the verified splits.
+const quickOnly = process.argv[2]==='--quick-only';
+if (process.argv.length>2&&!quickOnly || process.argv.length>4) throw Error('Usage: node tests/quick-mix-browser.cjs [--quick-only [assets]]');
+const web = quickOnly
+  ? path.resolve(process.argv[3]||path.join(__dirname,'../play/build/staged-quick-only/assets'))
+  : path.resolve(__dirname, '../web');
 const headers = {'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'};
 const mime = {'.js':'text/javascript','.mjs':'text/javascript','.html':'text/html','.css':'text/css','.json':'application/json','.wasm':'application/wasm','.wav':'audio/wav','.glb':'model/gltf-binary','.svg':'image/svg+xml','.png':'image/png'};
 
@@ -27,7 +33,10 @@ async function main() {
     if (!allowLocalRequest(req,res)) return;
     const file=path.resolve(web,'.'+req.url.split('?')[0]);
     const stat=file.startsWith(web+path.sep)&&fs.statSync(file,{throwIfNoEntry:false});
-    if (!stat||!stat.isFile()) return res.writeHead(404).end();
+    if (!stat||!stat.isFile()) {
+      if (file.includes('/analysis/')) errors.push('Missing analysis resource '+req.url);
+      return res.writeHead(404).end();
+    }
     if (file.endsWith('.onnx')) models.add(path.basename(file));
     res.writeHead(200,{...headers,'Content-Type':mime[path.extname(file)]||'application/octet-stream','Content-Length':stat.size});
     fs.createReadStream(file).pipe(res);
@@ -40,14 +49,28 @@ async function main() {
       const url=new URL(request.url());
       if (!['blob:','data:'].includes(url.protocol)&&url.origin!==origin) errors.push('Unexpected request '+url.href);
     });
+    if(quickOnly)await page.addInitScript(()=>{
+      // Emulate the first opening after a previous full edition.
+      if(!localStorage.getItem('lightforge-settings'))
+        localStorage.setItem('lightforge-settings',JSON.stringify({analysisQuality:'precision',instrumentDetail:true}));
+    });
     await page.goto(origin+'/index.html');
     await page.locator('#loadDemo').click();
     const mode = page.locator('#analysisQuality');
-    await mode.waitFor();
-    assert.equal(await mode.inputValue(),'precision');
-    await mode.selectOption('quick');
+    if(quickOnly){
+      assert.equal(await page.evaluate(()=>globalThis.LightForgeQuickOnly),true);
+      await mode.waitFor({state:'attached'});
+      assert.equal(await mode.inputValue(),'quick');
+      assert.equal(await mode.isDisabled(),true);
+      assert.deepEqual(await mode.locator('option').evaluateAll(rows=>rows.map(row=>row.value)),['quick']);
+      assert.equal(await page.evaluate(()=>LightForgeApp.state.settings.instrumentDetail),false);
+    }else{
+      await mode.waitFor();
+      assert.equal(await mode.inputValue(),'precision');
+      await mode.selectOption('quick');
+    }
     await page.waitForFunction(() => LightForgeApp.state.settings.analysisQuality === 'quick');
-    assert.match(await page.locator('#analysisQualityNote').textContent(), /Keep LightForge open/);
+    if(!quickOnly)assert.match(await page.locator('#analysisQualityNote').textContent(), /Keep LightForge open/);
     await page.locator('#quickAction').click();
     await page.waitForFunction(() => !LightForgeApp.state.busy, null, {timeout:180000});
     const proof = await page.evaluate(() => {
@@ -76,7 +99,7 @@ async function main() {
     await page.locator('#quickAction').click();
     const zip = await (await pending).path();
     execFileSync('python3',['-c',`
-import io, json, sys, wave, zipfile
+import hashlib, io, json, struct, sys, wave, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
     assert z.testzip() is None
     project=json.loads(z.read('Review/LightForge_Project.json'))
@@ -84,9 +107,14 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     assert project['compiled']['sha256']==sys.argv[2]
     assert json.loads(z.read('Review/Validation.json'))['valid']
     fseq=z.read('LightShow/lightshow.fseq')
-    assert fseq[:4]==b'PSEQ' and len(fseq)==int.from_bytes(fseq[4:6],'little')+200*int(sys.argv[3])
+    start,minor,major=struct.unpack_from('<HBB', fseq, 4)
+    channels,frames,step=struct.unpack_from('<IIB', fseq, 10)
+    assert fseq[:4]==b'PSEQ' and start>=24 and major==2 and minor in (0,2) and fseq[20]==0
+    assert (channels,frames,step)==(200,int(sys.argv[3]),20) and len(fseq)==start+channels*frames
+    assert hashlib.sha256(fseq[start:]).hexdigest()==sys.argv[2]
     with wave.open(io.BytesIO(z.read('LightShow/lightshow.wav')),'rb') as audio:
-        assert audio.getnchannels()==2 and audio.getframerate()==44100
+        assert audio.getnchannels()==2 and audio.getframerate()==44100 and audio.getsampwidth()==2
+        assert audio.getnframes()==frames*step*44100//1000
         assert abs(audio.getnframes()/44100-project['music']['duration'])<.001
 `,zip,proof.digest,String(proof.frames)]);
     await page.reload();
@@ -96,19 +124,21 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     // A round trip through the quality selector invalidates the arrangement.
     // Quick Mix can still use its own verified rhythm cache after a reload.
     models.clear();
-    await page.locator('#quickTune').click();
-    await page.locator('#panel-compose .advanced > summary').click();
-    await mode.selectOption('balanced');
-    await page.waitForFunction(()=>LightForgeApp.state.needAnalysis && LightForgeApp.state.settings.analysisQuality==='balanced');
-    await mode.selectOption('quick');
-    await page.waitForFunction(()=>LightForgeApp.state.settings.analysisQuality==='quick');
-    await page.locator('#quickAction').click();
-    await page.waitForFunction(()=>!LightForgeApp.state.busy);
-    const restored=await page.evaluate(()=>{
-      const {music,compiled,needAnalysis}=LightForgeApp.state;
-      return {hit:music.engine.stages.rhythm.restored,valid:!needAnalysis,stems:music.stemRouting.stems.length,digest:compiled?.sha256};
-    });
-    assert.deepEqual(restored,{hit:true,valid:true,stems:0,digest:proof.digest});
+    if(!quickOnly){
+      await page.locator('#quickTune').click();
+      await page.locator('#panel-compose .advanced > summary').click();
+      await mode.selectOption('balanced');
+      await page.waitForFunction(()=>LightForgeApp.state.needAnalysis && LightForgeApp.state.settings.analysisQuality==='balanced');
+      await mode.selectOption('quick');
+      await page.waitForFunction(()=>LightForgeApp.state.settings.analysisQuality==='quick');
+      await page.locator('#quickAction').click();
+      await page.waitForFunction(()=>!LightForgeApp.state.busy);
+      const restored=await page.evaluate(()=>{
+        const {music,compiled,needAnalysis}=LightForgeApp.state;
+        return {hit:music.engine.stages.rhythm.restored,valid:!needAnalysis,stems:music.stemRouting.stems.length,digest:compiled?.sha256};
+      });
+      assert.deepEqual(restored,{hit:true,valid:true,stems:0,digest:proof.digest});
+    }
     // Compare the restored project through the production worker. A new
     // analysis pass or a model download here would break offline editing.
     await page.locator('#bestTake').click();

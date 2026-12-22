@@ -149,6 +149,13 @@
     for(const p of source.vocals?.notes||[])events.push({...p,role:'vocals',start:p.start+vs,end:p.end+vs,label:'Estimated voice note',action:'hold'});
     for(const p of source.bassNotes||[])events.push({...p,role:'bass',start:p.start+bs,end:p.end+bs,label:'Estimated bass note',action:p.end-p.start>=.5?'hold':'accent'});
     events=events.map(e=>({...e,start:Math.max(0,e.start),end:Math.min(duration,e.end)})).filter(e=>e.end-e.start>=.1-1e-8).sort((a,b)=>a.start-b.start);
+    if(globalThis.LightForgeQuickOnly===true){
+      // A restored project can include detections. Leave those editable.
+      // New shows have only the user's voice and bass cues to work with.
+      $('roleTiming').hidden=!events.length;
+      $('detectedEvents').closest('details').hidden=!events.length;
+      panel.querySelector('.precision-chip').textContent=events.length?'Saved parts':'Manual cues';
+    }
     renderEvents();renderSaved();renderReview(state.show);
   }
   $('cueRole').onchange=()=>{reset();page=0;renderEvents();};

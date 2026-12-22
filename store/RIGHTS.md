@@ -2,6 +2,10 @@
 
 **Status** — The repository contains licenses and attribution. This checklist does not establish ownership, record approval from rights holders, or authorize commercial distribution. Keep contracts, private contact details and correspondence outside the public repository.
 
+## Quick Mix distribution
+
+Use the `--quick-only` build and inspect its verified receipt. In this configuration the only weight files are Beat This! Small and its mel frontend. The model notices for other integrations may still be present. They do not mean that those checkpoints are installed. Check [the upstream Beat This! license and training data caveat](https://github.com/CPJKU/beat_this#license), the conversion notices, demo, render assets and marks independently. The full build and any other distribution that supplies additional weights need their own rights review.
+
 ## Decide which release is being cleared
 
 - [ ] Record the actual publisher, business purpose, pricing, ads, sponsorships, territories and distribution channels. Include test tracks, public releases, asset delivery, GitHub and promotional media. Review the final artifacts for each channel.

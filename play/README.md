@@ -2,7 +2,15 @@
 
 This is an unsigned test build of `com.cyberbasslord.lightforge` for Android 8 and up. It targets API 36. The [Play version](version.json) sets code 20500 in the bundle, manifest and packaged web runtime. The root version files still identify the 2.4.6 GitHub release line. Existing release evidence applies only to the exact payload it measured. Do not publish a modified APK under the old version or reuse 20500 after it has been uploaded.
 
-## Reproduce the build
+## Quick Mix-only build
+
+Run `bash tools/build_play.sh --quick-only` on the same Android toolchain as the full edition below. This path works before recovery of the optional ONNX weights. It never stages the full model packs. It writes the unsigned bundle to `play/app/build/quick-only/outputs/bundle/release/app-release.aab` and the verified inventory to `build/play/quick-only/verified.json`. Use `node tests/quick-mix-browser.cjs --quick-only` after staging with npm and Chromium installed. An optional final argument points the browser test to web assets extracted from APK splits.
+
+Only Beat This! Small and its mel frontend are packaged. A filtered manifest binds the offline cache to that exact inventory. The Android manifest removes both background analysis services and preserves video export. The editor offers foreground analysis of the mix. Opening an older project preserves its settings and frame signature. Recreating it replaces its analysis with Quick Mix. Export a backup before recreating an irreplaceable show.
+
+This build shares its package ID and version code with the full candidate. Choose one for a Play upload. Never upload both with the same version code. Before selecting this edition, review the [remaining distribution rights](../store/RIGHTS.md), [edition-specific listing](../store/en-US/full-description-quick-only.txt) and [service declarations](../store/DECLARATIONS.md). Test an interrupted upgrade from a full build, a fresh offline installation, restore and undo, ZIP export and video rendering on physical hardware.
+
+## Reproduce the full build
 
 On Linux use Java 17, Python 3.12, an Android SDK at `ANDROID_HOME` with platform 36 and build tools 35.0.0, curl, flock and ample scratch space. The Gradle wrapper pins Gradle 8.13. If the converted models are missing, recover them from the official APK before building. The recovery tool checks both the entire APK and the individual ONNX graphs.
 

@@ -7,6 +7,9 @@ on:
       - 'store/**'
       - 'tools/*play*'
       - 'tests/quick-mix-browser.cjs'
+      - 'tests/quick-only.test.cjs'
+      - 'tests/quick-window.test.cjs'
+      - 'web/analysis/worker.js'
       - '.github/workflows/play-candidate.yml'
 
 permissions:
@@ -35,11 +38,19 @@ jobs:
           python3 -m unittest discover -s play/tests
           python3 -m unittest discover -s store/tests
           npm ci --ignore-scripts --no-audit --no-fund
-          node --test tests/device-analysis-advice.test.cjs tests/main-beams.test.cjs tests/privacy.test.cjs tests/recurrence-worker.test.cjs
+          node --test tests/quick-only.test.cjs tests/quick-window.test.cjs tests/device-analysis-advice.test.cjs tests/main-beams.test.cjs tests/privacy.test.cjs tests/recurrence-worker.test.cjs
       - name: Check the demo from import to exported frames
         run: |
           npx playwright install --with-deps chromium --only-shell
           node tests/quick-mix-browser.cjs
+      - name: Check Quick Mix without downloading optional weights
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
+          bash tools/build_play.sh --quick-only
+          node tests/quick-mix-browser.cjs --quick-only
+          cat build/play/quick-only/verified.json >> "$GITHUB_STEP_SUMMARY"
       - name: Recover only the pinned model graphs
         run: |
           curl -fsSL --max-time 600 --retry 2 https://github.com/CyberBASSLord-666/LightForge/releases/download/v2.4.6/LightForge-2.4.6.apk -o "$RUNNER_TEMP/old.apk"
@@ -49,6 +60,5 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
           bash tools/build_play.sh
           cat build/play/verified.json >> "$GITHUB_STEP_SUMMARY"

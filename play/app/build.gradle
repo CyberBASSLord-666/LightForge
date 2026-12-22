@@ -3,7 +3,11 @@ import groovy.json.JsonSlurper
 plugins { id 'com.android.application' }
 
 def candidate = new JsonSlurper().parse(rootProject.file('version.json'))
-def staged = rootProject.file('build/staged')
+def quickOnly = providers.gradleProperty('lightforgeQuickOnly').orElse('false').get().toBoolean()
+def staged = rootProject.file(quickOnly ? 'build/staged-quick-only' : 'build/staged')
+if (quickOnly) {
+    layout.buildDirectory.set(file('build/quick-only'))
+}
 
 android {
     namespace 'com.cyberbasslord.lightforge'
@@ -24,7 +28,9 @@ android {
             jniLibs.srcDirs = [new File(staged, 'jni')]
         }
     }
-    assetPacks = [':lf_game', ':lf_deux']
+    if (!quickOnly) {
+        assetPacks = [':lf_game', ':lf_deux']
+    }
     packaging {
         jniLibs {
             useLegacyPackaging = false

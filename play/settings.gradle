@@ -10,4 +10,7 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = 'LightForge'
-include ':app', ':lf_game', ':lf_deux'
+include ':app'
+if (!providers.gradleProperty('lightforgeQuickOnly').orElse('false').get().toBoolean()) {
+    include ':lf_game', ':lf_deux'
+}

@@ -8,7 +8,7 @@ ROOT=Path(__file__).resolve().parents[1]
 VERSION=json.loads((ROOT/'version.json').read_text())['name']
 OUT=ROOT/('qa/release-'+VERSION)
 OUT.mkdir(parents=True,exist_ok=True)
-TESTS=['device-analysis-advice.test.cjs','privacy.test.cjs','take-selection.test.cjs',
+TESTS=['device-analysis-advice.test.cjs','privacy.test.cjs','quick-only.test.cjs','quick-window.test.cjs','take-selection.test.cjs',
        'director-takes.test.cjs','take-scorecard.test.cjs','priority-contrast.test.cjs',
        'passage-estimate.test.cjs','section-takes.test.cjs','preview-cinematic.test.cjs',
        'movie-export.test.cjs','movie-ui.test.cjs','main-beams.test.cjs','beat-heat.test.cjs',

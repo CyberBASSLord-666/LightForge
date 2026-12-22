@@ -10,7 +10,8 @@ English (United States) • Android phones • Music & Audio
 | --- | --- |
 | App name | [title.txt](en-US/title.txt) |
 | Short description | [short-description.txt](en-US/short-description.txt) |
-| Full description | [full-description.txt](en-US/full-description.txt) |
+| Full edition | [full-description.txt](en-US/full-description.txt) |
+| Quick Mix edition | [full-description-quick-only.txt](en-US/full-description-quick-only.txt) |
 | App icon | [icon.png](en-US/icon.png) · 512 × 512 RGBA · [alt text](en-US/icon-alt.txt) |
 | Feature graphic | [feature-graphic.png](en-US/feature-graphic.png) · 1024 × 500 RGB · [alt text](en-US/feature-graphic-alt.txt) |
 
@@ -32,6 +33,8 @@ The offline command below creates a private working copy of the text fields and 
 ```
 
 If the address is already supplied in the environment, run only `python3 tools/play_store_listing.py`. On POSIX, the generator uses owner-only file permissions. Keep the generated file out of release assets, build logs and shared archives.
+
+For the Quick Mix edition, append `--quick-only` to the listing command. This writes `build/play-store/en-US/listing-quick-only.json` without overwriting the full edition’s copy. Check the exact edition before uploading. Keep the old browser captures as internal references. Capture the final Quick Mix screens on an installed phone before submitting, especially the analysis controls and walkthrough.
 
 ## Phone screenshots
 

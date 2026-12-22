@@ -91,11 +91,26 @@ public final class MainActivity extends Activity {
     // runs on the UI thread.  Serialize native status validation, monitor
     // transitions, and the persistent recovery-cap update.
     private final Object completedRestoreBridgeLock=new Object();
+    // Read the installed edition once, before binding WebView. Never start an
+    // unavailable service or publish an old analysis job after an edition change.
+    // Project and job recovery still run on startup to retire interrupted writes.
+    private boolean quickOnly;
+    private boolean quickOnlyPackage(){
+        try{
+            Bundle metadata=getPackageManager().getApplicationInfo(getPackageName(),
+                android.content.pm.PackageManager.GET_META_DATA).metaData;
+            return metadata!=null&&metadata.getBoolean("com.cyberbasslord.lightforge.QUICK_ONLY",false);
+        }catch(android.content.pm.PackageManager.NameNotFoundException missing){
+            AppDiagnostics.record(this,"edition-check",missing);
+            return true;
+        }
+    }
     private boolean analysisReceiverRegistered;
     private final BroadcastReceiver analysisReceiver=new BroadcastReceiver(){
         @Override public void onReceive(Context context,Intent intent){sendAnalysisStatus();}
     };
     private void sendAnalysisStatus(){
+        if(quickOnly)return;
         try{JSONObject job=AnalysisJobStore.status(getFilesDir());event("analysisJob",job);}
         catch(Exception e){error(e);}
     }
@@ -103,7 +118,7 @@ public final class MainActivity extends Activity {
         PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);
         ActivityManager manager=(ActivityManager)getSystemService(ACTIVITY_SERVICE);
         ActivityManager.MemoryInfo memory=new ActivityManager.MemoryInfo();manager.getMemoryInfo(memory);
-        return json("backgroundAnalysis",true,"androidSdk",Build.VERSION.SDK_INT,
+        return json("backgroundAnalysis",!quickOnly,"androidSdk",Build.VERSION.SDK_INT,
             "notifications",((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).areNotificationsEnabled(),
             "batteryRestricted",Build.VERSION.SDK_INT>=28&&manager.isBackgroundRestricted(),
             "batteryOptimized",!power.isIgnoringBatteryOptimizations(getPackageName()),
@@ -138,6 +153,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         AppDiagnostics.initialize(this);
+        quickOnly=quickOnlyPackage();
         AppDiagnostics.log(this,"INFO","activity","created; restored="+(state!=null));
         diagnosticName=state==null?null:state.getString("diagnosticName");
         projects=new File(getFilesDir(),"projects");exports=new File(getFilesDir(),"prepared-exports");
@@ -154,10 +170,12 @@ public final class MainActivity extends Activity {
         cleanupAbandonedCache();
         savePickerOpen=state!=null&&state.getBoolean("savePickerOpen",false)&&pendingZip!=null;
         getWindow().setStatusBarColor(Color.rgb(8,13,24));getWindow().setNavigationBarColor(Color.rgb(8,13,24));
-        IntentFilter updates=new IntentFilter(AnalysisService.UPDATE);
-        if(Build.VERSION.SDK_INT>=33)registerReceiver(analysisReceiver,updates,Context.RECEIVER_NOT_EXPORTED);
-        else registerReceiver(analysisReceiver,updates);
-        analysisReceiverRegistered=true;
+        if(!quickOnly){
+            IntentFilter updates=new IntentFilter(AnalysisService.UPDATE);
+            if(Build.VERSION.SDK_INT>=33)registerReceiver(analysisReceiver,updates,Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(analysisReceiver,updates);
+            analysisReceiverRegistered=true;
+        }
         FrameLayout root=new FrameLayout(this);root.setBackgroundColor(Color.rgb(8,13,24));previewRoot=root;setContentView(root);
         if(Build.VERSION.SDK_INT>=30) {
             getWindow().setDecorFitsSystemWindows(false);
@@ -684,7 +702,7 @@ public final class MainActivity extends Activity {
         Collections.sort(list,(a,b)->Long.compare(b.optLong("createdAt"),a.optLong("createdAt")));
         return json("version",appVersion(),"versionCode",appVersionCode(),"projects",new JSONArray(list),"lastProjectId",getPreferences(0).getString("lastProjectId",""),"pendingExport",preparedExportInfo(),"backgroundJob",analysisStatus(),"deviceCapabilities",deviceCapabilities());
     }
-    private JSONObject analysisStatus(){try{return AnalysisJobStore.status(getFilesDir());}catch(Exception e){return null;}}
+    private JSONObject analysisStatus(){if(quickOnly)return null;try{return AnalysisJobStore.status(getFilesDir());}catch(Exception e){return null;}}
     @Override public void onTrimMemory(int level){super.onTrimMemory(level);AppDiagnostics.log(this,"WARN","activity-memory","trimMemory level="+level);}
     @Override public void onLowMemory(){super.onLowMemory();AppDiagnostics.log(this,"WARN","activity-memory","lowMemory");}
     private void diagnosticResult(JSONObject result){
@@ -825,6 +843,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String startAnalysis(String projectId){return beginAnalysis(projectId,false);}
         @JavascriptInterface public String startFreshAnalysis(String projectId){return beginAnalysis(projectId,true);}
         private String beginAnalysis(String projectId,boolean fresh){
+            if(quickOnly)return json("error","Use Quick Mix with LightForge open in this edition.").toString();
             try{
                 if(!foreground||importing||exporting)throw new IOException("Open LightForge and finish the current file operation before starting analysis.");
                 final JSONObject job;
@@ -848,6 +867,7 @@ public final class MainActivity extends Activity {
             }catch(Exception e){AppDiagnostics.record(MainActivity.this,"analysis-prepare",e);return json("error",e.getMessage()).toString();}
         }
         @JavascriptInterface public void cancelAnalysis(String jobId){runOnUiThread(()->{
+            if(quickOnly)return;
             try{startService(new Intent(MainActivity.this,AnalysisService.class).setAction(AnalysisService.ACTION_CANCEL).putExtra("jobId",jobId));}
             catch(Exception e){error(e);}
         });}

@@ -2,6 +2,7 @@
 (() => {
  'use strict';
  const app=window.LightForgeApp;
+ const quickOnly=globalThis.LightForgeQuickOnly===true;
  if(!app)return;
  const {state}=app,$=id=>document.getElementById(id);
  const locked=()=>state.busy||state.composing||state.loadingProject||state.saveBlocked||state.auditionLoading;
@@ -92,6 +93,14 @@
   $('sectionTakes').hidden=!section;
   $('clearTake').hidden=!edit?.take;
   $('clearTake').disabled=fixed||!ready();
+  if(quickOnly){
+   for(const option of $('takeIntent').options){
+    if(option.value!=='vocals'&&option.value!=='bass')continue;
+    const available=section&&state.show.lightEvents?.some(e=>e.sectionIndex===section.index&&e.role===option.value&&!e.manual);
+    option.hidden=option.disabled=!available;
+    if(!available&&option.selected)$('takeIntent').value='variation';
+   }
+  }
   $('takeIntent').disabled=fixed||!ready();
   takeButtons.forEach((id,i)=>{
    const on=!!section&&edit?.take?.start===section.start&&edit.take.end===section.end&&edit.take.intent===$('takeIntent').value&&edit.take.variation===i;
@@ -333,10 +342,10 @@
   finally{refresh();}
  };
  function instrumentStatus(){
-  const quick=state.settings.analysisQuality==='quick',enabled=!quick&&state.settings.instrumentDetail===true;
+  const quick=quickOnly||state.settings.analysisQuality==='quick',enabled=!quick&&state.settings.instrumentDetail===true;
   $('instrumentDetail').disabled=quick||locked();$('instrumentDetail').checked=enabled;
   if(quick){
-   $('instrumentNote').textContent='Quick Mix measures attacks in the full song. Choose Balanced or Studio for backing-track detail.';
+   $('instrumentNote').textContent=quickOnly?'Quick Mix measures attacks in the full song.':'Quick Mix measures attacks in the full song. Choose Balanced or Studio for backing-track detail.';
    return;
   }
   const result=state.show?.choreography?.lighting?.instruments;

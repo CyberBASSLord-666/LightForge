@@ -3,6 +3,16 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const diagnostics=window.LightForgeDiagnostics;
+const quickOnly=globalThis.LightForgeQuickOnly===true;
+// Older projects bind saved frames to their original settings. Constrain new
+// work at the input boundary without changing an existing project's signature.
+const forAnalysis=settings=>quickOnly?{...settings,analysisQuality:'quick',instrumentDetail:false}:settings;
+if(quickOnly){
+ for(const el of document.querySelectorAll('[data-quick-copy]'))el.textContent=el.dataset.quickCopy;
+ for(const el of document.querySelectorAll('[data-full-control]'))el.hidden=true;
+ for(const option of $('analysisQuality').querySelectorAll('option:not([value="quick"])'))option.remove();
+ $('analysisQuality').disabled=true;
+}
 const native = () => window.Android && typeof window.Android.pickAudio === 'function';
 const clone = x => JSON.parse(JSON.stringify(x));
 // A completed background job is restored before the ordinary project fetch
@@ -13,7 +23,7 @@ const COMPLETED_RESTORE_PROJECT_CHUNK_BYTES=48*1024,COMPLETED_RESTORE_PROJECT_MA
 const musicalExpressionKeys=Object.freeze(['vocalSemanticEnrichment','recurrenceAnalysis','semanticChoreography','vocalChoreography','motifEvolution']);
 const recommendedExpression=Object.freeze(Object.fromEntries(musicalExpressionKeys.map(key=>[key,true])));
 const defaults = {...recommendedExpression,style:'festival',intensity:.85,dance:'expressive',stepMs:20,sensitivity:.82,beatDivision:'auto',bpmOverride:null,offsetMs:0,palette:'heat',mainBeamAccents:true,enabled:{windows:true,mirrors:true,trunk:true,charge:true,interior:true},optionalFog:false,outerBeamRamping:false,outputEnabled:{},manualCues:[],sectionOverrides:{},seed:2025,analysisQuality:'precision',movementDensity:.7,downbeatAnchor:null,meterOverride:null,tempoScale:1,vocalFocus:.85,bassFocus:.9,vocalRegions:[],musicCues:[],vocalOffsetMs:0,bassOffsetMs:0};
-const state = {audition:'mix',auditionAvailable:false,auditionLoading:false,project:null,music:null,show:null,settings:clone(defaults),projects:[],history:[],future:[],compiled:null,exportHeader:null,saveBlocked:false,composing:false,compileId:0,compileAbort:null,renderedSettingsKey:null,showMusic:null,pendingExport:null,busy:false,job:0,abort:null,view:'studio',editing:null,needAnalysis:false,previewMode:0,exportId:null,lastSave:0,acceptProgress:false,selection:0,loadingProject:false,pendingProjectAction:null,soloPreview:null,completedRestore:null,completedRestorePreviewDeferred:false,analysisExecutionMode:'resume'};
+const state = {audition:'mix',auditionAvailable:false,auditionLoading:false,project:null,music:null,show:null,settings:forAnalysis(clone(defaults)),projects:[],history:[],future:[],compiled:null,exportHeader:null,saveBlocked:false,composing:false,compileId:0,compileAbort:null,renderedSettingsKey:null,showMusic:null,pendingExport:null,busy:false,job:0,abort:null,view:'studio',editing:null,needAnalysis:false,previewMode:0,exportId:null,lastSave:0,acceptProgress:false,selection:0,loadingProject:false,pendingProjectAction:null,soloPreview:null,completedRestore:null,completedRestorePreviewDeferred:false,analysisExecutionMode:'resume'};
 const audio=$('audio');let auditionEpoch=0,availabilityEpoch=0,auditionAbort=null,auditionURL=null,auditionIntent=null,auditionSignature=null,analysisFallback=null,completedRestoreEpoch=0;let progressClock,toastTimer,saveTimer,regenTimer,lastDraw=0,lastSection=-1,frameRequest=0,dbPromise;
 let previewPaused=document.hidden,nativePreviewPaused=false,pagePreviewPaused=false;
 function auditionChanged(){document.dispatchEvent(new CustomEvent('lightforge:changed'));}
@@ -38,6 +48,7 @@ function loadAuditionSource(src,position,signal){
  });
 }
 async function setAudition(mode,{internal=false,resume=true}={}){
+ if(quickOnly&&mode!=='mix')throw Error('Quick Mix plays the full song.');
  if(!['mix','vocals','accompaniment'].includes(mode))throw Error('Choose Full song, Voice or Backing.');
  if(!state.project||state.loadingProject||(!internal&&(state.busy||state.composing)))throw Error('Wait for the current operation to finish.');
  const project=state.project,selection=state.selection,meta=state.music?.stemCache,signature=stemSignature(meta);
@@ -81,7 +92,7 @@ async function refreshAuditionAvailability({force=false}={}){
  if(changed&&(state.audition!=='mix'||state.auditionLoading)&&project&&!state.loadingProject){try{await setAudition('mix',{internal:true,resume:!state.busy});}catch{}}
  const current=()=>ticket===availabilityEpoch&&state.project===project&&state.selection===selection&&signature===stemSignature(state.music?.stemCache);
  if(!current())return false;
- if(!project||!meta||!window.LightForgeStemCache||!Number.isFinite(meta.duration)||Math.abs(meta.duration-project.duration)>.002){auditionChanged();return false;}
+ if(quickOnly||!project||!meta||!window.LightForgeStemCache||!Number.isFinite(meta.duration)||Math.abs(meta.duration-project.duration)>.002){auditionChanged();return false;}
  try{await LightForgeStemCache.files(meta);if(current())state.auditionAvailable=true;}catch{if(current()){state.auditionAvailable=false;if(state.audition!=='mix'){try{await setAudition('mix',{internal:true,resume:!state.busy});}catch{}}}}
  if(current())auditionChanged();return current()&&state.auditionAvailable;
 }
@@ -98,7 +109,7 @@ function mergeSettings(s){
  if(!Object.hasOwn(s||{},'mainBeamAccents')){delete base.mainBeamAccents;base.palette='aurora';}
  return {...base,...s,...Object.fromEntries(musicalExpressionKeys.map(key=>[key,s?.[key]===true])),enabled:{...defaults.enabled,...(s?.enabled||{})},sectionOverrides:s?.sectionOverrides||{}};}
 function bridge(method,...args){try{return window.Android?.[method]?.(...args);}catch(e){diagnostics?.log('error','bridge',e);toast(e.message||'The device action could not be completed.',true);throw e;}}
-function completedRestoreNeedsPreviewDeferral(job){return !!job?.id&&job.state==='completed'&&localStorage.getItem('lightforge-background-ack')!==job.id;}
+function completedRestoreNeedsPreviewDeferral(job){return !quickOnly&&!!job?.id&&job.state==='completed'&&localStorage.getItem('lightforge-background-ack')!==job.id;}
 function setCompletedRestorePreviewDeferred(deferred){
  const next=!!deferred;if(state.completedRestorePreviewDeferred===next)return;
  state.completedRestorePreviewDeferred=next;vehiclePreview?.setLoadDeferred?.(next);
@@ -108,12 +119,12 @@ async function readBootstrap(){
  let background=null;
  text($('appVersion'),window.LightForgeVersion?.name);
  if(native()){
-  const data=parse(bridge('getBootstrap'),{});background=data.backgroundJob||null;state.backgroundJob=background;
+  const data=parse(bridge('getBootstrap'),{});background=quickOnly?null:data.backgroundJob||null;state.backgroundJob=background;
   state.backgroundSyncPending=completedRestoreNeedsPreviewDeferral(background);setCompletedRestorePreviewDeferred(state.backgroundSyncPending);
   applyBootstrap(data);state.lastProjectId=(backgroundActive(background)||state.backgroundSyncPending)?background.projectId:data.lastProjectId;
   renderDeviceCapabilities(data.deviceCapabilities);
  }else{state.projects=parse(localStorage.getItem('lightforge-projects'),[]);state.lastProjectId=localStorage.getItem('lightforge-last-project');renderProjects();}
- try{state.settings=mergeSettings(parse(localStorage.getItem('lightforge-settings'),defaults));}catch{}
+ try{state.settings=forAnalysis(mergeSettings(parse(localStorage.getItem('lightforge-settings'),defaults)));}catch{}
  // An unacknowledged completed job owns its restore in handleBackgroundJob.
  // Loading it here first duplicates verification and can reopen the studio
  // after the user has navigated away during that first asynchronous restore.
@@ -271,6 +282,7 @@ async function selectProject(project,isNew=false,{navigate=true,restoreLease=nul
     meterOverride:defaults.meterOverride,downbeatAnchor:defaults.downbeatAnchor,
     sectionOverrides:{},manualCues:[],outputEnabled:{},vocalRegions:[],musicCues:[],vocalOffsetMs:0,bassOffsetMs:0});
   }
+  if(globalThis.LightForgeQuickOnly===true&&!state.music&&!state.compiled)state.settings=forAnalysis(state.settings);
   if(restoreLease&&!completedRestorePulse(restoreLease,'project-loaded',typeof state.compiled?.frameData==='string'?state.compiled.frameData.length:0))throw Error('Native completed-restore lease rejected the project load phase.');
   // The worker still owns the open until it has verified and adopted the frames.
   // Switching projects during this await must not save this partial selection.
@@ -310,6 +322,7 @@ async function restoreSnapshot(saved,{recordHistory=true}={}){
  if(state.busy||state.loadingProject)throw Error('Wait for the current operation to finish.');
  if(recordHistory)snapshot();state.compileAbort?.abort();state.compileId++;state.composing=false;
  state.settings=mergeSettings(clone(saved.settings));state.music=saved.music;state.needAnalysis=!!saved.needAnalysis;state.show=saved.show;state.compiled=saved.compiled;state.exportHeader=saved.exportHeader;state.renderedSettingsKey=saved.renderedSettingsKey;state.showMusic=saved.showMusic;
+ if(!state.music&&!state.compiled)state.settings=forAnalysis(state.settings);
  stopInspection();syncControls();if(state.show&&(currentShowMatches()||state.needAnalysis))presentShow();else if(state.music&&!state.needAnalysis)await regenerate({restoreCompiled:saved.compiled});else{renderFrame(audio.currentTime||0);updateButtons();}scheduleSave();await refreshAuditionAvailability();return true;
 }
 async function undo(){if(!state.history.length||state.busy||state.loadingProject)return;const saved=state.history.pop();state.future.push(captureSnapshot());trimHistory(state.future);await restoreSnapshot(saved,{recordHistory:false});syncControls();}
@@ -339,7 +352,7 @@ function settingsChanged(needsAnalysis=false){
  state.compileAbort?.abort();state.compileId++;state.composing=false;clearTimeout(regenTimer);
  if(needsAnalysis){state.needAnalysis=true;state.analysisExecutionMode='resume';}syncControls();scheduleSave();
  if(state.music&&!needsAnalysis&&!state.needAnalysis){state.composing=true;updateButtons();regenTimer=setTimeout(()=>regenerate(),220);}
- else if(state.needAnalysis&&state.music){$('validationCard').hidden=true;text($('generationHint'),state.settings.analysisQuality==='quick'?'Recreate with Quick Mix. Keep LightForge open.':state.settings.analysisQuality==='balanced'?'Create again to update the beat timing.':'Create again to update the beat timing. Studio will reuse matching voice and backing tracks.');}
+ else if(state.needAnalysis&&state.music){$('validationCard').hidden=true;text($('generationHint'),quickOnly||state.settings.analysisQuality==='quick'?'Recreate with Quick Mix. Keep LightForge open.':state.settings.analysisQuality==='balanced'?'Create again to update the beat timing.':'Create again to update the beat timing. Studio will reuse matching voice and backing tracks.');}
 }
 function updateButtons(){
  const has=!!state.show,waiting=state.busy||state.loadingProject||state.composing||state.auditionLoading,ready=currentShowMatches()&&state.show.validation?.valid;
@@ -351,6 +364,9 @@ function updateButtons(){
  $('undo').disabled=!state.history.length||state.busy||state.loadingProject;if($('redo'))$('redo').disabled=!state.future.length||state.busy||state.loadingProject;
  $('export').disabled=waiting||!ready;$('noShowOverlay').hidden=has;
  if(state.saveBlocked)text($('generationHint'),'Retry opening this show before making edits.');
+ else if(quickOnly)text($('generationHint'),state.music&&state.music.engine?.quality!=='quick'
+   ?'This project keeps its saved analysis. Recreating with Quick Mix replaces it. Export a backup first to keep both.'
+   :'Quick Mix follows beats and changes in energy. Keep LightForge open during analysis.');
  else if(!state.needAnalysis)text($('generationHint'),state.composing?'Updating the arrangement in the background…':state.music&&(state.music.analysisVersion||1)<6?'Your saved arrangement is preserved. Re-analyze for GAME Large singing transcription and studio source separation.':has?'Tweak a setting to update the preview. Your show saves automatically.':'On-device music analysis. No subscription. No uploads.');
  updateAnalysisAdvice();
  document.dispatchEvent(new CustomEvent('lightforge:changed'));
@@ -370,7 +386,7 @@ function freshAnalysisSpace(duration,balanced){
 }
 let analysisResources=null,adviceBox=null;
 function updateAnalysisAdvice(device){
- if(state.settings.analysisQuality==='quick'||!state.project||state.loadingProject||state.saveBlocked||state.busy||(state.music&&!state.needAnalysis)){
+ if(quickOnly||state.settings.analysisQuality==='quick'||!state.project||state.loadingProject||state.saveBlocked||state.busy||(state.music&&!state.needAnalysis)){
   analysisResources=null;
  }else if(device||analysisResources?.selection!==state.selection){
   // Import can consume substantial space after the initial Android bootstrap.
@@ -463,7 +479,7 @@ function renderProgressFacts(){
  if(waiting)text($('progressActivity'),`This model step has not reported progress for ${elapsedLabel(quiet)}. LightForge is checking for a response.${job?' Completed work stays saved.':''}`);
 }
 function backgroundActive(job){return !!job&&['queued','running','cancelling'].includes(job.state);}
-function backgroundSupported(){return native()&&typeof window.Android.startAnalysis==='function';}
+function backgroundSupported(){return !quickOnly&&native()&&typeof window.Android.startAnalysis==='function';}
 function renderBackgroundNote(){
  const active=backgroundActive(state.backgroundJob),device=state.deviceCapabilities||{},restricted=!!device.batteryRestricted;
  const note=$('processingNote'),power=$('backgroundPower');
@@ -485,7 +501,7 @@ function renderDeviceCapabilities(data){
  const panel=$('backgroundDevice');if(panel)panel.hidden=false;
  const gb=Number(data.memoryBytes)/(1024**3);
  text($('backgroundDeviceSummary'),`${data.cpuCores||'—'} CPU cores · ${Number.isFinite(gb)?gb.toFixed(1):'—'} GB memory · Android API ${data.androidSdk||'—'}`);
- text($('backgroundDeviceStatus'),data.batteryRestricted?'Android is restricting background work. Keep LightForge open or review Battery under App settings.':data.notifications===false?'Notifications are off. Reopen LightForge to check progress or cancel.':data.batteryOptimized?'Android may pause long jobs with the screen off. You can review Battery under App settings.':'Background analysis is ready. Use the notification to check progress or cancel.');
+ text($('backgroundDeviceStatus'),quickOnly?'Keep the app open and the screen on while Quick Mix analyzes your song.':data.batteryRestricted?'Android is restricting background work. Keep LightForge open or review Battery under App settings.':data.notifications===false?'Notifications are off. Reopen LightForge to check progress or cancel.':data.batteryOptimized?'Android may pause long jobs with the screen off. You can review Battery under App settings.':'Background analysis is ready. Use the notification to check progress or cancel.');
  renderBackgroundNote();
  updateAnalysisAdvice(data);
 }
@@ -664,7 +680,7 @@ function writeCompletedRestoreAck(lease,job){
  return completedRestoreAckCommitted(lease);
 }
 async function handleBackgroundJob(job){
- if(!job?.id)return;state.backgroundJob=job;
+ if(quickOnly||!job?.id)return;state.backgroundJob=job;
  if(state.diagnosticBackgroundState!==job.id+':'+job.state){state.diagnosticBackgroundState=job.id+':'+job.state;const status=['queued','running','cancelling','completed','failed','interrupted','cancelled'].includes(job.state)?job.state:'unknown';diagnostics?.log(['failed','interrupted'].includes(status)?'error':'info','background','Analysis state='+status);}
  if(job.state==='completed'&&localStorage.getItem('lightforge-background-ack')!==job.id)state.backgroundSyncPending=true;
  if(state.loadingProject||state.backgroundApplying)return;
@@ -746,30 +762,33 @@ async function startBackgroundGeneration(){
  if($('backgroundRecovery'))$('backgroundRecovery').hidden=true;
  await handleBackgroundJob(job);
 }
-async function generate(){
+async function generate(request){
  stopInspection();if(!state.project||state.busy||state.loadingProject||state.saveBlocked)return;
  if(!window.MusicAnalyzer||!window.ShowCompiler){toast('The show tools are still loading. Try again in a moment.',true);return;}
  clearTimeout(regenTimer);state.compileAbort?.abort();state.compileId++;state.composing=false;
  // Quick Mix has no native stem job. Use the existing cancellable editor
  // pipeline and keep the same compiler, project and USB export paths.
- const quick=state.settings.analysisQuality==='quick';
+ const quickOnly=globalThis.LightForgeQuickOnly===true;
+ const quick=quickOnly||state.settings.analysisQuality==='quick';
+ const freshQuick=quickOnly&&request?.freshQuick===true;
  if(!quick&&backgroundSupported()){await startBackgroundGeneration();return;}
  if(quick&&$('backgroundRecovery'))$('backgroundRecovery').hidden=true;
  const previous=captureSnapshot(),job=beginBusy('Listening to the music',quick?'Quick Mix is measuring beats and attacks in the full song.':'Separating the voice and reading the musical detail on this device.');state.abort=new AbortController();
  analysisFallback=previous.show&&previous.showMusic===previous.music&&previous.renderedSettingsKey===JSON.stringify(previous.settings)?{music:previous.music,settingsKey:previous.renderedSettingsKey}:null;
  try{
   await setAudition('mix',{internal:true,resume:false});if(job!==state.job)return;
-  let music=state.music;const settings=clone(state.settings);
-  if(!music||state.needAnalysis||(music.analysisVersion||1)<5||quick!==(music.engine?.quality==='quick')){
+  let music=state.music,settings=clone(state.settings);
+  if(freshQuick||!music||state.needAnalysis||(music.analysisVersion||1)<5||quick!==(music.engine?.quality==='quick')){
+   if(quickOnly)settings=forAnalysis(settings);
    const project=state.project,signal=state.abort.signal;
    // Only Android persists a forced-refresh epoch for retries. A one-off
    // browser refresh keeps its completed audition files, but must not leave
    // an unreachable copy of every passage checkpoint behind.
-   const binding=state.analysisExecutionMode==='fresh'
+   const binding=freshQuick||state.analysisExecutionMode==='fresh'
     ?{analysisRefreshEpoch:crypto.randomUUID()}:await browserAnalysisBinding(project,signal);
    if(job!==state.job||project!==state.project||signal.aborted)return;
    state.analysisExecutionMode='resume';
-   music=await MusicAnalyzer.analyze(project.audioUrl,{...binding,sensitivity:settings.sensitivity,bpmOverride:settings.bpmOverride||undefined,analysisQuality:settings.analysisQuality,vocalSemanticEnrichment:settings.vocalSemanticEnrichment===true,recurrenceAnalysis:settings.recurrenceAnalysis===true,...(settings.instrumentDetail===true?{instrumentDetail:true}:{}),projectId:project.id,analysisUrl:project.analysisUrl||undefined},p=>{if(job===state.job)setProgress({...p,progress:.96*Math.max(0,Math.min(1,Number(p.progress)||0))});},signal);
+   music=await MusicAnalyzer.analyze(project.audioUrl,{...binding,sensitivity:settings.sensitivity,bpmOverride:settings.bpmOverride||undefined,analysisQuality:settings.analysisQuality,vocalSemanticEnrichment:!quickOnly&&settings.vocalSemanticEnrichment===true,recurrenceAnalysis:settings.recurrenceAnalysis===true,...(settings.instrumentDetail===true?{instrumentDetail:true}:{}),projectId:project.id,analysisUrl:project.analysisUrl||undefined},p=>{if(job===state.job)setProgress({...p,progress:.96*Math.max(0,Math.min(1,Number(p.progress)||0))});},signal);
   }
   if(job!==state.job)return;setProgress({progress:.96,stage:'generate',detail:'Composing phrases and preparing movements for musical arrivals.'});
   music=alignedMusic(music);
@@ -935,10 +954,12 @@ function exported(data){state.pendingExport=null;state.acceptProgress=false;endB
 function resetStudio(){
  if(state.loadingProject||state.saveBlocked||state.busy)return;
  // Lighting edits alone do not invalidate a completed analysis for this track.
+ const reset=forAnalysis(clone(defaults));
  const canReuse=!!state.music&&state.music.analysisVersion===8&&!state.needAnalysis&&
+  (!quickOnly||state.music.engine?.quality==='quick')&&
   ['analysisQuality','sensitivity','bpmOverride','vocalSemanticEnrichment','recurrenceAnalysis']
-   .every(key=>state.settings[key]===defaults[key]);
- snapshot();state.settings=clone(defaults);
+   .every(key=>state.settings[key]===reset[key]);
+ snapshot();state.settings=reset;
  settingsChanged(!!state.music&&!canReuse);
  toast(canReuse?'Settings reset. Reusing this song’s analysis.':'Recommended settings restored.');
 }
@@ -1104,6 +1125,7 @@ function enrichCompletedMusicalEvidence(music,settings){
 async function applyChannelSettings(patch){
  if(state.saveBlocked)throw new Error('Reopen this show before editing it.');
  if(state.busy||state.loadingProject)throw new Error('Wait for the current operation to finish.');
+ if(quickOnly){delete patch.analysisQuality;delete patch.instrumentDetail;}
  const next=mergeSettings(clone({...state.settings,...patch}));if(JSON.stringify(next)===JSON.stringify(state.settings))return true;let needsAnalysis=['analysisQuality','bpmOverride','sensitivity'].some(k=>next[k]!==state.settings[k]);
  if(next.analysisQuality!=='quick'&&next.instrumentDetail===true&&state.settings.instrumentDetail!==true&&
     (state.music?.percussionAnalysis?.source!=='accompaniment-transients-v1'||state.music?.leadAnalysis?.source!=='accompaniment-melody-v1'))needsAnalysis=true;
@@ -1191,7 +1213,7 @@ if($('backgroundContinue'))$('backgroundContinue').onclick=()=>bridge('continueI
 if($('backgroundNotifications'))$('backgroundNotifications').onclick=()=>bridge('openBackgroundSettings','notifications');
 if($('backgroundBattery'))$('backgroundBattery').onclick=()=>bridge('openBackgroundSettings','power');
 if($('backgroundPower'))$('backgroundPower').onclick=()=>bridge('openBackgroundSettings','power');
-if($('backgroundRetry'))$('backgroundRetry').onclick=async()=>{const job=state.backgroundJob;const project=state.projects.find(p=>p.id===job?.projectId);if(project&&await selectProject(project,false))await generate();};
+if(!quickOnly&&$('backgroundRetry'))$('backgroundRetry').onclick=async()=>{const job=state.backgroundJob;const project=state.projects.find(p=>p.id===job?.projectId);if(project&&await selectProject(project,false))await generate();};
 if($('backgroundDismiss'))$('backgroundDismiss').onclick=()=>{$('backgroundRecovery').hidden=true;};
 if(backgroundSupported())setInterval(pollBackgroundJob,2000);
 
