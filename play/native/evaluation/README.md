@@ -23,21 +23,31 @@ Verify the graph before running the probe. Its provider ID identifies this speci
 
 ## Synthetic controls
 
-With Python 3.11 or newer and NumPy installed, use the same shell variables to run all three 11-second fixtures. The probe checks the model digest first, then runs the two binaries sequentially. Each reported pair gives matches and total reference attacks.
+With Python 3.11 or newer and NumPy installed, use the same shell variables to run all six 11-second fixtures. The probe checks the model digest first, then runs the two binaries sequentially. Each reported pair gives matches and total reference attacks.
 
 ```bash
 python3 play/native/evaluation/probe.py "$work/mix" "$work/scnet" "$MODEL"
 ```
 
-These are observed matches within ±20 ms on a Linux x86-64 host. Each cell shows the mix detector first and the detector on the corresponding SCNet stem second.
+These are observed matches within ±20 ms on a Linux x86-64 host. Each cell shows the v2 mix detector first and the detector on the corresponding SCNet stem second.
 
 | BPM | Kick | Snare | Quiet hat | Plucked bass | Synthetic vowel |
 | --- | --- | --- | --- | --- | --- |
-| 96 | 8/8 → 8/8 | 7/8 → 8/8 | 1/16 → 16/16 | 5/11 → 11/11 | 0/11 → 1/11 |
-| 128 | 11/11 → 11/11 | 11/11 → 11/11 | 0/22 → 11/22 | 12/15 → 15/15 | 0/15 → 3/15 |
-| 160 | 14/14 → 14/14 | 12/13 → 13/13 | 0/27 → 13/27 | 7/18 → 18/18 | 0/18 → 4/18 |
+| 96 | 8/8 → 8/8 | 8/8 → 8/8 | 16/16 → 16/16 | 5/11 → 11/11 | 0/11 → 1/11 |
+| 128 | 11/11 → 11/11 | 11/11 → 11/11 | 22/22 → 11/22 | 12/15 → 15/15 | 0/15 → 3/15 |
+| 160 | 14/14 → 14/14 | 13/13 → 13/13 | 27/27 → 13/27 | 7/18 → 18/18 | 0/18 → 4/18 |
 
-Overall 64 of 130 drum attacks coincided with mix cues and 105 with drum-stem cues. The mix produced 90 cues across all instruments. The isolated drum detector produced 107 cues. All three drum classes use the same drum lane and disjoint timing windows. Matching an attack does not mean the detector identified its instrument. The slow 41 ms synthetic vowel attacks exposed a weakness in onset timing. These fixtures test the native cue detector only. They cannot establish real vocal performance, a preferred light show or accuracy on a physical vehicle.
+On these three development fixtures the original broadband detector at [a1da586](https://github.com/CyberBASSLord-666/LightForge/commit/a1da5861c80489edbeb6b5e58bc44d491f5d051a) matched 64/130 percussion marks. The complementary high-frequency detector brought this to 130/130. It also produced 26 other mix events. SCNet matched 105/130 with two other drum events and improved bass matches from 24/44 to 44/44. The 41 ms synthetic vowel attacks expose a remaining weakness.
+
+Three further controls test swing and timing variation. Each entry gives the number of events within ±20 ms of a drum mark and the count outside all such windows. For the first two cases there are 36 drum marks each. The third has 18 picked notes and zero drums.
+
+| Control | Mix matches | Other mix events | SCNet drum matches | Other SCNet drum events |
+| --- | ---: | ---: | ---: | ---: |
+| Soft kick without a click | 32 | 1 | 27 | 0 |
+| Kit with bright picked notes | 32 | 8 | 27 | 2 |
+| Picked notes alone | 0 | 14 | 0 | 0 |
+
+Mix cues include any instrument. A picked note can provide useful timing, but turning every such cue into a drum flash would be a mistake. This is why the mixed lane can refine existing lighting decisions only. The isolated drum lane contains the entire kit. Neither detector names drum pieces. Reference windows across the drum types are disjoint. These deliberately simple fixtures do not establish performance on real vocals, viewer preference, accuracy on a physical vehicle or superiority to a licensed separator.
 
 ## Processing and limits
 

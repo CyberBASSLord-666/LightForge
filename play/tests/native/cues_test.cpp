@@ -111,6 +111,24 @@ std::string render(const char* path, Frame total, bool delayed) {
     return result;
 }
 
+// Seven lanes do not divide the transfer budget evenly. At 40 ms spacing
+// this input used to lose five of the final seven simultaneous events.
+void dense(const char* path) {
+    Frame first = 0;
+    constexpr unsigned bits = 127;
+    Adapter all("dense", bits, [&](Block b, bool, Output& out) {
+        for (unsigned i = 0; i < 7; ++i) out.write(static_cast<Lane>(i), first, b);
+        first += b.size();
+    });
+    const auto result = analyze(path, all);
+    const auto count = std::count(result.begin(), result.end(), '[') - 1;
+    expect(count > 4000 && count <= 8192 && count % 7 == 0, "partial group at event cap");
+    for (unsigned i = 0; i < 7; ++i) {
+        const auto last = std::string("[2063880,") + std::to_string(i) + ",";
+        expect(result.find(last) != std::string::npos, "missing final lane at event cap");
+    }
+}
+
 void malformed(const char* path) {
     constexpr auto drums = mask(Lane::drums);
     auto noPush = [](Block, bool, Output&) { throw std::logic_error("invalid provider started"); };
@@ -194,7 +212,7 @@ void cancellation(const char* path) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) return 2;
+    if (argc != 2 && argc != 3) return 2;
     try {
         const char* path = argv[1];
         const auto size = std::filesystem::file_size(path);
@@ -204,6 +222,7 @@ int main(int argc, char** argv) {
         expect(render(path, total, false) == render(path, total, true), "buffering changed cues");
         malformed(path);
         cancellation(path);
+        if (argc == 3) dense(argv[2]);
         std::cout << "PASS: native cue timing, fragmentation, provider failures and cancellation\n";
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << '\n';

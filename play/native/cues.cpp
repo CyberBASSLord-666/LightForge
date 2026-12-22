@@ -26,7 +26,7 @@ float sample(const Bytes* p) { return std::bit_cast<std::int16_t>(std::uint16_t(
 class Mixture final : public Provider {
     Frame cursor = 0;
 public:
-    const char* id() const override { return "stereo-attack-v1"; }
+    const char* id() const override { return "stereo-attack-v2"; }
     unsigned lanes() const override { return mask(Lane::mix); }
     void push(std::span<const Stereo> frames, bool, Output& out) override {
         out.write(Lane::mix, cursor, frames);
@@ -93,17 +93,50 @@ public:
 
 class Timeline final : public Output {
     std::array<Detector, 8> lanes{};
+    // Only the original mix gets a second envelope. A quiet high-frequency
+    // attack can be hidden by a sustained lower note in the broad band.
+    Detector treble;
+    Stereo prior{}, older{};
+
+    void addTreble(Stereo pair) {
+        Stereo high;
+        for (unsigned c = 0; c < 2; ++c)
+            high[c] = .25f * (pair[c] - 2.f * prior[c] + older[c]);
+        older = prior;
+        prior = pair;
+        treble.add(high, unsigned(Lane::mix), spacing);
+    }
+
+    void mergeTreble(std::vector<Event>& ordered, const std::vector<Event>& broadband) {
+        treble.flush(unsigned(Lane::mix), spacing);
+        // Keep all broadband decisions. Fill only unclaimed time, never
+        // reclassify an attack as a drum or raise its priority over a stem.
+        auto next = broadband.begin();
+        for (auto hit : treble.events) {
+            if (hit.weight < 480) continue;
+            while (next != broadband.end() && next->frame + spacing <= hit.frame) ++next;
+            if (next != broadband.end() && next->frame < hit.frame + spacing) continue;
+            hit.weight = std::min(hit.weight, 650);
+            ordered.push_back(hit);
+        }
+    }
     const Cancel& cancel;
     const Frame total;
     const unsigned declared;
     const Frame spacing;
+
+    static Frame spacingFor(Frame length, unsigned bits) {
+        check(bits && !(bits & ~knownLanes));
+        // Reserve whole rows per lane before thinning. A shared resize after
+        // sorting can split a simultaneous final attack across lanes.
+        const auto perLane = maxEvents / std::popcount(bits);
+        return std::max<Frame>(rate / 25, (length + perLane - 1) / perLane);
+    }
 public:
     Frame fed = 0;
     Timeline(Frame size, unsigned bits, const Cancel& stop)
         : cancel(stop), total(size), declared(bits),
-          spacing(std::max<Frame>(rate / 25, (size * std::popcount(bits) + maxEvents - 1) / maxEvents)) {
-        check(bits && !(bits & ~knownLanes));
-    }
+          spacing(spacingFor(size, bits)) {}
     bool cancelled() const override { return cancel && cancel(); }
     void write(Lane lane, Frame first, std::span<const Stereo> frames) override {
         const auto index = static_cast<unsigned>(lane);
@@ -113,6 +146,7 @@ public:
         for (auto frame : frames) {
             if (!(state.cursor % 4096) && cancelled()) throw std::runtime_error("Cancelled");
             state.add(frame, index, spacing);
+            if (lane == Lane::mix) addTreble(frame);
         }
     }
     std::string finish(const std::string& engine) {
@@ -123,13 +157,13 @@ public:
             auto& lane = lanes[i];
             check(lane.cursor == total);
             lane.flush(i, spacing);
+            if (i == unsigned(Lane::mix)) mergeTreble(ordered, lane.events);
             ordered.insert(ordered.end(), lane.events.begin(), lane.events.end());
         }
         std::sort(ordered.begin(), ordered.end(), [](auto a, auto b) {
             return a.frame != b.frame ? a.frame < b.frame : a.lane < b.lane;
         });
-        // ceil() may yield one extra row per lane on long tracks.
-        if (ordered.size() > maxEvents) ordered.resize(maxEvents);
+        check(ordered.size() <= maxEvents);
         std::string result = R"({"version":1,"provider":")" + engine +
             R"(","rate":44100,"frames":)" + std::to_string(total) +
             R"(,"lanes":)" + std::to_string(declared) + R"(,"events":[)";

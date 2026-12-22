@@ -48,10 +48,10 @@ JAVA
     android/src/com/cyberbasslord/lightforge/NativeCueJob.java play/tests/native/NativeCueJobTest.java \
     "$tmp/RejectInvalid.java"
 demo=web/demo/glass-castle.wav
-"$tmp/cues_test" "$demo"
 
 python3 - "$tmp" "$jdk/bin/java" "$demo" <<'PY'
 import json
+import math
 from pathlib import Path
 import struct
 import subprocess
@@ -84,6 +84,9 @@ def write_pcm(path, frames, impulses):
         wav.writeframes(pcm)
 
 
+dense = tmp / 'dense.wav'
+write_pcm(dense, 2063881, [(i, 25000, 25000) for i in range(0, 2063881, 1764)])
+subprocess.run([tmp / 'cues_test', demo, dense], check=True, timeout=30)
 demo_events = compare(demo)
 if not demo_events:
     raise ValueError('Demo returned no cues')
@@ -107,6 +110,26 @@ inverted = tmp / 'inverted.wav'
 write_pcm(inverted, impulses[-1][0] + 1, [(t, left, -right) for t, left, right in impulses])
 if events != compare(inverted):
     raise ValueError('Polarity inversion changed attack strength')
+
+# A quiet bright attack under sustained bass must remain a mix cue.
+# Cross the 4096-sample input boundary without double-counting the attack.
+bed = tmp / 'held-note.wav'
+start = 4096 * 4 - 7
+samples = []
+for i in range(26000):
+    tone = round(9000 * math.sin(math.tau * 73 * i / 44100))
+    high = (1450 if i % 2 else -1450) if start <= i < start + 320 else 0
+    samples.append((i, tone, tone + high))
+write_pcm(bed, len(samples), samples)
+bright = [e for e in compare(bed) if abs(e[0]-start) < 1764]
+if len(bright) != 1 or bright[0][1] != 0 or abs(bright[0][0]-start) > 2 or bright[0][3] < 900:
+    raise ValueError(f'Masked attack missing, duplicated, mistimed or misclassified: {bright}')
+if not 480 <= bright[0][2] <= 650:
+    raise ValueError('Treble-only contribution exceeds its allowed range')
+write_pcm(bed, len(samples), [(i, left, left) for i, left, _ in samples])
+if any(abs(e[0]-start) < 1764 for e in compare(bed)):
+    raise ValueError('A held tone created a spurious attack at a buffer boundary')
+print('PASS: a masked treble attack produced one stereo mix cue with no extra impulse on a held note')
 
 empty = tmp / 'zero-frames.wav'
 bad = tmp / 'bad-header.wav'

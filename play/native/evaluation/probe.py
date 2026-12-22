@@ -1,4 +1,4 @@
-"""Optional Linux host comparison with three synthetic stereo fixtures."""
+"""Optional Linux host comparison with six synthetic stereo fixtures."""
 import argparse
 import hashlib
 import json
@@ -77,6 +77,45 @@ def fixture(path, bpm):
     return marks
 
 
+def control(path, kind):
+    marks = {name: [] for name in ("kick", "snare", "hat", "bass", "vowel")}
+    rng = np.random.default_rng(273)
+    time = np.arange(FRAMES) / RATE
+    # Sustained harmonics under a sparse kit with 23 ms of swing.
+    bed = (.055*np.sin(2*np.pi*146.83*time) + .012*np.sin(2*np.pi*293.66*time)) * (1-np.exp(-time/.25))
+    stereo = np.column_stack([bed, .82*bed])
+    x = np.arange(round(.35 * RATE)) / RATE
+    for n in range(36):
+        at = round((.45 + .28*n + .023*(n % 2) + rng.uniform(-.012, .012)) * RATE)
+        if n % 4 == 0:
+            key = "kick"
+            attack = .0025 if kind == "soft" else .00025
+            sig = .72*np.exp(-x/.085)*(1-np.exp(-x/attack))*np.sin(2*np.pi*(53*x+1.2*(1-np.exp(-x/.018))))
+            if kind != "soft":
+                sig += .13*rng.normal(size=x.size)*np.exp(-x/.001)
+        elif n % 4 == 2:
+            key = "snare"
+            sig = .23*np.exp(-x/.063)*rng.normal(size=x.size) + .19*np.exp(-x/.045)*np.sin(2*np.pi*197*x)
+        else:
+            key = "hat"
+            sig = .035*np.exp(-x/.034)*rng.normal(size=x.size)
+        if kind != "decoy":
+            marks[key].append(at)
+            stereo[at:at+len(x)] += sig[:, None]*[1., 1+(-1)**n*.27]
+        if kind != "soft" and n % 2 == 0:
+            # Bright, picked notes between the drums. These are real melodic
+            # attacks but false positives if classified as percussion.
+            pos = at + round(.133 * RATE)
+            freq = rng.choice([659.25, 880., 1174.66])
+            pick = sum(np.cos(2*np.pi*h*freq*x)/h**.65 for h in range(1, 14))
+            y = .07*(1-np.exp(-x/.0004))*np.exp(-x/.072)*pick
+            stereo[pos:pos+len(x)] += y[:, None]*[1, .35]
+    with wave.open(str(path), "wb") as writer:
+        writer.setparams((2, 2, RATE, FRAMES, "NONE", "not compressed"))
+        writer.writeframes((np.clip(stereo, -1, 1)*32767).round().astype("<i2").tobytes())
+    return marks
+
+
 def measure(command, marks, separated):
     result = json.loads(subprocess.check_output(command, timeout=180))
     if (result["rate"], result["frames"], result["lanes"]) != (RATE, FRAMES, 226 if separated else 1):
@@ -105,12 +144,12 @@ def main():
         if hashlib.file_digest(model, "sha256").hexdigest() != SHA256:
             raise SystemExit("Unexpected SCNet graph digest")
     with tempfile.TemporaryDirectory() as folder:
-        for bpm in (96, 128, 160):
-            path = Path(folder) / f"{bpm}.wav"
-            marks = fixture(path, bpm)
+        for case in (96, 128, 160, "soft", "busy", "decoy"):
+            path = Path(folder) / f"{case}.wav"
+            marks = fixture(path, case) if isinstance(case, int) else control(path, case)
             raw = measure([args.mix.resolve(), path], marks, False)
             stems = measure([args.scnet.resolve(), path, args.model], marks, True)
-            print(json.dumps({"bpm": bpm, "mix": raw, "scnet": stems}), flush=True)
+            print(json.dumps({"case": case, "mix": raw, "scnet": stems}), flush=True)
 
 
 if __name__ == "__main__":
