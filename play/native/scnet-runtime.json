@@ -1,0 +1,18 @@
+{
+  "ndk": "28.2.13676358",
+  "onnxruntime": "1.25.1",
+  "aar_sha256": "08ccb60c93bd027843e8227743ddcb0275a00ee706cb0df4bae91cc1a21a55f5",
+  "headers": {
+    "onnxruntime_c_api.h": "4763b298a1ab8b5df88c3949b560c1e00a3605e61995d2d3243fd8007679d585",
+    "onnxruntime_cxx_api.h": "e713be1d2b5a11a0750e6a581c11c1d0d589324084fe7bf8b09064eba3835b9d",
+    "onnxruntime_cxx_inline.h": "9e6acacecdaa153b3e0fd1676e9cf0c01e974fb24e309381a91de9161039ff03",
+    "onnxruntime_ep_c_api.h": "cf9d5508894b09cb0b0f84405de873a0ba78a35c01ffc28b14096c65fe7abbff",
+    "onnxruntime_float16.h": "88b242845d25981633a0bbd1c148e273cf8bfb016ea3f57c4af41a06530f72b0"
+  },
+  "sha256": {
+    "arm64-v8a": "098edb96e6e7b16be575968abfdce9347a9a2aff92aea07951cfe9569590ea27",
+    "armeabi-v7a": "edfb4962a5cad2ea0ffaa3b9c5f4143ebcd26979f9fa9cc30be8c70f9cb1505c",
+    "x86": "b4578fb7300e3bd3e9504aec7eb832ca7efb9bf2ef4684ef98925e666ba484f2",
+    "x86_64": "94767530ee67cd9ad33fcd8870f935a45d6fccb462104ef0978e4138f72f9acb"
+  }
+}

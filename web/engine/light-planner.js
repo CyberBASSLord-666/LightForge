@@ -25,6 +25,8 @@
        !Number.isSafeInteger(record.frames)||record.frames<1||record.frames>44100*14400||
        Math.abs(record.frames-duration*44100)>.51||!Number.isInteger(record.lanes)||
        record.lanes<1||record.lanes>255||!Array.isArray(record.events)||record.events.length>8192)return null;
+    // SCNet v1 has four sources (1,5,6,7) and an optional mixed clock (0).
+    if(record.provider.startsWith('scnet-')&&![226,227].includes(record.lanes))return null;
     let previous=-1,last=-1;
     const out=[];
     for(const row of record.events){
@@ -256,6 +258,12 @@
     const timing=options?.timing;
     let token=timing?.begin('performance.choreography_planning'),scope='light-candidate-planning';
     try{
+    // An SCNet drum transient is not a named kit piece or a new beam target.
+    // Keep the original stereo clock for beat, beam and cabin choreography.
+    const separated=m.nativeProvider?.startsWith('scnet-');
+    const sourceHits=s.sourceAccents===true&&s.nativeAccents===true&&!s.vehicleTimingCalibration?.enabled&&
+      (separated||m.nativeProvider?.startsWith('stereo-attack-'))?m.nativeHits:null;
+    if(separated)m={...m,nativeHits:m.nativeHits.filter(hit=>hit.lane===0)};
     const ctx=context(m),step=s.stepMs/1000,shift=s.offsetMs/1000,end=show.frameCount*step-step;
     const recoveryFrames=Math.ceil(.08/step-1e-9);
     const outputs=PROFILE.outputs.filter(o=>o.available&&o.kind==='light'),byId=new Map(outputs.map(o=>[o.id,o]));
@@ -922,6 +930,136 @@
         return true;
       });
     }
+    // A source can shape a burst the arranger already earned. Work on the
+    // whole attack frame after allocation, so reducing a busy gesture cannot
+    // make room for previously rejected flashes. Never split a pair or move
+    // a beat, a main beam, a role target or a structural arrival.
+    let sourceAccents;
+    if(sourceHits?.length&&!m.silent){
+      const roles=['mix','drums',null,null,null,'bass','vocals','other'];
+      sourceAccents={provider:m.nativeProvider,groups:0,retimed:0,removedCues:0,
+        roles:{mix:0,drums:0,bass:0,vocals:0,other:0}};
+      const edits=new Set((s.manualCues||[]).map(c=>c.outputId));
+      const guides=(s.musicCues||[]).concat(s.vocalRegions||[]);
+      const details=new Set(['detected high attack','detected bass attack','detected mid attack','offbeat detail']);
+      const eligible=c=>details.has(c.kind)&&!edits.has(c.id)&&!c.role&&!c.manual&&!c.fade&&!c.release&&
+        !c.semanticTargetAttack&&!c.semanticRhythmAttack&&(!c.semanticTier||['micro','secondary','primary'].includes(c.semanticTier));
+      const ordered=accepted.slice().sort((a,b)=>a.a-b.a||a.serial-b.serial);
+      const retired=new Set();
+      let nextTime=-Infinity;
+      for(let first=0,last;first<ordered.length;first=last){
+        const cue=ordered[first],frame=cue.a,scene=show.sections[cue.sectionIndex],time=cue.start-shift;
+        last=first+1;
+        while(last<ordered.length&&ordered[last].a===frame)last++;
+        if(frame===0||scene.locked||scene.intensity<.12||s.sectionOverrides?.[scene.index]?.take!==undefined||
+           time<nextTime||!ctx.active((frame+.5)*step-shift))continue;
+        const group=ordered.slice(first,last);
+        if(!group.every(c=>eligible(c)&&c.sectionIndex===cue.sectionIndex))continue;
+        const high=group.some(c=>c.kind==='detected high attack'&&c.strength>=.65);
+        const mid=group.some(c=>c.kind==='detected mid attack');
+        const bass=group.some(c=>c.kind==='detected bass attack');
+        // An explicit eighth-note grid pulse is not acoustic evidence.
+        if(!high&&!mid&&!bass)continue;
+        // A matching spectral peak can survive in the analysis even if that
+        // band's original fixture was busy. Require the same export frame.
+        const bands={};
+        for(let j=lower(m.onsets,time-step,'time');j<m.onsets.length&&m.onsets[j].time<=time+step;j++){
+          const o=m.onsets[j];
+          if(Math.round((o.time+shift)/step)===frame&&ctx.samePassage(time,o.time))
+            bands[o.band]=Math.max(bands[o.band]||0,o.strength);
+        }
+        let best=null,score=-Infinity;
+        for(let j=lower(sourceHits,time-.03,'time');j<sourceHits.length&&sourceHits[j].time<=time+.03;j++){
+          const hit=sourceHits[j],lane=hit.lane,delta=Math.abs(hit.time-time);
+          if(!ctx.samePassage(time,hit.time))continue;
+          if(!lane){
+            // A quiet treble cue can refine a confirmed high attack by a
+            // single export frame. It cannot propose or redirect a lamp.
+            if(!high||mid||bass||hit.strength<.33||delta>.020||
+               Math.abs(Math.round((hit.time+shift)/step)-frame)!==1)continue;
+          }else{
+            if(!separated||group.length<2&&!(lane===5&&cue.id==='brakes'))continue;
+            // A strong matching peak can corroborate a quieter side answer,
+            // never a primary beam or a claim of instrument identity.
+            const sideEvidence=lane===7&&Math.max(bands.high||0,bands.mid||0)>=.85;
+            if(hit.strength<(sideEvidence?.45:.48)||
+               lane===5&&(!bass&&!(bands.bass>=.75)||!bassFocus||s.bassOffsetMs)||
+               lane===6&&(!mid&&!(bands.mid>=.75)||!vocalFocus||s.vocalOffsetMs)||
+               lane===7&&!mid&&!high)continue;
+          }
+          const rank=(lane?2:0)+hit.strength-.30*delta/.03;
+          if(rank>score){score=rank;best=hit;}
+        }
+        if(!best)continue;
+        const role=roles[best.lane],t=best.time,start=t+shift,a=Math.round(start/step);
+        if(a<=0||t<nextTime)continue;
+        // Crisp paired turns, sustained tail weight, longer signature
+        // phrasing and a side answer. "Other" need not be a guitar or synth.
+        const left=Math.abs(best.pan)>=.38?best.pan<0:(ctx.phraseAt(t)+scene.variant)%2===0;
+        const ids=role==='drums'?['left-front-turn','right-front-turn']:
+          role==='bass'?(group.length===1?['brakes']:['left-tail','right-tail']):role==='vocals'?['left-signature','right-signature']:
+          role==='other'?(left?AMBER_L:AMBER_R).slice(1):group.map(c=>c.id);
+        const hold=role==='vocals'?.22+.10*best.strength:role==='bass'?.16+.05*best.strength:
+          role==='drums'?.11:.14;
+        const span=role==='mix'?Math.max(...group.map(c=>c.b-c.a)):Math.round(hold/step);
+        const stop=(a+span)*step,until=stop-shift;
+        const from=Math.min(frame,a)*step,to=Math.max(stop,...group.map(c=>c.b*step));
+        const available=id=>enabled(id)&&!edits.has(id)&&!reserved(id,a*step,stop);
+        // Respect both the soundtrack section and the actual output interval
+        // after offset. A neighboring locked take owns its frame boundaries.
+        if(from<scene.start||to>scene.end||stop>end+1e-8||until>scene.end||
+           ctx.activeEnd(t,until)<until||!ctx.active((a+.5)*step-shift)||!ids.every(available))continue;
+        if(guides.some(g=>g.start<to-shift&&g.end>from-shift))continue;
+        // Release only the original bundle for the usual placement checks.
+        // If either destination is unavailable, restore it unchanged.
+        for(const c of group){
+          const lane=lanes.get(c.id);
+          lane.splice(lower(lane,c.a,'a'),1);
+        }
+        const stage=(id,i)=>{
+          const original=group[i],finish=role==='mix'?(a+original.b-original.a)*step:stop;
+          const changed={...original,id,start,end:finish,releaseStart:finish,target:start,musicTime:t,
+            sourceAccent:role,sourceEventTime:t,sourceStrength:best.strength,originalStart:original.start};
+          if(role!=='mix'){
+            changed.kind='source '+role+' accent';
+            changed.bilateralGroup=role==='other'||ids.length===1?null:'source-'+frame;
+          }
+          return {cue:changed,slot:placement(changed)};
+        };
+        let staged=ids.map(stage);
+        // A centered response can change sides when the preferred lamps are
+        // busy. Never reverse a measured pan to force a placement.
+        if(role==='other'&&Math.abs(best.pan)<.38&&staged.some(x=>x.slot.reason==='collision')){
+          const other=ids.map(mirror);
+          if(other.every(available))staged=other.map(stage);
+        }
+        if(staged.some(x=>!x.slot.ok||(x.slot.b-x.slot.a)*s.stepMs<100)){
+          for(const c of group){
+            const lane=lanes.get(c.id);
+            lane.splice(lower(lane,c.a,'a'),0,c);
+          }
+          continue;
+        }
+        for(const c of group)retired.add(c);
+        if(role!=='mix'){
+          const replaced=group.filter(c=>c.bilateralGroup).length/2;
+          const added=staged[0].cue.bilateralGroup?1:0;
+          symmetry.filteredPairs+=replaced;
+          symmetry.requestedPairs+=added;
+          symmetry.acceptedPairs+=added-replaced;
+        }
+        for(const entry of staged)accept(entry.cue,entry.slot);
+        sourceAccents.roles[role]++;sourceAccents.groups++;
+        sourceAccents.removedCues+=group.length-staged.length;
+        if(frame!==a)sourceAccents.retimed++;
+        nextTime=t+(scene.style==='cinematic'?.5:role==='vocals'?.4:.26);
+      }
+      if(retired.size){
+        let n=0;
+        for(const c of accepted)if(!retired.has(c))accepted[n++]=c;
+        accepted.length=n;
+      }
+    }
     timing?.end(token,{scope});scope='accepted-light-frame-commands';token=timing?.begin('performance.vehicle_realization');
     const frames=show.frames;
     for(const cue of accepted){
@@ -956,6 +1094,7 @@
       symmetry:{...symmetry,policy:'Requested left/right pairs are allocated atomically; intentional alternating detail and disabled outputs stay independent.'},
       boundaryClipping:{startClippedOutputCues:accepted.filter(c=>c.boundaryClip?.start).length,endClippedOutputCues:accepted.filter(c=>c.boundaryClip?.end).length,releaseOmittedOutputCues:accepted.filter(c=>c.releaseOmittedForBoundary).length,scope:'Source spans intersect the export interval; pre-show attacks are not retimed or credited as synchronized attacks.'},
       ...(instruments?{instruments}:{}),
+      ...(sourceAccents?{sourceAccents}:{}),
       ...(semanticTargetAllocation?{semanticTargetAllocation}:{})
     }};
     }finally{timing?.end(token,{scope});}

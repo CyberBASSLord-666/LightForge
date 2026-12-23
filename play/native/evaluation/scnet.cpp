@@ -1,7 +1,6 @@
-// Optional Linux host evaluation. The caller must verify the model digest
-// before construction. No vendor runtime or graph is embedded in LightForge.
-#include "../cues.hpp"
-#include <onnxruntime_cxx_api.h>
+// Shared Android and Linux SCNet provider. The caller verifies model bytes
+// before construction. No runtime or graph is embedded in this library.
+#include "../scnet.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -25,8 +24,7 @@ void poll(const Output& out) {
     if (out.cancelled()) throw std::runtime_error("SCNet cancelled");
 }
 
-// Fixed-size reference implementation, avoiding a separate FFT dependency for
-// the host probe. An Android backend can replace it against the same fixtures.
+// Shared fixed-size transform keeps Android and Linux on the same signal path.
 class Transform {
     using Complex = std::complex<double>;
     std::array<Complex, fft / 2> roots{};
@@ -75,6 +73,10 @@ void checkShape(const Ort::ConstTensorTypeAndShapeInfo& info, const std::array<i
 class Scnet final : public Provider {
     Ort::Env env{ORT_LOGGING_LEVEL_ERROR, "lf-scnet"};
     Ort::Session session;
+    Ort::RunOptions defaultRun{nullptr};
+    Ort::RunOptions& run;
+    WindowProgress progress;
+    int windows = 0;
     Transform transform;
     std::vector<Stereo> pending;
     std::array<std::vector<Stereo>, 4> tail;
@@ -184,7 +186,7 @@ class Scnet final : public Provider {
         const char* inputNames[]{"mix_spec"};
         const char* outputNames[]{"stems_spec"};
         poll(out);
-        auto result = session.Run(Ort::RunOptions{nullptr}, inputNames, &in, 1, outputNames, 1);
+        auto result = session.Run(run, inputNames, &in, 1, outputNames, 1);
         poll(out);
         checkShape(result.at(0).GetTensorTypeAndShapeInfo().GetConst(), outputShape);
         const float* data = result.at(0).GetTensorData<float>();
@@ -194,8 +196,13 @@ class Scnet final : public Provider {
         }
     }
 
-public:
-    explicit Scnet(const char* path) : session(env, path, options()) {
+    void windowComplete(const Output& out) {
+        poll(out);
+        if (progress) progress(++windows);
+        poll(out);
+    }
+
+    void checkModel() {
         if (session.GetInputCount() != 1 || session.GetOutputCount() != 1)
             throw std::runtime_error("Unexpected SCNet graph");
         checkShape(session.GetInputTypeInfo(0).GetTensorTypeAndShapeInfo(), inputShape);
@@ -205,6 +212,14 @@ public:
             std::string(session.GetOutputNameAllocated(0, alloc).get()) != "stems_spec")
             throw std::runtime_error("Unexpected SCNet input or output names");
         pending.reserve(window);
+    }
+public:
+    explicit Scnet(const char* path) : session(env, path, options()), run(defaultRun) {
+        checkModel();
+    }
+    Scnet(std::span<const std::uint8_t> model, Ort::RunOptions& opts, WindowProgress notify)
+        : session(env, model.data(), model.size(), options()), run(opts), progress(std::move(notify)) {
+        checkModel();
     }
     const char* id() const override { return "scnet-982289314941-ort1251-w485100-s363825-v1"; }
     unsigned lanes() const override {
@@ -221,6 +236,7 @@ public:
         while (!samples.empty()) {
             if (pending.size() == window) {
                 process(false, out);
+                windowComplete(out);
                 pending.erase(pending.begin(), pending.begin() + step);
                 first += step;
             }
@@ -231,10 +247,18 @@ public:
         if (final) {
             finished = true;
             process(true, out);
+            windowComplete(out);
         }
     }
 };
 } // namespace
+
+std::unique_ptr<Provider> scnet(std::span<const std::uint8_t> model,
+                                Ort::RunOptions& run, WindowProgress progress) {
+    if (model.size() != 12900277 || Ort::GetVersionString() != "1.25.1")
+        throw std::invalid_argument("Unexpected SCNet model size or ONNX Runtime version");
+    return std::make_unique<Scnet>(model, run, std::move(progress));
+}
 
 std::unique_ptr<Provider> scnet(const char* modelPath) {
     if (!modelPath || !*modelPath) throw std::invalid_argument("SCNet requires a verified model path");

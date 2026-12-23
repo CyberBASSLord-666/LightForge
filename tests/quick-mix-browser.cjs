@@ -64,9 +64,22 @@ async function main() {
         window.Android={
           startNativeCues(id){return id;},
           pollNativeCues(id){return id?JSON.stringify(payload):'null';},
-          cancelNativeCues(){}
+          cancelNativeCues(){},...window.scnetStub
         };
       },nativeInput);
+    }
+    const advanced=process.env.LF_TEST_SCNET_JSON;
+    if(advanced){
+      const c=JSON.parse(fs.readFileSync(advanced,'utf8'));
+      await page.addInitScript(cues=>{
+        window.scnetStub={startScnet(){return 'demo';},cancelScnet(){},
+          scnetBenchmarkRequested(){return false;},
+          pollScnet(){return JSON.stringify({status:'complete',cues,windows:8,
+            sourceSHA256:'a'.repeat(64),elapsedMs:123,
+            modelSHA256:'98228931494151762a1c4ab1ec7899a894b1f81fd4a509921a9d2f9bacc50845'});}
+        };
+        Object.assign(window.Android||{},window.scnetStub);
+      },c);
     }
     await page.goto(origin+'/index.html');
     await page.locator('#loadDemo').click();
@@ -109,6 +122,17 @@ async function main() {
     if(cues){
       const actual=await page.evaluate(()=>LightForgeApp.state.music.nativeCues);
       assert.deepEqual(actual,nativeInput);
+      if(advanced){
+        await page.locator('#scnetEnhance').click();
+        await page.waitForFunction(()=>LightForgeApp.state.music.scnet && LightForgeApp.currentShowMatches(),null,{timeout:15000});
+        const refined=await page.evaluate(()=>LightForgeApp.state.show.choreography.lighting.sourceAccents);
+        assert.ok(refined.groups>0);
+        console.log('Verified source routing',refined);
+        await page.locator('#scnetEnhance').click();
+        await page.waitForFunction(()=>!LightForgeApp.state.music.scnet && LightForgeApp.currentShowMatches());
+        assert.deepEqual(await page.evaluate(()=>LightForgeApp.state.music.nativeCues),nativeInput);
+        assert.equal(await page.evaluate(()=>LightForgeApp.state.compiled.sha256),proof.digest);
+      }
       assert.equal(await page.locator('#nativeAccents').isChecked(),true);
       assert.equal(await page.locator('#nativeAccents').isDisabled(),false);
       console.log('Native input verified',actual.provider,actual.events.length);

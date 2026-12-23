@@ -22,6 +22,12 @@ on:
       - 'tests/quick-window.test.cjs'
       - 'tests/native-cues.test.cjs'
       - 'tools/native_cues.py'
+      - 'tools/*scnet*.py'
+      - 'web/engine/show-engine.js'
+      - 'tests/source-accents.test.cjs'
+      - 'tests/scnet-qa.test.cjs'
+      - 'android/src/com/cyberbasslord/lightforge/*Scnet*.java'
+      - 'android/src/com/cyberbasslord/lightforge/MainActivity.java'
       - 'web/engine/light-planner.js'
       - 'android/src/com/cyberbasslord/lightforge/NativeCueJob.java'
       - 'web/analysis/worker.js'
@@ -55,7 +61,7 @@ jobs:
           python3 -m unittest discover -s play/tests
           python3 -m unittest discover -s store/tests
           npm ci --ignore-scripts --no-audit --no-fund
-          node --test tests/native-cues.test.cjs tests/quick-only.test.cjs tests/quick-window.test.cjs tests/device-analysis-advice.test.cjs tests/main-beams.test.cjs tests/privacy.test.cjs tests/recurrence-worker.test.cjs
+          node --test tests/source-accents.test.cjs tests/scnet-qa.test.cjs tests/native-cues.test.cjs tests/quick-only.test.cjs tests/quick-window.test.cjs tests/device-analysis-advice.test.cjs tests/main-beams.test.cjs tests/privacy.test.cjs tests/recurrence-worker.test.cjs
       - name: Check the demo from import to exported frames
         run: |
           npx playwright install --with-deps chromium --only-shell
@@ -87,6 +93,8 @@ jobs:
           export PATH="$JAVA_HOME/bin:$PATH"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           bash tools/build_play.sh --qa
+          bash play/tests/run-scnet.sh
+          python3 tools/build_scnet_qa.py
           export LF_TEST_CUES_JSON="$RUNNER_TEMP/cues.json"
           node tests/quick-mix-browser.cjs --native-cues play/build/staged-unified/assets
           node play/tests/cached-host.cjs > build/play/cached-host.json

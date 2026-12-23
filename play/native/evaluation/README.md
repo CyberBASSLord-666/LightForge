@@ -1,6 +1,6 @@
 # Compact SCNet evaluation on Linux
 
-This optional C++20 provider separates drums, bass, vocals and other instruments for the same cue extractor as the mix provider. The drum stem contains the whole kit. The vocal stem does not supply sung notes. Neither the weights nor ONNX Runtime headers are included here. The Android builds do not load this provider.
+This optional C++20 provider separates drums, bass, vocals and other instruments for the same cue extractor as the mix provider. The drum stem contains the whole kit. The vocal stem does not supply sung notes. Neither the weights nor ONNX Runtime headers are included here. Android qualification uses the same provider through the [SCNet JNI adapter](../README.md#scnet-job-lifecycle). The native Quick Mix build remains independent.
 
 ## Reproduce a local comparison
 
@@ -53,7 +53,7 @@ Mix cues include any instrument. A picked note can provide useful timing, but tu
 
 - The graph takes four complex spectrogram planes in left real, left imaginary, right real, right imaginary order. Each window holds 485,100 stereo frames. The signal is zero-padded to 486,400 before centered reflection. The rectangular transform uses 4,096 samples, hop 1,024 and unitary scaling. The inverse averages overlapping frames and crops to the original length.
 - The [reference pipeline](https://github.com/audiojs/neural/tree/main/packages/neural-separate) uses whole-track normalization and a 2.75 s stride. This streaming experiment normalizes each 11 s window independently, advances 8.25 s and crossfades the shared 2.75 s linearly. A nearly cancelling stereo pair uses stereo power for scaling. Each incomplete final window uses reflection above half length and zeros otherwise. The first and last windows use no extra context beyond the song. Evaluate seams, especially on loudness changes.
-- The provider emits all four lanes on the source sample clock. A short track still costs one full inference unless silent. One extra sample after a full window can require another inference. Cancellation is checked around each blocking ONNX call and during the transforms. Production use needs a bounded cancellation path, thermal and memory checks on actual phones and a verified fallback.
+- The provider emits all four lanes on the source sample clock. A short track still costs one full inference unless silent. One extra sample after a full window can require another inference. The Linux CLI runs synchronously. The Android worker checks cancellation during transforms and can request termination inside a blocking inference. Measure cancellation latency, temperature and memory on target phones and verify fallback before production use.
 - On an AMD EPYC Linux host with four CPU inference threads and the memory arena and memory patterns disabled, a synthetic 11-second test took 4.23–5.83 s for processing, plus about 0.25–0.28 s for startup. One extra frame took the total processing time to 8.63–9.03 s. The highest process memory observed across those runs was 1.34 GiB. These small probes do not establish Android performance or parity with another separator.
 
 ## Distribution review

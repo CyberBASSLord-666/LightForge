@@ -1,6 +1,6 @@
-# Native audio processing for Quick Mix
+# Native audio processing for Quick Mix and SCNet qualification
 
-This optional Android build adds a C++20 stereo attack detector to Quick Mix. It still uses the compact rhythm transformer in the web worker. No provider SDK, separation graph, network client or secret is part of this build. The [Linux experiment](evaluation/README.md) exercises a real four-stem separator behind the same C++ interface.
+The native Quick Mix build runs a C++20 stereo attack detector alongside the compact rhythm transformer in the web worker. It contains no separator or paid SDK. The [four-stem provider](evaluation/README.md) uses the same C++ interface in a separate library for Android qualification and Linux comparisons. Advanced execution is restricted to the dedicated QA package.
 
 ## Reproduce the Android build
 
@@ -16,6 +16,26 @@ bash tools/build_play.sh --native-cues
 The unsigned AAB is in `play/app/build/native-cues/outputs/bundle/release/app-release.aab`. Read `build/play/native-cues/verified.json` for the inventory. This variant uses the same version code and package ID as the other candidates. Upload only one. The ordinary Quick Mix and full builds do not require an NDK.
 
 The cross-compiler targets API 26 for ARM64, ARMv7, x86 and x86-64. Each library has 16 KB segment alignment. The native libraries are independently pinned in [runtime.json](runtime.json). The verifier also checks every bundled graph, the existing runtime libraries and the NDK notice. When changing compiled sources, rebuild in a clean directory with the pinned toolchain, review the new binaries and update the four digests together. Preserve the full release's existing runtime verification.
+
+### Exercise SCNet on Linux
+
+The JNI adapter links against the existing ONNX Runtime library. The [SCNet build manifest](scnet-runtime.json) records NDK r28c, five headers from the verified ONNX Runtime 1.25.1 Android archive and the four library digests. The [build script](../../tools/scnet_native.py) checks each staged runtime before linking. Build directories can vary without changing the digests. A change to compiled code or dependencies requires inspecting the new libraries and replacing all affected pins together.
+
+Use a Linux x86-64 host with JDK 17, Python 3.11+, a C++20 compiler and enough memory for the [inference working set](evaluation/README.md). The first command provisions the pinned inputs outside the checkout. The two tests run offline.
+
+```bash
+python3 tools/play_runtime.py --unified
+python3 -m unittest play/tests/test_scnet_native.py
+bash play/tests/run-scnet.sh
+```
+
+The integration test loads the production NativeScnet class and a test double for its Android service. It compares the first 11 seconds of the demo byte for byte between the direct CPU provider and JNI. It exercises cancellation before entry, during processing and from the progress callback, overlapping owners, stale tokens, callback failure, malformed inputs, restart and an extra sample after a full silent window. It does not measure device memory, thermals, music recognition accuracy or the Android service lifecycle.
+
+### SCNet job lifecycle
+
+The service verifies the bundled graph's size and SHA-256, then passes that exact private byte array over JNI. The worker makes a native copy and constructs its session from memory. The graph path is never reopened. The canonical WAV stays on the native side. Only completed v1 events can leave the adapter. The four lanes are drums, bass, vocals and other, giving a mask of 226. Each complete 11-second window, including a silent or padded final window, advances progress exactly once. The stride is 8.25 seconds.
+
+The service marks an interrupted token cancelled before it calls the native cancel method. The worker checks the flag on entry and during processing. A token-specific ONNX Runtime termination request can interrupt a running inference. Session construction and a kernel already in progress can take time to return. Cancellation never hands the session to another thread or releases the slot early. The worker tears down the session and its audio buffers before retiring. No partial timeline is published. Keep Advanced gated pending device qualification and the [distribution review](evaluation/README.md#distribution-review).
 
 ### Browser replay
 
@@ -35,7 +55,7 @@ This test injects a real host cue record at the WebView boundary. Use the Linux 
 
 1. Quick Mix measures the rhythm and phrase structure as usual. For a new analysis the optional edition asks Android for a cue record. The Java job accepts only a current private project and reads its canonical 44.1 kHz stereo PCM16 WAV. Cancellation, a changed source, a stale WebView, timeout, failure or incomplete coverage discards the result. The normal analysis remains available if the provider fails.
 2. The detector measures level rises against a local envelope using stereo power in 88-sample blocks. Version 2 adds an independent second-difference filter to reveal short, bright attacks under sustained low notes. It keeps the original broadband candidates, adds treble cues only outside their spacing windows and caps their strength at 650 out of 1,000. Both observations stay on the original mix lane. The directional value is the difference in right and left power divided by total power. Mixed cues can refine a qualified beam attack by at most 12 ms and steer directional details toward clear stereo attacks. They cannot independently create main-beam targets. The detector does not identify instruments or sung notes.
-3. A future isolated drum, kick or snare lane can propose additional main-beam candidates. The normal energy, context, spacing, priority, manual and output rules still apply. Vocal and bass lanes are retained for evaluation. This release does not convert those attacks into pitches. The native sidecar is consumed only during lighting decisions, leaving movement planning and the semantic analysis unchanged.
+3. An isolated drum, kick or snare lane can propose additional main-beam candidates. The normal energy, context, spacing, priority, manual and output rules still apply. Vocal and bass lanes are retained for evaluation. This release does not convert those attacks into pitches. The native sidecar is consumed only during lighting decisions, leaving movement planning and the semantic analysis unchanged.
 4. The saved project includes the provider revision and cues in its compiled input digest. Reopening or comparing takes reuses them. **Stereo accents** in Compose switches between the enhanced and baseline arrangement without another inference pass. An older project requires explicit reanalysis to obtain the cues. The detector thins events on long songs to fit 8,192 rows. The host bridge also caps the transfer at 512 KiB.
 
 ## Adding a licensed provider

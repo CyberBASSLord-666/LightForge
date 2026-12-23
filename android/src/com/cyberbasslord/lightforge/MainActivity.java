@@ -205,7 +205,8 @@ public final class MainActivity extends Activity {
         s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMediaPlaybackRequiresUserGesture(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSupportMultipleWindows(false);
         s.setBuiltInZoomControls(false);s.setTextZoom(100);s.setDatabaseEnabled(false);
-        previewBridge=new Bridge(created,createdGeneration);
+        previewBridge=quickOnly && ScnetService.PACKAGE.equals(getPackageName())
+            ? new ScnetBridge(created,createdGeneration) : new Bridge(created,createdGeneration);
         created.addJavascriptInterface(previewBridge,"Android");
         movieExport=new MovieExportBridge(this,created);
         created.addJavascriptInterface(movieExport,"AndroidMovie");
@@ -620,6 +621,7 @@ public final class MainActivity extends Activity {
         if(bridge!=null&&bridge.ownerWeb==previous){
             previewBridge=null;
             bridge.nativeCues.close();
+            if(bridge instanceof ScnetBridge) ScnetService.retire(((ScnetBridge)bridge).owner);
         }
     }
     private void releasePreview(WebView previous){
@@ -749,12 +751,84 @@ public final class MainActivity extends Activity {
             finally{if(!picker)diagnosticExporting.set(false);}
         });
     }
-    public final class Bridge {
+    /** Only the dedicated QA package exposes these bridge methods to its local document. */
+    public final class ScnetBridge extends Bridge {
+        private final Object owner=new Object();
+        private volatile String fixtureId, fixtureSHA;
+        private volatile boolean reportPending;
+        ScnetBridge(WebView view,long generation){super(view,generation);}
+        private boolean active(){
+            return quickOnly && ScnetService.PACKAGE.equals(getPackageName()) && previewBridge==this
+                && ownsCurrentCompletedRestoreBridge();
+        }
+        @JavascriptInterface public String startScnet(String projectId){
+            if(!active()||!foreground||importing||exporting)return "";
+            String token=ScnetService.start(MainActivity.this,owner,projects,projectId,
+                fixtureId!=null&&fixtureId.equals(projectId)?fixtureSHA:null);
+            if(!active()){ScnetService.retire(owner);return "";}
+            return token;
+        }
+        @JavascriptInterface public String pollScnet(String token){
+            if(!active())return ScnetService.ERROR;
+            String result=ScnetService.poll(owner,token);
+            return active()?result:ScnetService.ERROR;
+        }
+        @JavascriptInterface public void cancelScnet(String token){
+            if(active())ScnetService.cancel(owner,token);
+        }
+        @JavascriptInterface public synchronized boolean scnetBenchmarkRequested(){
+            if(!active()||reportPending)return false;
+            reportPending=ScnetQaFiles.requested(MainActivity.this);
+            if(reportPending)runOnUiThread(()->{
+                if(active()&&reportPending)getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            });
+            return reportPending;
+        }
+        @JavascriptInterface public synchronized boolean scnetBenchmarkReport(String json){
+            if(!active()||!reportPending||!ScnetQaFiles.report(MainActivity.this,json))return false;
+            reportPending=false;
+            runOnUiThread(()->getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
+            return true;
+        }
+        @JavascriptInterface public boolean importScnetFixture(){
+            if(!active()||!foreground||!claimImport())return false;
+            try {
+                worker.execute(()->{
+                    try(InputStream in=ScnetQaFiles.fixture(MainActivity.this)){
+                        JSONObject metadata=ProjectStore.importAudio(projects,in,"Advanced QA fixture",projectProgress());
+                        String id=metadata.getString("id");
+                        ScnetInput input=new ScnetInput(projects,id);
+                        ProjectPreview.metadata(metadata,input.wav);
+                        String sha=AnalysisJobStore.hash(input.wav);
+                        input.check();
+                        metadata.put("sourceSHA256",sha);
+                        fixtureSHA=sha;
+                        fixtureId=id;
+                        runOnUiThread(()->{
+                            importing=false;
+                            if(active())event("imported",metadata);
+                        });
+                    }catch(Exception failure){
+                        runOnUiThread(()->{
+                            importing=false;
+                            if(active()){
+                                if(cancelled.get())event("cancelled",json("stage","import"));
+                                else error(failure);
+                            }
+                        });
+                    }
+                });
+                return true;
+            }catch(RejectedExecutionException stopped){importing=false;return false;}
+        }
+    }
+
+    public class Bridge {
         private final WebView ownerWeb;
         private final long ownerGeneration;
         private final NativeCueJob nativeCues=new NativeCueJob();
         Bridge(WebView ownerWeb,long ownerGeneration){this.ownerWeb=ownerWeb;this.ownerGeneration=ownerGeneration;}
-        private boolean ownsCurrentCompletedRestoreBridge(){
+        final boolean ownsCurrentCompletedRestoreBridge(){
             return ownerWeb!=null&&ownerWeb==web&&ownerWeb!=completedRestoreTerminatingWebView&&ownerGeneration==previewGeneration
                 &&!isFinishing()&&!(Build.VERSION.SDK_INT>=17&&isDestroyed());
         }

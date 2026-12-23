@@ -307,6 +307,7 @@
       beatDivision:['auto','quarter','eighth'].includes(input.beatDivision)?input.beatDivision:'auto',offsetMs:number('offsetMs',0,-2000,2000),semanticChoreography:input.semanticChoreography===true,motifEvolution:input.motifEvolution===true,vocalChoreography:input.vocalChoreography===true,
       ...(input.mainBeamAccents===true?{mainBeamAccents:true}:{}),
       ...(input.instrumentDetail===true?{instrumentDetail:true}:{}),
+      ...(input.sourceAccents===true&&input.nativeAccents===true?{sourceAccents:true,nativeAccents:true}:{}),
       ...(input.applyLampTiming===true?{applyLampTiming:true}:{}),
       enabled:Object.assign({windows:true,mirrors:true,trunk:true,charge:true,interior:true},input.enabled||{}),optionalFog:false,
       outerBeamRamping:input.outerBeamRamping===true,outputEnabled:normalizeOutputEnabled(input.outputEnabled),manualCues:normalizeManualCues(input.manualCues,input.outerBeamRamping===true),
@@ -534,7 +535,10 @@
     // movement clock or saved user cues. Playback remains the original WAV.
     if(settings?.nativeAccents===true&&music.engine?.quality==='quick'){
       const nativeHits=LIGHTS.nativeEvents?.(music.nativeCues,m.duration);
-      if(nativeHits?.length)m.nativeHits=nativeHits;
+      if(nativeHits?.length){
+        m.nativeHits=nativeHits;
+        m.nativeProvider=music.nativeCues.provider;
+      }
     }
     if(m.silent&&s.manualCues.length){const i=warnings.findIndex(w=>w.includes('This audio is silent.'));if(i>=0)warnings[i]='This audio is silent. Automatic choreography is disabled; your manual cues still play.';}
     const step=s.stepMs/1000,n=Math.ceil(m.duration/step-1e-9),duration=n*step;

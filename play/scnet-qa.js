@@ -1,0 +1,212 @@
+// Staged only in the isolated SCNet QA application. Keep the editor on its
+// current show until the native result and a new, valid compilation agree.
+(function(root){
+  'use strict';
+  const MODEL='98228931494151762a1c4ab1ec7899a894b1f81fd4a509921a9d2f9bacc50845';
+  const PROVIDER='scnet-982289314941-ort1251-w485100-s363825-v1';
+  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  const elapsed=start=>Math.round(performance.now()-start);
+  function check(ok){if(!ok)throw Error('Advanced analysis did not pass verification.');}
+
+  function enrich(music,result,expectedSHA,planner){
+    const c=result?.cues;
+    check(result?.status==='complete'&&result.modelSHA256===MODEL&&
+      /^[a-f0-9]{64}$/.test(result.sourceSHA256)&&(!expectedSHA||result.sourceSHA256===expectedSHA)&&
+      c?.provider===PROVIDER&&c.lanes===226&&planner.nativeEvents(c,music.duration)?.length&&
+      result.windows===1+Math.ceil(Math.max(0,c.frames-485100)/363825));
+    const mix=music.nativeCues;
+    const stereo=mix?.lanes===1&&planner.nativeEvents(mix,music.duration)?.length?mix:null;
+    // Never truncate a source list in time to make room for less specific hits.
+    const join=stereo&&stereo.events.length+c.events.length<=8192;
+    const nativeCues=join?{...c,lanes:227,events:c.events.concat(stereo.events)
+      .sort((a,b)=>a[0]-b[0]||a[1]-b[1])}:c;
+    check(planner.nativeEvents(nativeCues,music.duration));
+    return {...music,nativeCues,scnet:{provider:PROVIDER,modelSHA256:MODEL,
+      sourceSHA256:result.sourceSHA256,windows:result.windows,stereoProvider:stereo?.provider||null,
+      separateMix:join?null:stereo,elapsedMs:result.elapsedMs}};
+  }
+
+  function quick(music){
+    const {scnet,nativeCues,...base}=music;
+    const mix=scnet.separateMix||(nativeCues.lanes===227&&scnet.stereoProvider?
+      {...nativeCues,provider:scnet.stereoProvider,lanes:1,events:nativeCues.events.filter(e=>e[1]===0)}:null);
+    return mix?{...base,nativeCues:mix}:base;
+  }
+
+  function differences(before,after){
+    check(before.frameCount===after.frameCount&&before.stepMs===after.stepMs&&
+      before.frames.length===after.frames.length&&after.frames.length===after.frameCount*200);
+    let changedFrames=0,changedBytes=0,outsideExterior=0;
+    for(let i=0;i<before.frames.length;i+=200){
+      let changed=false;
+      for(let ch=0;ch<200;ch++)if(before.frames[i+ch]!==after.frames[i+ch]){
+        changed=true;changedBytes++;if(ch>=30)outsideExterior++;
+      }
+      if(changed)changedFrames++;
+    }
+    const accents=after.choreography?.lighting?.sourceAccents;
+    return {changedFrames,changedBytes,outsideExterior,frameCount:after.frameCount,stepMs:after.stepMs,
+      beforeTransitions:before.stats.lightTransitions,afterTransitions:after.stats.lightTransitions,
+      groups:accents?.groups||0,retimed:accents?.retimed||0,roles:accents?.roles||{},
+      darkEnd:after.frames.subarray(-200).every(v=>v===0)};
+  }
+
+  if(typeof module!=='undefined'&&module.exports){
+    module.exports={enrich,quick,differences,MODEL,PROVIDER};
+    return;
+  }
+  const app=root.LightForgeApp,android=root.Android;
+  if(!app||!android?.startScnet)return;
+  const {state}=app,button=document.createElement('button'),note=document.createElement('p');
+  const card=document.createElement('section'),dialog=document.createElement('dialog');
+  card.className='guide-card';card.id='scnetCard';
+  button.className='button primary';button.type='button';button.id='scnetEnhance';
+  note.className='fine-print';note.setAttribute('role','status');
+  card.append(button,note);
+  document.querySelector('#workingStudio .quick-actions').after(card);
+  dialog.innerHTML='<h2>SCNet · on device</h2><p role="status"></p><button class="button" type="button">Cancel</button>';
+  dialog.setAttribute('aria-label','Advanced analysis');
+  document.body.append(dialog);
+  const status=dialog.querySelector('p'),cancel=dialog.querySelector('button');
+  let running=false,controller=null;
+  const ready=()=>!!state.project&&!state.busy&&!state.loadingProject&&!state.composing&&
+    app.currentShowMatches()&&state.music?.engine?.quality==='quick';
+  function update(){
+    const advanced=state.music?.scnet?.provider===PROVIDER;
+    card.hidden=!ready();
+    button.disabled=running;
+    const title=advanced?'Return to Quick Mix':'Enhance with SCNet';
+    if(button.textContent!==title)button.textContent=title;
+    const accents=state.show?.choreography?.lighting?.sourceAccents;
+    const text=advanced?'SCNet · '+(accents?.groups||0)+' refined accents · '+
+      (state.music.scnet.elapsedMs/1000).toFixed(1)+' s on device. Original audio retained.':
+      'Experimental · Separate drums, bass, vocals and other sounds to refine exterior accents. Runs offline.';
+    if(note.textContent!==text)note.textContent=text;
+  }
+  const stop=()=>controller?.abort();
+  cancel.onclick=stop;
+  dialog.oncancel=e=>{e.preventDefault();stop();};
+  const assertActive=signal=>{if(signal.aborted)throw new DOMException('Canceled','AbortError');};
+  async function analyze(project,signal,report){
+    const start=performance.now(),token=android.startScnet(project.id);
+    check(token);
+    const cancelNative=()=>android.cancelScnet(token);
+    signal.addEventListener('abort',cancelNative,{once:true});
+    try{
+      while(elapsed(start)<3610000){
+        assertActive(signal);
+        const raw=android.pollScnet(token);
+        if(raw){
+          const result=JSON.parse(raw);
+          check(result.status==='complete');
+          Object.assign(report,{pollMs:elapsed(start),nativeMs:result.elapsedMs,
+            inferenceMs:result.inferenceMs,windows:result.windows,sourceSHA256:result.sourceSHA256,modelSHA256:result.modelSHA256});
+          return result;
+        }
+        status.textContent='Separating four sources · '+Math.floor(elapsed(start)/1000)+' s';
+        await delay(250);
+      }
+      throw Error('Analysis timed out.');
+    }catch(e){cancelNative();throw e;}
+    finally{signal.removeEventListener('abort',cancelNative);}
+  }
+  async function change(report={},benchmark=false){
+    check(ready()&&!running);
+    running=true;
+    const snap=app.captureSnapshot(),project=state.project,previous=!!snap.music.scnet;
+    const original=JSON.stringify(snap.settings);
+    const owns=()=>ready()&&state.project===project&&state.music===snap.music&&state.show===snap.show&&
+      JSON.stringify(state.settings)===original;
+    controller=new AbortController();
+    const signal=controller.signal;
+    try{
+      cancel.disabled=false;status.textContent='Preparing the soundtrack…';dialog.showModal();
+      document.getElementById('audio').pause();
+      report.phase=4;
+      const result=previous?null:await analyze(project,signal,report);
+      assertActive(signal);check(owns());
+      report.phase=5;
+      const music=previous?quick(snap.music):enrich(snap.music,result,project.sourceSHA256,root.LightPlanner);
+      const settings={...snap.settings};
+      if(previous){
+        delete settings.sourceAccents;
+        if(snap.music.scnet.wasStereo===null)delete settings.nativeAccents;
+        else settings.nativeAccents=snap.music.scnet.wasStereo;
+      }
+      else{
+        music.scnet.wasStereo=settings.nativeAccents??null;
+        settings.nativeAccents=true;settings.sourceAccents=true;
+        const laneCounts=Array(8).fill(0);
+        music.nativeCues.events.forEach(e=>laneCounts[e[1]]++);
+        report.laneCounts=laneCounts;
+      }
+      status.textContent='Composing and checking the show…';
+      const start=performance.now();
+      const next=await root.ShowCompiler.generate(music,settings,()=>{},signal);
+      report.composeMs=elapsed(start);report.phase=6;
+      assertActive(signal);check(owns()&&next.show.validation.valid);
+      if(!previous){
+        Object.assign(report,differences(snap.show,next.show));
+        check(!report.outsideExterior&&report.afterTransitions<=report.beforeTransitions);
+      }
+      if(benchmark){
+        const t=performance.now(),bytes=root.ShowEngine.fseq(next.show);
+        report.serializeMs=elapsed(t);
+        report.fseqSHA256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
+          n=>n.toString(16).padStart(2,'0')).join('');
+        const again=performance.now();
+        const replay=await root.ShowCompiler.generate(music,settings,()=>{},signal);
+        const copy=root.ShowEngine.fseq(replay.show);
+        report.repeatMs=elapsed(again);
+        report.deterministic=bytes.length===copy.length&&bytes.every((v,i)=>v===copy[i]);
+        check(report.deterministic);
+      }
+      assertActive(signal);check(owns());
+      report.phase=7;cancel.disabled=true;
+      try{
+        await app.restoreSnapshot({...snap,settings,music,showMusic:music,show:next.show,
+          compiled:next.compiled,exportHeader:next.header,renderedSettingsKey:JSON.stringify(settings)});
+        check(state.project===project&&state.music===music&&app.currentShowMatches()&&await app.saveProject());
+      }catch(error){
+        if(state.project===project&&state.music===music){
+          await app.restoreSnapshot(snap,{recordHistory:false});await app.saveProject();
+        }
+        throw error;
+      }
+      report.phase=8;
+    }finally{
+      controller=null;running=false;dialog.close();update();
+    }
+  }
+  button.onclick=()=>change().catch(e=>app.toast(e.name==='AbortError'?'Canceled. Your show is unchanged.':
+    'Could not apply the changes. Check storage and try again.',true));
+  update();
+  document.addEventListener('lightforge:saved',update);
+  setInterval(()=>{if(!document.hidden&&!running)update();},1000);
+
+  // One-shot fixture import is enabled by a marker in this QA package's own
+  // external files directory. Only numeric metrics and digests leave the editor.
+  async function benchmark(){
+    if(!android.scnetBenchmarkRequested?.())return;
+    const start=performance.now(),report={phase:1,passed:false};
+    try{
+      const old=state.project;
+      check(android.importScnetFixture());
+      while((!state.project||state.project===old||!state.project.sourceSHA256||state.loadingProject||state.busy)
+        &&elapsed(start)<90000)await delay(100);
+      check(state.project!==old&&state.project?.sourceSHA256&&!state.loadingProject&&!state.busy);
+      report.importMs=elapsed(start);report.phase=2;
+      const t=performance.now();
+      await app.generate({freshQuick:true});
+      report.quickGenerationMs=elapsed(t);report.phase=3;
+      check(ready()&&!state.music.scnet);
+      report.durationMs=Math.round(state.music.duration*1000);
+      report.analysisMs=state.music.engine?.resourceDiagnostics?.totalWallClockMs??null;
+      await change(report,true);
+      report.passed=true;
+    }catch(e){report.cancelled=e.name==='AbortError';}
+    report.totalMs=elapsed(start);
+    if(!android.scnetBenchmarkReport(JSON.stringify(report)))app.toast('Could not write the test result.',true);
+  }
+  setTimeout(benchmark,1300);
+})(globalThis);
