@@ -38,6 +38,11 @@ for arm in base tuned; do
     if [[ "$arm" == tuned ]]; then
         patch --batch --forward --fuzz=0 "$tmp/NativeDeux.java" < "$patchfile"
         check "$tmp/NativeDeux.java" 94f7a2ea3db04df11b94777882ea058f338e0ceb4f7811494575b72cd18dd77a
+        check "$here/split.patch" ef3e830c93d48eefc8aeb02d7bc945dc9afad69d4875b5e8f5d2ba3c53cbba88
+        patch --batch --forward --fuzz=0 -d "$tmp" -p1 < "$here/split.patch"
+        check "$tmp/NativeDeux.java" e210b6f04029b4f7f7aa012a4f7e92b79dc17993d430083133d7517454fdbc89
+        check "$tmp/NativeExecutionPolicy.java" cfa2b265e34bd3d7680a0d5e0f93782b9f5ede3f41f0dedaf0421d2381be8f33
+        check "$tmp/NativeInferenceProfile.java" 2ab362d4554676b1281427d0fbea922061ebc980ff99af132f6d2e3eb45f1e4c
     fi
     # The same optional ORT settings in both arms. Mode "base" leaves original values intact.
     sed -e 's/setIntraOpNumThreads(config.intraThreads)/setIntraOpNumThreads(Studio.intra(config.intraThreads))/' \
@@ -47,7 +52,7 @@ for arm in base tuned; do
     if [[ "$arm" == base ]]; then
         check "$tmp/$arm/NativeDeux.java" 083ab22120d79afed452448398450c113b1f4a21e69cdae592e20c0fcf1cfa7b
     else
-        check "$tmp/$arm/NativeDeux.java" 59262c89e6cab503b99c9d84955dca83759f55f90325736b8701864d188bd784
+        check "$tmp/$arm/NativeDeux.java" 5c6b86a2be4196cc40922c31648b80ca7cee90d7ab93f29a745af919d08d55ce
     fi
     printf 'package com.cyberbasslord.lightforge; final class Arm { static final String NAME = "%s"; }\n' \
         "$arm" > "$tmp/$arm/Arm.java"

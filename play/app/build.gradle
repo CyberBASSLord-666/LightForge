@@ -23,7 +23,7 @@ android {
     defaultConfig {
         applicationId 'com.cyberbasslord.lightforge'
         if (qa) {
-            applicationIdSuffix(scnetQa ? '.scnetpitch' : '.qa')
+            applicationIdSuffix(scnetQa ? '.scnetphrase' : '.qa')
             ndk { abiFilters 'arm64-v8a' }
         }
         minSdk 26

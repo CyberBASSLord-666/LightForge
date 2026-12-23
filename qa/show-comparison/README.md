@@ -79,7 +79,7 @@ Across the six tracks the number of matched audio peaks within 50 ms increased f
 
 ## Backing-light dynamics trial
 
-This separate offline experiment holds the selected take fixed. It is **outside the installed APK**. The first prototype adjusted holds before selection and lost a bass response. That version was rejected. The current trial runs after generation, checks that the original FSEQ matches byte for byte and changes only selected supporting lights. In a quieter passage it can release a pair sooner. In a sustained loud passage it can extend a hold using only the lamp time already saved. It leaves fully dark frames dark, keeps four frames of recovery and refuses to overwrite a file.
+This offline comparison holds the selected take fixed. The earlier Melody Lab APK omitted these changes. [Phrase Lab](../../play/SCNET-QA.md) offers them as an opt-in QA setting. The first prototype adjusted holds before selection and lost a bass response. That version was rejected. The current trial runs after generation, checks that the original FSEQ matches byte for byte and changes only selected supporting lights. In a quieter passage it can release a pair sooner. In a sustained loud passage it can extend a hold using only the lamp time already saved. It leaves fully dark frames dark, keeps four frames of recovery and refuses to overwrite a file.
 
 Use local JSON with the generator's original `music` including Melody Lab native cues, the chosen `settings` and no audio. Use the canonical WAV for the independent check. Keep the inputs and generated shows private.
 
@@ -94,3 +94,18 @@ The [measured runs](backing-dynamics.json) compare the final Melody Lab selectio
 To measure how closely the lighting follows musical dynamics, rank complete one-second stereo PCM blocks by mean square amplitude. Subtract the average number of active exterior outputs during the bottom fifth from the average during the top fifth. Give each song equal weight. Across the six standalone shows this difference rose from 1.187 to 1.504 outputs. All six differences increased. The generator never sees the evaluation ranks.
 
 The separate 90th to 10th percentile spread improved on four of the six, with small declines on Elevator Music and Yeah. Repeated-passage similarity improved on two, fell on three and held steady on one. This small development set guided the experiment. Physical output, perception and held-out performance remain untested.
+
+### Reuse a recurring phrase without changing the dynamics
+
+The optional second pass searches the song's own chroma and attack evidence for returning phrases. It aligns 3.2-second passages and requires neighbouring searches a second apart to agree on their offset within 40 ms. A returning lamp can hold longer if another supporting lamp in that same second can release sooner. It preserves bilateral pairs, never moves an attack and checks that the total active lamp time in every second is unchanged. The matching step is disabled by default and requires validated recurrence evidence and motif evolution. The same two passes run when Phrase dynamics is enabled in Phrase Lab.
+
+Compare with the first trial above. Both commands use the same frozen selection.
+
+```sh
+node backing-dynamics.cjs selection.json selected.fseq returns.fseq --match-returns
+OPENBLAS_NUM_THREADS=1 python3 -B compare_dynamics.py track.wav trial.fseq returns.fseq
+```
+
+In the [development comparison](phrase-returns.json), repeat cosine rose on Elevator Music (0.506 to 0.517), Auld Lang Syne In The City (0.200 to 0.242) and Major Tom (0.474 to 0.477). The other three standalone scores were unchanged at three decimals. The fleet example changed from 0.190 to 0.191. The mean standalone score rose from 0.439 to 0.449. Each loud-to-quiet difference and each one-second output spread was preserved. The same examples guided the threshold choice, and the largest gain comes from one repeated pair. These small changes need independent evaluation.
+
+The seven reference runs and demo rendered twice with identical bytes and passed the Tesla validator. In the results, `matchedSeconds` counts eligible one-second time slots identified by the search before checking lamp availability, `exchanges` counts applied transfers between supporting groups and `transferred` counts 20 ms frames multiplied by the number of lamps moved.

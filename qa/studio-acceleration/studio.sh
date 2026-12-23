@@ -12,7 +12,7 @@ case "$1" in
     run)
         [ "$#" = 4 ] || usage
         case "$2" in base|tuned) arm=$2 ;; *) usage ;; esac
-        case "$3" in base|spin[468]|cpu[468]|w[48]|w[48]spin|w[48]spin[468]|noKleidi) ;; *) usage ;; esac
+        case "$3" in base|spin[468]|cpu[468]|w[468]|w[468]f[468]|w[48]spin|w[48]spin[468]|noKleidi) ;; *) usage ;; esac
         case "$4" in [0-5]) ;; *) usage ;; esac
         ;;
     *) usage ;;

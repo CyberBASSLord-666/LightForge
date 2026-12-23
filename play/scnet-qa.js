@@ -88,7 +88,17 @@
   note.className='fine-print';note.setAttribute('role','status');
   const compare=document.createElement('button');
   compare.className='text-button';compare.type='button';compare.id='scnetCompare';
-  card.append(button,compare,note);
+  const dynamics=root.ScnetDynamics;
+  const option=document.createElement('label');
+  option.className='toggle';
+  option.innerHTML='<span><b>Phrase dynamics</b><small></small></span>'+
+    '<input type="checkbox" id="scnetPhraseDynamics"><i></i>';
+  const shape=option.querySelector('input'),hint=option.querySelector('small');
+  let choiceFor=null;
+  card.append(option,button,compare,note);
+  const eligible=()=>state.show?.stepMs===20&&!state.settings.offsetMs&&
+    !state.settings.vehicleTimingCalibration?.enabled&&!state.settings.musicCues?.length&&
+    !state.settings.manualCues?.length&&!state.settings.vocalRegions?.length;
   document.querySelector('#workingStudio .quick-actions').after(card);
   dialog.innerHTML='<h2>SCNet · on device</h2><p role="status"></p><button class="button" type="button">Cancel</button>';
   dialog.setAttribute('aria-label','Advanced analysis');
@@ -104,12 +114,27 @@
     compare.hidden=!advanced;
     compare.disabled=running;
     const active=advanced&&state.settings.sourceAccents&&state.settings.nativeAccents;
+    const current=advanced&&state.music.scnet.provider===PROVIDER;
+    const shaped=current&&state.music.scnet.backingProfile===dynamics.PROFILE;
+    if(choiceFor!==state.music||advanced){
+      choiceFor=state.music;
+      shape.checked=!!shaped;
+    }
+    option.hidden=advanced&&!current;
+    shape.disabled=running||(!eligible()&&!shaped)||(advanced&&!active);
+    if(!advanced&&!eligible())shape.checked=false;
+    const stats=state.show?.choreography?.lighting?.backingDynamics;
+    const detail=!eligible()?'Use 20 ms timing, zero global offset and no manual cues, vocal edits or calibration.':
+      current&&!active?'Preview source accents to compare phrase dynamics.':
+      shaped&&stats?(stats.shorter+stats.longer)+' backing holds adjusted · '+(stats.returns?.exchanges||0)+' changes for repeated phrases.':
+      'Give quiet passages space and echo returning phrases without adding flashes.';
+    if(hint.textContent!==detail)hint.textContent=detail;
     const compareTitle=active?'Preview without source accents':'Preview source accents';
     if(compare.textContent!==compareTitle)compare.textContent=compareTitle;
     const title=advanced?'Return to Quick Mix':'Enhance with SCNet';
     if(button.textContent!==title)button.textContent=title;
     const accents=state.show?.choreography?.lighting?.sourceAccents;
-    const text=advanced&&!active?'Quick Mix preview · SCNet details saved on this device.':advanced?'SCNet · '+(accents?.groups||0)+' refined accents · '+(accents?.roles.melody||0)+' melodic gestures · '+(accents?.motifs||0)+' possible recurring phrases · '+
+    const text=advanced&&!active?'Quick Mix preview · SCNet details saved on this device.':advanced?'SCNet · '+(accents?.groups||0)+' refined accents · '+(accents?.roles.melody||0)+' melodic gestures · '+(accents?.motifs||0)+(accents?.motifs===1?' possible recurring phrase · ':' possible recurring phrases · ')+
       (state.music.scnet.cached?'reused verified events':(state.music.scnet.elapsedMs/1000).toFixed(1)+' s on device')+'. Original audio retained.':
       'Experimental · Separate drums, bass, vocals and other sounds. Follow pitched phrases on the exterior lights. Runs offline.';
     if(note.textContent!==text)note.textContent=text;
@@ -150,6 +175,7 @@
     check(ready()&&!running);
     running=true;
     const snap=app.captureSnapshot(),project=state.project,previous=!!snap.music.scnet;
+    const optIn=!previous&&!benchmark&&shape.checked&&eligible();
     const original=JSON.stringify(snap.settings);
     const owns=()=>ready()&&state.project===project&&state.music===snap.music&&state.show===snap.show&&
       JSON.stringify(state.settings)===original;
@@ -162,7 +188,8 @@
       const result=previous?null:await analyze(project,signal,report,benchmark);
       assertActive(signal);check(owns());
       report.phase=5;
-      const music=previous?quick(snap.music):enrich(snap.music,result,project.sourceSHA256,root.LightPlanner);
+      const enriched=previous?quick(snap.music):enrich(snap.music,result,project.sourceSHA256,root.LightPlanner);
+      const music=optIn?dynamics.configure(enriched,true):enriched;
       const settings={...snap.settings};
       if(previous){
         delete settings.sourceAccents;
@@ -244,31 +271,42 @@
       controller=null;running=false;dialog.close();update();
     }
   }
-  compare.onclick=async()=>{
+  async function switchPreview(profile){
     if(!ready()||running||!state.music.scnet)return;
     const snap=app.captureSnapshot(),project=state.project,settings={...snap.settings};
     const active=settings.nativeAccents&&settings.sourceAccents;
-    settings.sourceAccents=!active;
-    settings.nativeAccents=active?snap.music.scnet.wasStereo===true:true;
+    const changeProfile=typeof profile==='boolean';
+    if(changeProfile&&(!active||snap.music.scnet.provider!==PROVIDER||profile&&!eligible())){
+      update();return;
+    }
+    const music=changeProfile?dynamics.configure(snap.music,profile):snap.music;
+    if(!changeProfile){
+      settings.sourceAccents=!active;
+      settings.nativeAccents=active?snap.music.scnet.wasStereo===true:true;
+    }
     running=true;
     try{
       cancel.disabled=false;controller=new AbortController();
       status.textContent='Preparing the comparison…';dialog.showModal();
-      const next=await root.ShowCompiler.generate(snap.music,settings,()=>{},controller.signal);
+      const next=await root.ShowCompiler.generate(music,settings,()=>{},controller.signal);
       assertActive(controller.signal);
       check(ready()&&project===state.project&&snap.music===state.music&&snap.show===state.show&&
         JSON.stringify(snap.settings)===JSON.stringify(state.settings)&&next.show.validation.valid);
       cancel.disabled=true;
-      await app.restoreSnapshot({...snap,settings,show:next.show,compiled:next.compiled,
+      await app.restoreSnapshot({...snap,settings,music,showMusic:music,show:next.show,compiled:next.compiled,
         exportHeader:next.header,renderedSettingsKey:JSON.stringify(settings)});
-      check(app.currentShowMatches()&&await app.saveProject());
+      check(state.music===music&&app.currentShowMatches()&&await app.saveProject());
     }catch(e){
-      if(state.project===project&&snap.music===state.music&&state.show!==snap.show&&
+      if(state.project===project&&music===state.music&&state.show!==snap.show&&
         JSON.stringify(settings)===JSON.stringify(state.settings)){
         await app.restoreSnapshot(snap,{recordHistory:false});await app.saveProject();
       }
       if(e.name!=='AbortError')app.toast('Could not switch the preview.',true);
     }finally{controller=null;dialog.close();running=false;update();}
+  }
+  compare.onclick=()=>switchPreview();
+  shape.onchange=()=>{
+    if(state.music?.scnet)return switchPreview(shape.checked);
   };
   button.onclick=()=>change().catch(e=>app.toast(e.name==='AbortError'?'Canceled. Your show is unchanged.':
     'Could not apply the changes. Check storage and try again.',true));

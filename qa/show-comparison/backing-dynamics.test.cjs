@@ -62,3 +62,55 @@ test('moving a start or modifying the cabin fails even when totals match',()=>{
   show.frames[193]=255;
   assert.throws(()=>verify(before,show.frames,[]));
 });
+
+const {phraseReturns,matchReleases,lampTimes}=require('./backing-dynamics.cjs');
+
+test('harmonic and rhythmic repeats need duration, clear onsets and a consistent clock',()=>{
+  const progression=[0,4,3,5,1,0,3,8,6,9,4,3,10,5,6,0,10,2,4,11,6,0,9,4,8,3,0,4,2,9,11,3,7,5,8,7,8,6,2,5];
+  const chroma=Array.from({length:100*12},(_,i)=>+(progression[Math.floor(i/12)%40]===i%12));
+  const onsets=Array.from({length:100},(_,j)=>({time:j/5,strength:.9,band:'mid'}));
+  const music={recurrenceEvidence:{chroma,chromaStep:.2},onsets};
+  const pairs=phraseReturns(music,1000);
+  assert(pairs.size>0);
+  assert([...pairs.values()].every(n=>Math.abs(n)===400||Math.abs(n)===800));
+  assert.equal(phraseReturns({...music,onsets:[]},1000).size,0);
+  assert.equal(phraseReturns({...music,onsets:onsets.slice(0,4)},1000).size,0);
+  assert.equal(phraseReturns(music,1200).size,0);
+  assert.equal(phraseReturns({...music,recurrenceEvidence:{chroma:chroma.map(()=>0),chromaStep:.2}},1000).size,0);
+});
+
+function repeatFixture(){
+  const frames=new Uint8Array(600*200),cues=[];
+  for(const [ch,b] of [[26,120],[13,115]]){
+    const group=[{a:110,b,sectionIndex:0}];
+    cues.push({group,channels:[ch]});
+    for(let f=110;f<b;f++)frames[f*200+ch-1]=255;
+  }
+  for(let f=410;f<420;f++)frames[f*200+12]=255;
+  const show={frames,frameCount:600,sections:[{end:12}]};
+  return {show,cues,pairs:new Map([[100,300]]),ctx:{samePassage:()=>true,phraseAt:()=>0}};
+}
+
+test('a returning figure exchanges release frames within one second and keeps both attacks',()=>{
+  const {show,ctx,cues,pairs}=repeatFixture(),before=show.frames.slice();
+  const result=matchReleases(show,ctx,cues,pairs);
+  assert.deepEqual(result,{matchedSeconds:1,exchanges:1,transferred:5});
+  assert.deepEqual(cues.map(c=>c.group[0].b),[115,120]);
+  assert.deepEqual(lampTimes(show.frames),lampTimes(before));
+  assert.equal(verify(before,show.frames,[]),0);
+});
+
+test('no transfer crosses a recovery gap, a phrase end, a rest or an unconfirmed return',()=>{
+  for(const change of [
+    ({show})=>show.frames[119*200+12]=255,
+    ({ctx})=>ctx.phraseAt=t=>+(t>=2.3),
+    ({ctx})=>ctx.samePassage=()=>false,
+    ({pairs})=>pairs.clear()
+  ]){
+    const data=repeatFixture();
+    change(data);
+    const {show,ctx,cues,pairs}=data,before=show.frames.slice();
+    assert.equal(matchReleases(show,ctx,cues,pairs).exchanges,0);
+    assert.deepEqual(show.frames,before);
+  }
+});

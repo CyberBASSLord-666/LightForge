@@ -22,11 +22,30 @@ public final class Studio {
     static String mode = "base";
 
     static int intra(int threads) {
-        if (threads == 1 || mode.equals("w8")) return threads;
+        // The final digit in wTfF chooses the frequency pool, never head or front threads.
+        if (threads == 1 || mode.startsWith("w") && !mode.contains("spin")) return threads;
         return mode.endsWith("6") ? 6 : mode.endsWith("8") ? 8 : threads;
     }
 
     static String spin() { return mode.contains("spin") ? "1" : "0"; }
+    static int frequency(int temporal) {
+        return mode.length() == 4 && mode.charAt(2) == 'f' ? mode.charAt(3) - '0' : temporal;
+    }
+
+    // One passage per process. Accumulate the two sequential graph families
+    // on the owner thread, including pipeline drain but excluding session setup.
+    private static final long[] elapsedNs = new long[2];
+    private static final int[] completed = new int[2];
+    static void graph(boolean temporal, int workers, int layer, long ns) throws IOException {
+        if (!mode.startsWith("w")) return;
+        int family = temporal ? 0 : 1;
+        int requested = mode.charAt(1) - '0';
+        require(workers == (temporal ? requested : frequency(requested)), "Unexpected worker count");
+        require(layer == completed[family] && ns > 0, "Incomplete or repeated layer");
+        completed[family]++;
+        elapsedNs[family] += ns;
+    }
+
     private static long now() { return System.nanoTime() / 1000000; }
 
     private static void require(boolean ok, String label) throws IOException {
@@ -148,7 +167,12 @@ public final class Studio {
     }
 
     private static void run(int window) throws Exception {
-        require(mode.matches("base|spin[468]|cpu[468]|w[48](spin[468]?)?|noKleidi"), "Invalid mode");
+        require(mode.matches("base|spin[468]|cpu[468]|w[48](spin[468]?)?|noKleidi|w6|w[468]f[468]"), "Invalid mode");
+        if (mode.equals("w6") || mode.matches("w[468]f[468]")) {
+            require(Arm.NAME.equals("tuned"), "Split schedules require the tuned arm");
+            int n = Runtime.getRuntime().availableProcessors();
+            require(frequency(mode.charAt(1)-'0') <= n, "Frequency pool exceeds available cores");
+        }
         require(window >= 0 && window <= 5, "Invalid demo slot");
         Path baseline = Paths.get("base-" + window + ".sha");
         boolean reference = Arm.NAME.equals("base") && mode.equals("base");
@@ -177,18 +201,30 @@ public final class Studio {
                     .put("peakKiB", peak).put("pcmSha256", sha);
             for (String field : summary[0].split(" ")) {
                 String[] kv = field.split("=");
-                if (kv.length == 2 && kv[0].matches("preflightWallMs|bufferInitWallMs|modelInitWallMs|inferenceWallMs|inferenceCount|sessionInitCount|postprocessWallMs|cacheModelHits|directBufferBytes|graphRecords"))
+                if (kv.length == 2 && kv[0].matches("preflightWallMs|bufferInitWallMs|modelInitWallMs|inferenceWallMs|inferenceCount|sessionInitCount|postprocessWallMs|cacheModelHits|directBufferBytes|graphRecords|(?:temporal|frequency)(?:Four|Six|Eight)WorkerSessionCount"))
                     report.put(kv[0], kv[1]);
             }
             require(report.getInt("graphRecords") == 27 && report.getInt("sessionInitCount") == 27
                     && report.getInt("cacheModelHits") == 27, "Incomplete graph coverage");
             require(report.getInt("inferenceCount") == (choice == null ? 335 : 1727), "Unexpected inference count");
+            if (choice != null && Arm.NAME.equals("tuned")) {
+                for (int f = 0; f < 2; f++) {
+                    String family = f == 0 ? "temporal" : "frequency";
+                    int workers = f == 0 ? choice.temporalWorkers : frequency(choice.temporalWorkers);
+                    String word = workers == 4 ? "Four" : workers == 6 ? "Six" : "Eight";
+                    require(completed[f] == 12 && report.getInt(family + word + "WorkerSessionCount") == 12,
+                            "Missing " + family + " worker coverage");
+                    report.put(family + "Workers", workers).put(family + "Ms", elapsedNs[f] / 1000000);
+                }
+            }
             boolean established = !Files.exists(baseline);
             if (established) {
                 require(reference, "Missing baseline");
                 Files.write(baseline, sha.getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE_NEW);
             }
             boolean exact = sha.equals(new String(Files.readAllBytes(baseline), StandardCharsets.UTF_8));
+            if (window == 1) require("c02afccf41230f3e49756765c5c483a479826fcc080ed8f21dfac2d2b20256a3".equals(sha), "Window 1 changed from pinned control");
+            if (window == 3) require("bc43be80c70ba46baaf29f72d63d65e5342b199dc55f42cb992caabac3028e26".equals(sha), "Window 3 changed from pinned control");
             Path profileFile = Files.createTempFile(Paths.get("."), "profile-" + Arm.NAME + "-" + mode + "-" + window + "-", ".txt");
             Files.write(profileFile, Arrays.asList(summary));
             report.put("profile", profileFile.getFileName().toString()).put("establishedReference", established);
