@@ -4,7 +4,7 @@
   'use strict';
   const MODEL='98228931494151762a1c4ab1ec7899a894b1f81fd4a509921a9d2f9bacc50845';
   const LEGACY='scnet-982289314941-ort1251-w485100-s363825-v1';
-  const PROVIDER=LEGACY+'-treble-v2';
+  const TREBLE=LEGACY+'-treble-v2',PROVIDER=TREBLE+'-melody-v1';
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const elapsed=start=>Math.round(performance.now()-start);
   function check(ok){if(!ok)throw Error('Advanced analysis did not pass verification.');}
@@ -29,8 +29,9 @@
 
   function quick(music){
     const {scnet,nativeCues,...base}=music;
+    const {melody,...record}=nativeCues;
     const mix=scnet.separateMix||(nativeCues.lanes===227&&scnet.stereoProvider?
-      {...nativeCues,provider:scnet.stereoProvider,lanes:1,events:nativeCues.events.filter(e=>e[1]===0)}:null);
+      {...record,provider:scnet.stereoProvider,lanes:1,events:nativeCues.events.filter(e=>e[1]===0)}:null);
     return mix?{...base,nativeCues:mix}:base;
   }
 
@@ -66,13 +67,16 @@
       beforeTransitions:before.stats.lightTransitions,afterTransitions:after.stats.lightTransitions,
       groups:accents?.groups||0,retimed:accents?.retimed||0,roles:accents?.roles||{},
       connected:accents?.connected||0,drumReplies:accents?.drumReplies||0,shapedHolds:accents?.shapedHolds||0,
+      pitchCandidates:accents?.pitchCandidates||0,melodyGestures:accents?.roles.melody||0,
+      vocalGestures:accents?.vocalGestures||0,thinnedBursts:accents?.thinnedBursts||0,
+      motifs:accents?.motifs||0,returningSlots:accents?.returningSlots||0,motifGestures:accents?.motifGestures||0,contrastHolds:accents?.contrastHolds||0,
       sourceEdges:starts.size,edgeErrors,maxErrorMs:Math.round(maxErrorMs*1000)/1000,
       minHoldMs:Number.isFinite(minHoldMs)?minHoldMs:null,
       darkEnd:after.frames.subarray(-200).every(v=>v===0)};
   }
 
   if(typeof module!=='undefined'&&module.exports){
-    module.exports={enrich,quick,differences,MODEL,PROVIDER};
+    module.exports={enrich,quick,differences,MODEL,PROVIDER,TREBLE};
     return;
   }
   const app=root.LightForgeApp,android=root.Android;
@@ -94,7 +98,7 @@
   const ready=()=>!!state.project&&!state.busy&&!state.loadingProject&&!state.composing&&
     app.currentShowMatches()&&state.music?.engine?.quality==='quick';
   function update(){
-    const advanced=[LEGACY,PROVIDER].includes(state.music?.scnet?.provider);
+    const advanced=[LEGACY,TREBLE,PROVIDER].includes(state.music?.scnet?.provider);
     card.hidden=!ready();
     button.disabled=running;
     compare.hidden=!advanced;
@@ -105,9 +109,9 @@
     const title=advanced?'Return to Quick Mix':'Enhance with SCNet';
     if(button.textContent!==title)button.textContent=title;
     const accents=state.show?.choreography?.lighting?.sourceAccents;
-    const text=advanced&&!active?'Quick Mix preview · SCNet details saved on this device.':advanced?'SCNet · '+(accents?.groups||0)+' refined accents · '+
+    const text=advanced&&!active?'Quick Mix preview · SCNet details saved on this device.':advanced?'SCNet · '+(accents?.groups||0)+' refined accents · '+(accents?.roles.melody||0)+' melodic gestures · '+(accents?.motifs||0)+' possible recurring phrases · '+
       (state.music.scnet.cached?'reused verified events':(state.music.scnet.elapsedMs/1000).toFixed(1)+' s on device')+'. Original audio retained.':
-      'Experimental · Separate drums, bass, vocals and other sounds to refine exterior accents. Runs offline.';
+      'Experimental · Separate drums, bass, vocals and other sounds. Follow pitched phrases on the exterior lights. Runs offline.';
     if(note.textContent!==text)note.textContent=text;
   }
   const stop=()=>controller?.abort();

@@ -170,7 +170,7 @@ if(process.env.LIGHTFORGE_REPLAY_PROJECT)test('device capture preserves the save
 });
 
 test('connected SCNet lines answer softly, breathe between notes and preserve the original render on opt-out',()=>{
-  const {PROVIDER,differences}=require('../play/scnet-qa.js');
+  const {TREBLE:PROVIDER,differences}=require('../play/scnet-qa.js');
   const rows=[event(1.207,1,560),event(1.395,1),event(2.587,5),event(2.927,5),
     event(3.207,1,850),event(3.207,6),event(3.71,6),event(4.207,7,890,800)];
   for(const stepMs of [15,20])for(const offsetMs of [-51,0,69]){
@@ -193,7 +193,7 @@ test('connected SCNet lines answer softly, breathe between notes and preserve th
 });
 
 test('the quiet drum response cannot borrow evidence across a rest or replace a disabled pair',()=>{
-  const {PROVIDER}=require('../play/scnet-qa.js');
+  const {TREBLE:PROVIDER}=require('../play/scnet-qa.js');
   const nativeCues=cues([event(1.207,1,560),event(1.395,1)],PROVIDER);
   const paused=render({nativeCues,activityRanges:[{start:0,end:1.35},{start:1.38,end:8}]});
   assert.equal(paused.choreography.lighting.sourceAccents.drumReplies,0);
@@ -204,7 +204,7 @@ test('the quiet drum response cannot borrow evidence across a rest or replace a 
 });
 
 test('automatic takes keep source gestures through scoring, save and replay while manual directions remain independent',()=>{
-  const {PROVIDER}=require('../play/scnet-qa.js');
+  const {TREBLE:PROVIDER}=require('../play/scnet-qa.js');
   const takes=require('../web/engine/take-selection.js');
   const edits=require('../web/engine/section-takes.js');
   const music=song({nativeCues:cues(events,PROVIDER)});

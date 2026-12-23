@@ -41,6 +41,10 @@ The session opts into a [CPU tensor workspace](scnet_workspace.hpp) for large te
 
 The Android QA adapter and JNI test build with `-DLF_SCNET_DRUM_TREBLE=1`. That flag enables additional high-frequency attacks on the isolated drum lane and adds `-treble-v2` to the provider ID. Omit the flag to reproduce the original broadband detector controls. Keep it consistent for both `cues.cpp` and `evaluation/scnet.cpp`.
 
+The Melody Lab build additionally defines `LF_SCNET_MELODY=1`. It computes pitch and pan on the two separated vocal and residual streams and appends `-melody-v1` to the provider identifier. The native record adds up to 4,096 rows of `[sample, lane, strength, MIDI, pan]`. The planner checks them against original mix attacks. Cached records from the previous provider cannot silently become new pitch estimates.
+
+The spectrum and inverse reconstruction buffers occupy the same storage at different times. The synchronous inference call must complete and release its input before the synthesis buffers are constructed. Short zero-padded tails skip forward FFTs on pure padding. Every output bin is still checked for finiteness before skipping inaudible inverse rows. The staged radix-2 transforms keep the original operation order and precision.
+
 ### SCNet job lifecycle
 
 The service verifies the bundled graph's size and SHA-256, then passes that exact private byte array over JNI. The worker makes a native copy and constructs its session from memory. The graph path is never reopened. The canonical WAV stays on the native side. Only completed v1 events can leave the adapter. The four lanes are drums, bass, vocals and other, giving a mask of 226. Each complete 11-second window, including a silent or padded final window, advances progress exactly once. The stride is 8.25 seconds.

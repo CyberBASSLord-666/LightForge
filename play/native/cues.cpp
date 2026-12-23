@@ -1,5 +1,8 @@
 // PCM stays on the native thread. Only validated, source-clock events leave it.
 #include "cues.hpp"
+#if defined(LF_SCNET_MELODY) && LF_SCNET_MELODY
+#include "melody.hpp"
+#endif
 
 #include <algorithm>
 #include <bit>
@@ -92,6 +95,9 @@ public:
 };
 
 class Timeline final : public Output {
+#if defined(LF_SCNET_MELODY) && LF_SCNET_MELODY
+    Melody melody;
+#endif
     std::array<Detector, 8> lanes{};
     // A quiet, bright attack can be hidden under a sustained lower note.
     // In SCNet QA, apply the same independent envelope to the separated
@@ -157,6 +163,17 @@ public:
             state.add(frame, index, spacing);
             if (lane == trebleLane) addTreble(frame);
         }
+#if defined(LF_SCNET_MELODY) && LF_SCNET_MELODY
+        if (lane == Lane::vocals || lane == Lane::other) {
+            while (!frames.empty()) {
+                if (cancelled()) throw std::runtime_error("Cancelled");
+                const auto block = frames.first(std::min<std::size_t>(frames.size(), 4096));
+                melody.write(lane, first, block);
+                first += block.size();
+                frames = frames.subspan(block.size());
+            }
+        }
+#endif
     }
     std::string finish(const std::string& engine) {
         check(fed == total && !cancelled());
@@ -181,6 +198,20 @@ public:
             result += '[' + std::to_string(hit.frame) + ',' + std::to_string(hit.lane) +
                 ',' + std::to_string(hit.weight) + ',' + std::to_string(hit.pan) + ']';
         }
+#if defined(LF_SCNET_MELODY) && LF_SCNET_MELODY
+        if (declared & (mask(Lane::vocals) | mask(Lane::other))) {
+            result += R"(],"melody":[)";
+            for (const auto& note : melody.finish()) {
+                check(note.frame < total && (note.lane == 6 || note.lane == 7) &&
+                      note.strength > 0 && note.strength <= 1000 && note.midi >= 30 &&
+                      note.midi <= 96 && std::abs(note.pan) <= 1000);
+                if (result.back() != '[') result += ',';
+                result += '[' + std::to_string(note.frame) + ',' + std::to_string(note.lane) +
+                    ',' + std::to_string(note.strength) + ',' + std::to_string(note.midi) +
+                    ',' + std::to_string(note.pan) + ']';
+            }
+        }
+#endif
         return result + "]}";
     }
 };

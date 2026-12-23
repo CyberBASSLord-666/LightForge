@@ -45,7 +45,10 @@ write('silent.wav', bytes(window * 4))
 write('tail.wav', bytes((window + 1) * 4))
 PY
 
-cpp=(g++ -std=c++20 -O3 -pthread -DLF_SCNET_DRUM_TREBLE=1 -ffp-contract=off -Wall -Wextra -Werror -fPIC -isystem "$tmp/headers")
+cpp=(g++ -std=c++20 -O3 -pthread -DLF_SCNET_DRUM_TREBLE=1 -DLF_SCNET_MELODY=1 -ffp-contract=off -Wall -Wextra -Werror -fPIC -isystem "$tmp/headers")
+# Check the streaming melody detector independently of model inference.
+"${cpp[@]}" play/tests/native/melody_test.cpp -o "$tmp/melody-test"
+"$tmp/melody-test"
 "${cpp[@]}" play/tests/native/scnet_dsp_test.cpp -L"$tmp" '-Wl,-rpath,$ORIGIN' -lonnxruntime -o "$tmp/scnet-dsp-test"
 "$tmp/scnet-dsp-test"
 "${cpp[@]}" -c play/native/cues.cpp -o "$tmp/cues.o"
@@ -116,10 +119,10 @@ final class ScnetService {
         assert running.get(20, TimeUnit.SECONDS) == null;
         assert completed == 0;
         String silent = analyze("silent.wav", graph, 6);
-        assert completed == 1 && silent.endsWith("\"events\":[]}");
+        assert completed == 1 && silent.endsWith("\"events\":[],\"melody\":[]}");
         completed = 0;
         String tail = analyze("tail.wav", graph, 7);
-        assert completed == 2 && tail.contains("\"frames\":485101,") && tail.endsWith("\"events\":[]}");
+        assert completed == 2 && tail.contains("\"frames\":485101,") && tail.endsWith("\"events\":[],\"melody\":[]}");
         completed = 0;
         String result = analyze("input.wav", graph, 8);
         assert completed == 1 && result != null;
@@ -141,8 +144,13 @@ from pathlib import Path
 cues = json.loads(Path('jni.json').read_text())
 if (cues['version'], cues['rate'], cues['frames'], cues['lanes']) != (1, 44100, 485100, 226):
     raise ValueError('Unexpected SCNet timeline')
-if cues['provider'] != 'scnet-982289314941-ort1251-w485100-s363825-v1-treble-v2':
+if cues['provider'] != 'scnet-982289314941-ort1251-w485100-s363825-v1-treble-v2-melody-v1':
     raise ValueError('Unexpected SCNet provider')
+notes = cues['melody']
+if not notes or len(notes) > 4096 or any(
+        not (0 <= f < cues['frames'] and lane in (6, 7) and 0 < power <= 1000 and
+             30 <= midi <= 96 and abs(pan) <= 1000) for f, lane, power, midi, pan in notes):
+    raise ValueError('Unexpected SCNet note candidates')
 events = cues['events']
 if not events or any(e[1] not in (1, 5, 6, 7) or not 0 <= e[0] < cues['frames'] for e in events):
     raise ValueError('Unexpected SCNet events')

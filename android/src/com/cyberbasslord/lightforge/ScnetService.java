@@ -28,8 +28,8 @@ import org.json.JSONObject;
  * No partial state is persisted. An interrupted job requires a fresh explicit run.
  */
 public final class ScnetService extends Service {
-    static final String PACKAGE = "com.cyberbasslord.lightforge.scnetlab";
-    private static final String PROVIDER = "scnet-982289314941-ort1251-w485100-s363825-v1-treble-v2";
+    static final String PACKAGE = "com.cyberbasslord.lightforge.scnetpitch";
+    private static final String PROVIDER = "scnet-982289314941-ort1251-w485100-s363825-v1-treble-v2-melody-v1";
     private static final String CHANNEL = "advanced-qa";
     private static final int NOTICE = 5813;
     private static final long MAX_MS = 60L * 60 * 1000;
@@ -256,23 +256,33 @@ public final class ScnetService extends Service {
         if (!PROVIDER.equals(cues.getString("provider")) || cues.getInt("lanes") != 226
                 || cues.getInt("version") != 1 || cues.getInt("rate") != 44100
                 || cues.getLong("frames") != input.frames || rows.length() > 8192) return null;
+        if (!validRows(rows, input.frames, false)
+                || !validRows(cues.getJSONArray("melody"), input.frames, true)) return null;
+        return cues;
+    }
+
+    private static boolean validRows(org.json.JSONArray rows, long frames, boolean melody)
+            throws org.json.JSONException {
+        if (melody && rows.length() > 4096) return false;
+        final int width = melody ? 5 : 4;
         int frame = -1, lane = -1;
         for (int i = 0; i < rows.length(); i++) {
             org.json.JSONArray row = rows.getJSONArray(i);
-            if (row.length() != 4) return null;
-            for (int j = 0; j < 4; j++) {
+            if (row.length() != width) return false;
+            for (int j = 0; j < width; j++) {
                 Object v = row.get(j);
                 if (!(v instanceof Integer) && (!(v instanceof Long) || (Long) v < Integer.MIN_VALUE
-                        || (Long) v > Integer.MAX_VALUE)) return null;
+                        || (Long) v > Integer.MAX_VALUE)) return false;
             }
-            int f = row.getInt(0), l = row.getInt(1), strength = row.getInt(2), pan = row.getInt(3);
-            if (f < 0 || f >= input.frames || f < frame || (frame == f && lane >= l)
+            int f = row.getInt(0), l = row.getInt(1), strength = row.getInt(2), pan = row.getInt(width - 1);
+            if (melody && (l < 6 || strength == 0 || row.getInt(3) < 30 || row.getInt(3) > 96)) return false;
+            if (f < 0 || f >= frames || f < frame || (frame == f && lane >= l)
                     || (l != 1 && l != 5 && l != 6 && l != 7)
-                    || strength < 0 || strength > 1000 || pan < -1000 || pan > 1000) return null;
+                    || strength < 0 || strength > 1000 || pan < -1000 || pan > 1000) return false;
             frame = f;
             lane = l;
         }
-        return cues;
+        return true;
     }
 
     private void finish(Job job, String result) {

@@ -66,7 +66,7 @@ def build(destination, *, verify=False):
         for abi, prefix in ABIS.items():
             output = tmp / abi
             subprocess.run([binaries / (prefix + '26-clang++'), '-std=c++20', '-O3', '-Wall',
-                            '-DLF_SCNET_DRUM_TREBLE=1',
+                            '-DLF_SCNET_DRUM_TREBLE=1', '-DLF_SCNET_MELODY=1',
                             '-ffunction-sections', '-fdata-sections', '-flto', '-Wl,--gc-sections,--icf=safe',
                             '-Wextra', '-Werror', '-fvisibility=hidden', '-ffp-contract=off',
                             '-ffile-prefix-map=' + str(ndk) + '=/ndk',

@@ -6,17 +6,21 @@ Use a clean checkout with the [Play build dependencies](README.md), JDK 17 and N
 python3 tools/build_scnet_qa.py
 ```
 
-The output is `build/play/scnet-qa/LightForge-SCNet-QA.apk` and its source and binary receipt is `build/play/scnet-qa/verified.json`. This ARM64 test app has package name `com.cyberbasslord.lightforge.scnetlab`, its own storage and a disposable signing key. Production and ordinary QA omit its bridge registration, service declaration, separate JNI library and controls. A new locally generated key cannot update a previous install. Back up any work you want to keep before removing a QA build.
+The output is `build/play/scnet-qa/LightForge-SCNet-QA.apk` and its source and binary receipt is `build/play/scnet-qa/verified.json`. This ARM64 test app has package name `com.cyberbasslord.lightforge.scnetpitch`, its own storage and a disposable signing key. Production and ordinary QA omit its bridge registration, service declaration, separate JNI library and controls. A new locally generated key cannot update a previous install. Back up any work you want to keep before removing a QA build.
 
 ## Review a song
 
-1. Open **LightForge SCNet Lab**, import a track and create a Quick Mix. The baseline remains playable if the next step fails.
+1. Open **LightForge Melody Lab**, import a track and create a Quick Mix. The baseline remains playable if the next step fails.
 2. Tap **Enhance with SCNet**. The app checks the canonical soundtrack and any saved event record. On a miss, it verifies the installed graph and runs native analysis offline. This experiment supports 1 second through 10 minutes. Keep the editor open for the results. Cancellation retires the native run before another can start. After interruption the next separation starts from the beginning.
 3. **Preview without source accents** and **Preview source accents** switch between the two arrangements without running separation again. The current arrangement is saved and is also used for export. **Return to Quick Mix** removes the optional layer. Undo works within the current editing session.
 
-Quick Mix supplies timing and movement planning. SCNet supplies separate attack candidates for drums, bass, vocals and the residual instruments. The planner looks for corroborating attacks within 30 ms, chooses one role, checks the passage boundaries, available lamps, manual cues and recovery intervals, and replaces an existing exterior gesture. It preserves the original audio, limits changes to channels 1–30 and rejects higher transition counts on adoption. Calibrated shows bypass this refinement. The residual source is not a guitar classification. The app does not estimate individual drum pieces, pitch or sung words from these attacks. It saves timed features with source and model digests, without keeping four additional audio files.
+Quick Mix supplies timing and movement planning. SCNet supplies separate attack candidates for drums, bass, vocals and the residual instruments. The planner looks for corroborating attacks within 30 ms, chooses one role, checks the passage boundaries, available lamps, manual cues and recovery intervals, and replaces an existing exterior gesture. It preserves the original audio, limits changes to channels 1–30 and rejects higher transition counts on adoption. Calibrated shows bypass this refinement. The residual source may contain multiple instruments. Individual drum pieces and words are not labeled. It saves timed features with source and model digests, without keeping four additional audio files.
 
 The treble-v2 detector adds high-frequency attacks only in gaps in the separated drum stream. A rapid soft treble reply can use the two side repeaters, leaving the front turns for emphatic hits. Contiguous vocal and bass gestures adapt their releases to the gap between attacks. Section and phrase boundaries, rests, explicit guides and the next occupied lamp limit those changes. Measured stereo direction takes precedence over the local phrase pattern. Earlier project providers retain their previous arrangements.
+
+Melody Lab estimates a dominant pitch in each of the vocal and residual streams. A corroborating midrange attack in the original audio supplies the timestamp within a 55 ms search. A four-note contour with similar relative rhythm can reuse a lighting route after a key change. Strong stereo evidence, edited regions, anchored takes, other lamps and recovery rules can override that route. The displayed pattern count describes musical candidates. Only `returningSlots` measures a repeated motif position actually rendered on the same lamp.
+
+A single moving light can replace an entire eligible detail burst. A section can spend saved channels on a new attack only in a sparse passage. A returning motif can share a beat. Quieter releases shorten, arrivals keep their existing cues and pickups leave room for a strong hit. See [the isolated guitar checks](../qa/guitarset/guitarset.md) and [comparison method](../qa/show-comparison/README.md).
 
 One disposable record of at most 512 KiB plus a digest lives in the private project directory. It contains events only, bound to the WAV digest, graph digest, detector, app installation timestamp, frame count and expected windows. A fresh run replaces the record atomically after validation. Canceling an in-flight separation never publishes a partial record. The project itself still contains the original WAV. Returning to Quick Mix keeps this record for fast re-entry.
 
@@ -26,7 +30,7 @@ Use the isolated package only. These shell commands run on an authorized Android
 
 ```sh
 set -e
-qa=com.cyberbasslord.lightforge.scnetlab
+qa=com.cyberbasslord.lightforge.scnetpitch
 dir=/sdcard/Android/data/$qa/files
 activity=$qa/com.cyberbasslord.lightforge.MainActivity
 test -r "$input"

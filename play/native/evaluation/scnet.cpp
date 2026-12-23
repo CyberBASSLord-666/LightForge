@@ -8,6 +8,7 @@
 #include <exception>
 #include <thread>
 #include <stdexcept>
+#include <variant>
 #include <vector>
 
 #include "../scnet_fft.hpp"
@@ -58,18 +59,28 @@ class Scnet final : public Provider {
     detail::StereoTransform transform;
     std::vector<Stereo> pending;
     std::array<std::vector<Stereo>, 4> tail;
-    std::vector<float> spectrum = std::vector<float>(4 * plane);
-    std::vector<Stereo> pcm = std::vector<Stereo>(window);
-    std::vector<std::complex<double>> sum = std::vector<std::complex<double>>(window);
+    // A synchronous Run is the last reader of the input spectrum.
+    // Reuse those 14.9 MiB for both synthesis buffers after releasing the
+    // input tensor. The variant belongs to this heap-allocated provider.
+    using Spectrum = std::array<float, 4 * plane>;
+    struct Synthesis {
+        std::array<Stereo, window> pcm;
+        std::array<std::complex<double>, window> sum;
+    };
+    static_assert(sizeof(Synthesis) <= sizeof(Spectrum));
+    std::variant<std::monostate, Spectrum, Synthesis> scratch;
     std::uint64_t first = 0;
     bool finished = false;
 
     // The public graph consumes rectangular, centered, orthonormal STFTs,
     // with waveform padding *before* the centered reflect operation.
     // Pack both real channels into one complex FFT.
-    void encode(double mean, double deviation, const Output& out) {
+    void encode(Spectrum& spectrum, double mean, double deviation, const Output& out) {
         const int valid = static_cast<int>(pending.size());
-        for (int t = 0; t < steps; ++t) {
+        // Short tails have pure zero padding. A longer tail instead uses
+        // reflected audio right up to the window boundary.
+        const int active = valid > window / 2 ? steps : (valid + fft / 2 + hop - 1) / hop;
+        for (int t = 0; t < active; ++t) {
             if ((t & 31) == 0) poll(out);
             for (int j = 0; j < fft; ++j) {
                 int pos = t * hop - fft / 2 + j;
@@ -93,6 +104,7 @@ class Scnet final : public Provider {
 
     void decode(const float* spec, double deviation, const Output& out) {
         const int valid = static_cast<int>(pending.size());
+        auto& [pcm, sum] = std::get<Synthesis>(scratch);
         std::fill_n(sum.begin(), valid, std::complex<double>{});
         for (int t = 0; t < steps; ++t) {
             if ((t & 31) == 0) poll(out);
@@ -104,8 +116,10 @@ class Scnet final : public Provider {
                     throw std::runtime_error("Invalid SCNet output");
                 transform.put(f, lr, li, rr, ri);
             }
-            transform.run(true);
             const int start = t * hop - fft / 2;
+            // Validate all bins above, but transform only audible rows.
+            if (start >= valid) continue;
+            transform.run(true);
             for (int j = std::max(0, -start); j < std::min(fft, valid - start); ++j)
                 sum[start + j] += transform.row[j];
         }
@@ -120,6 +134,7 @@ class Scnet final : public Provider {
     }
 
     void emit(int lane, bool final, Output& out) {
+        auto& pcm = std::get<Synthesis>(scratch).pcm;
         auto& previous = tail[lane];
         if (first) {
             for (int i = 0; i < overlap; ++i) {
@@ -149,7 +164,7 @@ class Scnet final : public Provider {
         }
         const double denom = static_cast<double>(std::max<size_t>(1, pending.size() - 1));
         if (stereo <= 1e-16 * denom) {
-            std::fill(pcm.begin(), pcm.end(), Stereo{});
+            auto& pcm = scratch.emplace<Synthesis>().pcm;
             for (int lane = 0; lane < 4; ++lane) {
                 std::fill_n(pcm.begin(), overlap, Stereo{});
                 emit(lane, final, out);
@@ -158,7 +173,9 @@ class Scnet final : public Provider {
         }
         // Use stereo energy when the two channels almost cancel in mono.
         const double deviation = std::sqrt((mono < 1e-4 * stereo ? stereo : mono) / denom) + 1e-8;
-        encode(mean, deviation, out);
+        // Value initialization also zeros all skipped STFT columns.
+        auto& spectrum = scratch.emplace<Spectrum>();
+        encode(spectrum, mean, deviation, out);
         auto cpu = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
         auto in = Ort::Value::CreateTensor<float>(cpu, spectrum.data(), spectrum.size(),
                                                   inputShape.data(), inputShape.size());
@@ -183,6 +200,8 @@ class Scnet final : public Provider {
         poll(out);
         checkShape(result.at(0).GetTensorTypeAndShapeInfo().GetConst(), outputShape);
         const float* data = result.at(0).GetTensorData<float>();
+        in = Ort::Value{nullptr};
+        scratch.emplace<Synthesis>();
         for (int lane = 0; lane < 4; ++lane) {
             decode(data + lane * 4 * plane, deviation, out);
             emit(lane, final, out);
@@ -215,7 +234,9 @@ public:
         checkModel();
     }
     const char* id() const override {
-#if defined(LF_SCNET_DRUM_TREBLE) && LF_SCNET_DRUM_TREBLE
+#if defined(LF_SCNET_MELODY) && LF_SCNET_MELODY
+        return "scnet-982289314941-ort1251-w485100-s363825-v1-treble-v2-melody-v1";
+#elif defined(LF_SCNET_DRUM_TREBLE) && LF_SCNET_DRUM_TREBLE
         return "scnet-982289314941-ort1251-w485100-s363825-v1-treble-v2";
 #else
         return "scnet-982289314941-ort1251-w485100-s363825-v1";

@@ -1,0 +1,70 @@
+diff --git a/android/src/com/cyberbasslord/lightforge/NativeDeux.java b/android/src/com/cyberbasslord/lightforge/NativeDeux.java
+index ae2b7b5..6cdb428 100644
+--- a/android/src/com/cyberbasslord/lightforge/NativeDeux.java
++++ b/android/src/com/cyberbasslord/lightforge/NativeDeux.java
+@@ -463,7 +463,7 @@ public final class NativeDeux implements AutoCloseable {
+                             FloatBuffer out=slice(batchOutput,0,indices.length*count*2);
+                             run(session,in,new long[]{1,count,BANDS,FEATURES},out,new long[]{1,indices.length,count,2},check,profile);
+                             NativeInferenceProfile.Timing scatterStarted=profile==null?null:NativeInferenceProfile.started();
+-                            try { for(int bin=0;bin<indices.length;bin++)copy(out,bin*count*2,mask,(bin*FRAMES+first)*2,count*2); }
++                            try { copyRows(out,0,count*2,mask,first*2,FRAMES*2,count*2,indices.length); }
+                             finally { if(profile!=null)profile.addScatter("head-"+head,NativeInferenceProfile.elapsed(scatterStarted)); }
+                             progress(listener,(13+head+(first+count)/(double)FRAMES)/15,"Studio "+(head==0?"vocal":"accompaniment")+" reconstruction");
+                         }
+@@ -619,14 +619,14 @@ public final class NativeDeux implements AutoCloseable {
+             check.check();int count=Math.min(batch,BANDS-first),size=count*FRAMES*FEATURES;
+             FloatBuffer input=slice(batchInput,0,size),output=slice(batchOutput,0,size);
+             NativeInferenceProfile.Timing packing=profile==null?null:NativeInferenceProfile.started();
+-            try{for(int b=0;b<count;b++)for(int f=0;f<FRAMES;f++)
+-                copy(values,(f*BANDS+first+b)*FEATURES,input,(b*FRAMES+f)*FEATURES,FEATURES);
++            try{for(int b=0;b<count;b++)
++                copyRows(values,(first+b)*FEATURES,BANDS*FEATURES,input,b*FRAMES*FEATURES,FEATURES,FEATURES,FRAMES);
+             }finally{if(profile!=null)profile.addPack(graph,NativeInferenceProfile.elapsed(packing));}
+             run(session,input,new long[]{count,FRAMES,FEATURES},output,new long[]{count,FRAMES,FEATURES},check,profile);
+             check.check();
+             NativeInferenceProfile.Timing scattering=profile==null?null:NativeInferenceProfile.started();
+-            try{for(int b=0;b<count;b++)for(int f=0;f<FRAMES;f++)
+-                copy(output,(b*FRAMES+f)*FEATURES,values,(f*BANDS+first+b)*FEATURES,FEATURES);
++            try{for(int b=0;b<count;b++)
++                copyRows(output,b*FRAMES*FEATURES,FEATURES,values,(first+b)*FEATURES,BANDS*FEATURES,FEATURES,FRAMES);
+             }finally{if(profile!=null)profile.addScatter(graph,NativeInferenceProfile.elapsed(scattering));}
+             progress(listener,(1+stage+.75*(first+count)/BANDS)/15,"Studio temporal detail · layer "+(stage+1)+"/12");
+         }
+@@ -681,7 +681,7 @@ public final class NativeDeux implements AutoCloseable {
+                 if(firstGraphRun){firstGraphRun=false;phase("session-run-complete; graph="+graph);}
+                 check.check();int band=activeBands[slot];
+                 NativeInferenceProfile.Timing scattering=profile==null?null:NativeInferenceProfile.started();
+-                try{for(int f=0;f<FRAMES;f++)copy(outputs[slot],f*FEATURES,values,(f*BANDS+band)*FEATURES,FEATURES);}
++                try{copyRows(outputs[slot],0,FEATURES,values,band*FEATURES,BANDS*FEATURES,FEATURES,FRAMES);}
+                 finally{if(profile!=null)profile.addPipelineScatter(graph,NativeInferenceProfile.elapsed(scattering));}
+                 finished++;
+                 progress(listener,(1+stage+.75*finished/BANDS)/15,"Studio temporal detail · layer "+(stage+1)+"/12");
+@@ -707,7 +707,7 @@ public final class NativeDeux implements AutoCloseable {
+     }
+     private void packTemporalBand(String graph,int band,FloatBuffer input,NativeDeuxTransform.Check check,NativeInferenceProfile profile)throws Exception{
+         check.check();NativeInferenceProfile.Timing packing=profile==null?null:NativeInferenceProfile.started();
+-        try{for(int f=0;f<FRAMES;f++)copy(values,(f*BANDS+band)*FEATURES,input,f*FEATURES,FEATURES);}
++        try{copyRows(values,band*FEATURES,BANDS*FEATURES,input,0,FEATURES,FEATURES,FRAMES);}
+         finally{if(profile!=null)profile.addPipelinePack(graph,NativeInferenceProfile.elapsed(packing));}
+     }
+
+@@ -1074,6 +1074,19 @@ public final class NativeDeux implements AutoCloseable {
+     private static void progress(Listener listener,double progress,String message){if(listener!=null)listener.update(progress,message);}
+     private static FloatBuffer direct(int count){return ByteBuffer.allocateDirect(Math.multiplyExact(count,4)).order(ByteOrder.nativeOrder()).asFloatBuffer();}
+     private static FloatBuffer slice(FloatBuffer buffer,int offset,int count){FloatBuffer part=buffer.duplicate();part.position(offset);part.limit(offset+count);return part.slice();}
++    // ORT owns pinned tensor views. Move full rows through two private
++    // cursors per band, without changing the caller's position or limit.
++    // All rows here are disjoint and advance by at least their width.
++    static void copyRows(FloatBuffer from,int source,int sourceStride,FloatBuffer to,int target,
++                         int targetStride,int width,int rows) {
++        FloatBuffer src=from.duplicate(),dst=to.duplicate();
++        for(int row=0;row<rows;row++,source+=sourceStride,target+=targetStride) {
++            src.limit(source+width);
++            src.position(source);
++            dst.position(target);
++            dst.put(src);
++        }
++    }
+     private static void copy(FloatBuffer from,int source,FloatBuffer to,int target,int count){FloatBuffer src=from.duplicate(),dst=to.duplicate();src.position(source);src.limit(source+count);dst.position(target);dst.put(src);}
+     private static byte[] readBounded(InputStream in,int max) throws IOException {
+         ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int count;

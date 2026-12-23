@@ -1,0 +1,85 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const E=require('../web/engine/show-engine.js');
+const P=require('../web/engine/light-planner.js');
+const Q=require('../play/scnet-qa.js');
+const settings={sourceAccents:true,nativeAccents:true,mainBeamAccents:true,style:'festival',dance:'off',palette:'heat'};
+const beats=Array.from({length:16},(_,i)=>i*.5);
+const times=[1.22,1.4,1.6,2.22,2.4,2.56,3.22,3.4,3.56,4.22,4.4,4.56,5.22,5.4,5.56];
+function song(lane=7,pan=660){
+  return {duration:8,beats,downbeats:beats.filter((_,i)=>i%4===0),beatConfidence:.95,bpm:120,engine:{quality:'quick'},
+    energy:[.9],waveform:[.9],sections:[{start:0,end:8,energy:.9}],
+    nativeCues:{version:1,rate:44100,lanes:226,provider:Q.PROVIDER,frames:8*44100,events:[[4410,1,700,0]],
+      melody:times.map((t,i)=>[Math.round((t+.017)*44100),lane,810,52+i%6*3,pan])},
+    onsets:times.map(time=>({time,band:'mid',strength:.94}))};
+}
+const render=(music,opts)=>E.generate(music,{...settings,...opts});
+const notes=show=>show.lightEvents.filter(c=>c.sourceAccent==='melody');
+test('A stale or malformed pitch stream invalidates the complete new record',()=>{
+  const input=song().nativeCues;
+  assert(P.nativeEvents(input,8));
+  const row=input.melody[0];
+  for(const melody of [undefined,null,[row,row],[input.melody[1],row],[[0,5,600,51,1]],
+      [[0,7,0,62,0]],[[1,7,550,29,0]],[[0,6,1,97,0]],[[1,6,1,64,-1001]],[[0,7,600,40.5,0]],
+      [[input.frames,6,810,72,1000]],Array.from({length:4097},(_,i)=>[i,7,500,54,0])]){
+    assert.equal(P.nativeEvents({...input,melody},8),null);
+  }
+  assert(P.nativeEvents({...input,melody:[]},8));
+});
+test('Pitch controls the route while corroborating mix attacks keep the time',()=>{
+  for(const [lane,pan] of [[7,660],[6,-720]])for(const stepMs of [15,20])for(const offsetMs of [-34,0,31]){
+    const input=song(lane,pan),opts={stepMs,offsetMs};
+    const show=render(input,opts),base=render(input,{...opts,sourceAccents:false});
+    const report=Q.differences(base,show),events=notes(show);
+    assert.ok(show.validation.valid&&report.melodyGestures>0);
+    assert.equal(report.melodyGestures,events.length);
+    assert.equal(report.vocalGestures,lane===6?events.length:0);
+    assert.ok(report.thinnedBursts>0&&report.afterTransitions<=report.beforeTransitions);
+    assert.equal(report.sourceEdges,report.groups);
+    assert.equal(report.outsideExterior+report.edgeErrors,0);
+    assert.ok(report.darkEnd&&report.maxErrorMs<=stepMs/2&&report.minHoldMs>=100);
+    assert.deepEqual(show.movements,base.movements);
+    for(const cue of events){
+      assert.ok(times.includes(cue.sourceEventTime));
+      assert.ok(cue.id.startsWith(pan>0?'right-':'left-'));
+      assert.equal(cue.melodyLane,lane);
+      assert.equal(cue.a,Math.round((cue.sourceEventTime+offsetMs/1000)/(stepMs/1000)));
+    }
+    assert.deepEqual(E.fseq(show),E.fseq(render(JSON.parse(JSON.stringify(input)),opts)));
+  }
+  const lamps=new Set(notes(render(song())).map(c=>c.id));
+  assert.ok(lamps.has('right-tail')&&lamps.has('right-signature'));
+});
+test('A disabled or uncorroborated line cannot bypass author controls',()=>{
+  const input=song(6,-710);
+  for(const opts of [{sourceAccents:false},{nativeAccents:false},{vocalFocus:0},{vocalOffsetMs:20},
+      {sectionOverrides:{0:{seed:6}}},{outputEnabled:{'left-signature':false,'left-repeater':false,'left-tail':false}},
+      {vehicleTimingCalibration:{enabled:true,calibrationId:'qa',outputs:{'left-signature':{activationLatencyMs:40}}}},
+      {musicCues:[{id:'mute',action:'mute',role:'vocals',start:0,end:8}]}]){
+    assert.equal(notes(render(input,opts)).length,0);
+  }
+  for(const patch of [{onsets:[]},{engine:{quality:'precision'}},{nativeCues:{...input.nativeCues,provider:Q.TREBLE}},
+      {nativeCues:{...input.nativeCues,melody:input.nativeCues.melody.map(([t,l,,m,p])=>[t,l,250,m,p])}}]){
+    assert.equal(notes(render({...input,...patch})).length,0);
+  }
+});
+test('Timing-aware contour memory handles a key change and rejects a different rhythm',()=>{
+  function run(start,transpose,gaps,lane=7){
+    const items=[0,4,2,7].map((x,i)=>({time:start+gaps[i],note:{midi:52+transpose+x,lane}}));
+    items.slice(1).forEach((b,i)=>items[i].next=b);
+    return items;
+  }
+  const a=run(1,0,[0,.2,.4,.7]),b=run(4,5,[0,.218,.437,.745]),c=run(7,0,[0,.085,.195,.7]);
+  const d=run(10,0,[0,.2,.4,.7],6);
+  assert.equal(P.melodicMotifs([...a,...b,...c,...d]),1);
+  assert.deepEqual(a.map(e=>e.motif),b.map(e=>e.motif));
+  assert.deepEqual(b.map(e=>e.motif.slot),[0,1,2,3]);
+  assert.ok(c.concat(d).every(e=>!e.motif));
+});
+test('Quiet releases leave more space and an emphatic arrival retains its own lighting',()=>{
+  const input=song(),soft=render({...input,energy:[.28]});
+  assert.ok(soft.choreography.lighting.sourceAccents.contrastHolds>0);
+  assert.ok(notes(soft).every(c=>c.b-c.a<=6));
+  const arrival=render({...input,impacts:[{time:1.4,strength:1}]});
+  assert.ok(notes(arrival).every(c=>c.b*.02<=1.32||c.a*.02>=1.49));
+});

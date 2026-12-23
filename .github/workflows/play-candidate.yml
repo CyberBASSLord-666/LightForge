@@ -25,6 +25,7 @@ on:
       - 'tools/*scnet*.py'
       - 'web/engine/show-engine.js'
       - 'tests/source-accents.test.cjs'
+      - 'tests/melody-gestures.test.cjs'
       - 'tests/scnet-qa.test.cjs'
       - 'android/src/com/cyberbasslord/lightforge/*Scnet*.java'
       - 'android/src/com/cyberbasslord/lightforge/MainActivity.java'
@@ -61,7 +62,7 @@ jobs:
           python3 -m unittest discover -s play/tests
           python3 -m unittest discover -s store/tests
           npm ci --ignore-scripts --no-audit --no-fund
-          node --test tests/source-accents.test.cjs tests/scnet-qa.test.cjs tests/native-cues.test.cjs tests/quick-only.test.cjs tests/quick-window.test.cjs tests/device-analysis-advice.test.cjs tests/main-beams.test.cjs tests/privacy.test.cjs tests/recurrence-worker.test.cjs
+          node --test tests/melody-gestures.test.cjs tests/source-accents.test.cjs tests/scnet-qa.test.cjs tests/native-cues.test.cjs tests/quick-only.test.cjs tests/quick-window.test.cjs tests/device-analysis-advice.test.cjs tests/main-beams.test.cjs tests/privacy.test.cjs tests/recurrence-worker.test.cjs
       - name: Check the demo from import to exported frames
         run: |
           npx playwright install --with-deps chromium --only-shell

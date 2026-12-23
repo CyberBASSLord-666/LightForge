@@ -48,3 +48,16 @@ The automated selector previously erased all 185 source gestures in the initial 
 On eight pairs of repeated passages in Saya Anak Malaysia, the published arrangement reached 0.800 spatial cosine similarity against 0.557 for the selected take. The spread of one-second lamp counts was 11.14 against 3.03. Candlelight Reflections also reused motifs more consistently, 0.679 against 0.160 on four pairs. Major Tom favored the selected take on that measure, 0.478 against 0.203 across twelve pairs. Compare how the melody reappears and which smaller accents the arranger deliberately leaves unlit. Repeating an always-on gesture can inflate cosine similarity.
 
 Thunderstruck, Happier Than Ever and Hemlocks were excluded for soundtrack length mismatch. A short partially programmed example was excluded for incomplete coverage. Two other single-car projects lacked a rendered FSEQ. Do not combine the five-car example with the standalone totals.
+
+## Check timing against the local flash rate
+
+Run the same files from this folder. The first command only uses the soundtrack and rendered sequences. The second also checks an optional editor guide and raw native note estimates.
+
+```sh
+OPENBLAS_NUM_THREADS=1 python3 -B compare_local.py track.wav original.fseq quick.fseq enhanced.fseq selected.fseq
+OPENBLAS_NUM_THREADS=1 python3 -B compare_local.py track.wav selected.fseq --timings timing.json --layer "Main Melody" 0 --notes notes.json
+```
+
+Keep both optional inputs private and outside the repository. The timing JSON maps track names to arrays of layers. Each layer contains pairs of start and end times in integer milliseconds. For example, `{"Main Melody":[[[0,200],[200,380],[380,600]]]}` gives two starts on layer 0 after excluding time zero. Repeat `--layer NAME INDEX` for other tracks. The notes file is an array of `[sample, lane, strength, midi, pan]` rows on the 44,100 Hz PCM clock. It scores unique starts for vocals (6) and other instruments (7) separately, before frame rounding or lighting decisions. An unlabelled editor boundary may represent a rest. Neither guide agreement nor note timing establishes correct pitch or instrument identity.
+
+For each guide and tolerance, compare the observed one-to-one match count with 31 seeded rotations. Rotate starts within roughly four-second blocks on the original frame or sample grid. Merge a final block shorter than two seconds into its predecessor. This retains the number of starts per block and the circular gaps within each block, including pauses in sparse passages. `aboveRotatedPoints` is the observed coverage minus the mean rotated coverage in percentage points. A high hit count with a value near zero is consistent with the local flash rate alone. The calculation is descriptive. It cannot establish statistical significance or visual preference.
