@@ -87,3 +87,19 @@ The same private runtime then processed slots 1, 3 and 1 in that order. Each ser
 The elapsed sum was 42.8% lower in the hybrid trial. The sums exclude final session disposal and output comparisons. Each output matched its own backend's earlier digest. The HTP series went first, starting at thermal status 0 and ending at 1. CPU started and finished at 1. This is a short experiment with two distinct passages. It does not show that retention alone caused the entire gain, or that keeping every session alive will help the CPU. The 27-session policy is restricted to the lab. The installed QA app uses SCNet and does not contain the accelerated Studio runtime.
 
 The public CPU harness also completed the three-passage sequence with the ordinary runtime and the CPU arena disabled. The three times were 40.100, 29.408 and 31.554 s, totaling 101.062 s or 101.205 s including checks and teardown. Peak process RSS reached 1.37 GiB. All three digests matched the independent CPU controls. The runtime binary also differed from the private CPU arm, so this cannot isolate the allocator's effect. See the [resident test commands](DEVICE.md#retain-sessions-across-passages).
+
+## Full-song Motif Lab results with Phrase dynamics
+
+[Galaxy measurements](motif-lab.json) cover one fresh SCNet analysis per input on the installed [Motif Lab build](../../play/SCNET-QA.md) from c82dbdf. Both full songs matched the previously tested canonical soundtracks. This trial used the four-thread C++20 SCNet path. It did not use Deux or QNN. Elapsed times exclude starting the app and staging the fixture.
+
+| Input | Native SCNet | Full test | Legacy → corrected same-lamp positions | Multi-position repeats | Shortened / extended holds |
+|---|---:|---:|---:|---:|---:|
+| A, 208.051 s | 61.677 s | 86.935 s | 3 → 5 of 7 | 0 | 227 / 217 |
+| B, 303.680 s | 111.779 s | 156.954 s | 7 → 11 of 11 | 3 | 459 / 386 |
+| Demo, 64 s | 25.628 s | 41.092 s | 0 → 2 of 2 | 1 | 73 / 66 |
+
+The denominator counts positions with two or more placed gestures after correction. The automatic test compares both routing versions on exactly the same separated notes and settings. The additional profiled render independently checks the effect of changing release times. The two full songs gained six repeated positions with no increase in transition count. The corrected and profiled renders had the same verified return counts. Phrase dynamics changed 1,289 supporting holds across the songs. The separate chroma and rhythm matcher found no qualifying release exchanges on either song or the demo. It is independent of the four-note route matcher.
+
+Both full songs kept all 707 source groups through four-take selection. The selected shows regenerated exactly. Both cache checks inferred zero new windows. All three profiled outputs ended dark, had no source edge errors, held source gestures for at least 100 ms and stayed within 10 ms of their planned audio times. Those checks compare digital commands to planner targets. They do not measure source detection accuracy, vehicle latency or audience preference.
+
+Track A had 10 motif families. Five repeated a lamp position, but none repeated two positions across the same pair of occurrences. Track B had 13 families. Seven repeated a lamp position and three repeated multiple positions. Across the songs, the largest reasons for skipping candidate notes were 51 protected starts and 46 dense passages. The maximum sampled thermal status was 1. One foreground sample on B missed the activity, which resumed and completed. The demo ran last and took longer than the earlier 17.5–17.7 s standalone measurements. These single trials under different conditions do not establish a speedup or regression.

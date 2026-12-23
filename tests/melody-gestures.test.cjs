@@ -127,3 +127,30 @@ test('conflicting pans, disabled lamps and author controls take precedence over 
   assert.equal(notes(render(centered,{sectionOverrides:{0:{seed:3}}})).length,0);
   assert.equal(notes(render(centered,{musicCues:[{id:'mute',action:'mute',role:'vocals',start:0,end:8}]})).length,0);
 });
+
+test('a paired answer fits entirely under an existing midrange hold without lighting a dark frame',()=>{
+  const m=repeatSong(0),t=[1.32,1.49,1.64,1.74,4.44,4.64,4.78,4.87];
+  m.nativeCues.melody=t.map((time,i)=>[Math.round((time+.017)*44100),7,810,[48,41,53,60][i%4],i<4?0:-820]);
+  m.onsets=t.map(time=>({time,band:'mid',strength:.94}));
+  m.onsets.splice(4,0,{time:4.4,band:'mid',strength:.9});
+  const original=render({...m,scnet:undefined}),after=render(m);
+  const a=after.choreography.lighting.sourceAccents;
+  assert.equal(a.pairedEchoes,1);
+  assert.equal(a.returningSlots,2);
+  assert.equal(a.repeatSequences,1);
+  assert.equal(Q.differences(original,after).verifiedReturningSlots,2);
+  assert(after.validation.valid);
+  const echo=notes(after).find(c=>c.a===222);
+  assert.equal(echo.sourceEventTime,4.44);
+  assert.equal(echo.b,227);
+  assert.equal(echo.id,notes(after).find(c=>c.a===66).id);
+  assert(original.lightEvents.some(c=>c.kind==='detected mid attack'&&c.a<echo.a&&c.b>=echo.b));
+  for(let i=0;i<after.frames.length;i+=200){
+    if(!original.frames.subarray(i,i+30).some(Boolean))assert(!after.frames.subarray(i,i+30).some(Boolean));
+    assert.deepEqual(after.frames.subarray(i+30,i+200),original.frames.subarray(i+30,i+200));
+  }
+  const quick=render(m,{sourceAccents:false});
+  assert(after.stats.lightTransitions<=quick.stats.lightTransitions);
+  m.nativeCues.melody[4][4]=0;
+  assert.equal(render(m).choreography.lighting.sourceAccents.pairedEchoes,0);
+});
