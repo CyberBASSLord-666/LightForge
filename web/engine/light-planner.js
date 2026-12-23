@@ -973,7 +973,10 @@
         const cue=ordered[first],frame=cue.a,scene=show.sections[cue.sectionIndex],time=cue.start-shift;
         last=first+1;
         while(last<ordered.length&&ordered[last].a===frame)last++;
-        if(frame===0||scene.locked||scene.intensity<.12||s.sectionOverrides?.[scene.index]?.take!==undefined||
+        const take=s.sectionOverrides?.[scene.index]?.take;
+        if(frame===0||scene.locked||scene.intensity<.12||
+           take!==undefined&&(!separated||take?.sourceProvider!==m.nativeProvider||
+             take.start!==scene.start||take.end!==scene.end)||
            time<nextTime||!ctx.active((frame+.5)*step-shift))continue;
         const group=ordered.slice(first,last);
         if(!group.every(c=>eligible(c)&&c.sectionIndex===cue.sectionIndex))continue;

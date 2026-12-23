@@ -29,6 +29,8 @@
     const beats={...prior},build={...prior},answers={...prior};
     const edited=new Set(show.settings.manualCues.map(cue=>cue.outputId));
     const evidence=new Map();
+    const sources=show.choreography.lighting.sourceAccents;
+    const provider=sources?.groups&&sources.provider?.startsWith('scnet-')?sources.provider:null;
     let low=1,high=0;
     for(const scene of scenes){
       if(!sections||scene.locked||prior[scene.index]||scene.intensity<=0)continue;
@@ -41,13 +43,13 @@
       if(!row||cue.manual||cue.fade||cue.boundaryClip||edited.has(cue.id)||show.settings.outputEnabled[cue.id]===false)continue;
       const frame=cue.lampTiming?.originalFrame??cue.a,time=frame*show.stepMs/1000;
       if(time<row.scene.start||time>=row.scene.end)continue;
-      const role=cue.role,impact=cue.kind==='musical impact';
+      const role=cue.role||(provider&&cue.sourceAccent),impact=cue.kind==='musical impact';
       if(role==='vocals'||role==='bass'){
         const key=frame*4+(role==='vocals'?1:2);
         if(row.seen.has(key))continue;
         row.seen.add(key);
         const focus=role==='vocals'?show.settings.vocalFocus:show.settings.bassFocus;
-        row[role]+=focus*(.5+.5*unit(cue.strength??.5));
+        row[role]+=focus*(.5+.5*unit(cue.sourceStrength??cue.strength??.5));
       }else if(impact||Number.isFinite(cue.rhythmAnchorTime)){
         if(impact&&!row.seen.has(frame*4+3)){row.impacts++;row.seen.add(frame*4+3);}
         if(!row.seen.has(frame*4)){row.beats++;row.seen.add(frame*4);}
@@ -63,7 +65,13 @@
       if(!row){previous=null;continue;}
       // Build one row at a time. No global changes to seed, intensity,
       // rhythm, enabled outputs, motion or the user's existing overrides.
-      const direction=(intent,v)=>sections.settingsFor({},scene,intent,v).sectionOverrides[i];
+      const direction=(intent,v)=>{
+        const row=sections.settingsFor({},scene,intent,v).sectionOverrides[i];
+        // A saved automatic variation replays over the same SCNet layer.
+        // Hand-directed and older takes keep their original behavior.
+        if(provider)row.take.sourceProvider=provider;
+        return row;
+      };
       if(row.beats){
         // Short single-lamp responses at selected attacks. Use the shorter
         // 100 ms gesture in dense passages, 120 ms where there is room.
@@ -262,6 +270,10 @@
       // Preserve a timed gesture rather than forcing the same lamp choices.
       // Include both source turns and rhythm even beyond the bounded sync log.
       const role=event.role;
+      // Match each actual output, including both halves of a source pair.
+      // An unrelated attack on the same frame cannot satisfy this guard.
+      if(event.sourceAccent&&show.choreography.lighting.sourceAccents?.provider?.startsWith('scnet-'))
+        anchors.add(JSON.stringify(['source',event.sourceAccent,event.id,event.sourceEventTime,f,event.b]));
       const focus=role==='vocals'||role==='bass'?role:event.kind==='section vocals response'?'vocals':
         event.kind==='section bass response'?'bass':null;
       if(focus)focusMasks[focus].set(f,(focusMasks[focus].get(f)||0)|bits.get(event.id));

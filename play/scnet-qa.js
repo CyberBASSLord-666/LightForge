@@ -204,6 +204,24 @@
         report.cachePollMs=reuse.pollMs;
         report.cacheWindows=reuse.computedWindows;
         report.cacheMatches=true;
+        // Exercise the same worker and saved settings as Find best take.
+        // Do not replace the user's arrangement with the test selection.
+        const selectionStart=performance.now();
+        const selected=await root.ShowCompiler.select(music,settings,next.compiled.sha256,()=>{},signal);
+        report.selectionMs=elapsed(selectionStart);
+        const resultCard=selected.show.choreography.takeSelection;
+        report.takes=resultCard.attempted;
+        report.winningTake=resultCard.winner;
+        const sources=show=>show.lightEvents.filter(c=>c.sourceAccent)
+          .map(c=>JSON.stringify([c.id,c.a,c.b,c.sourceAccent,c.sourceEventTime])).sort();
+        const identity=sources(next.show),kept=sources(selected.show);
+        const review=differences(next.show,selected.show);
+        report.selectedGroups=review.sourceEdges;
+        report.selectionMatches=identity.length===kept.length&&identity.every((s,i)=>s===kept[i]);
+        check(report.selectionMatches&&report.selectedGroups===report.groups&&!review.edgeErrors);
+        const regenerated=await root.ShowCompiler.generate(music,selected.settings,()=>{},signal);
+        report.takeReplays=regenerated.compiled.sha256===selected.compiled.sha256;
+        check(report.takeReplays);
       }
       assertActive(signal);check(owns());
       report.phase=7;cancel.disabled=true;

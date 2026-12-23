@@ -202,3 +202,27 @@ test('the quiet drum response cannot borrow evidence across a rest or replace a 
     assert.deepEqual(payload(render({nativeCues},opts)),payload(render({nativeCues},{...opts,sourceAccents:false})));
   }
 });
+
+test('automatic takes keep source gestures through scoring, save and replay while manual directions remain independent',()=>{
+  const {PROVIDER}=require('../play/scnet-qa.js');
+  const takes=require('../web/engine/take-selection.js');
+  const edits=require('../web/engine/section-takes.js');
+  const music=song({nativeCues:cues(events,PROVIDER)});
+  const rows=show=>show.lightEvents.filter(e=>e.sourceAccent).map(e=>[e.id,e.sourceAccent,e.sourceEventTime,e.a,e.b]);
+  for(const stepMs of [15,20]){
+    const opts={...settings,stepMs};
+    const original=engine.generate(music,opts),reference=rows(original);
+    assert.ok(reference.length>=8);
+    const result=takes.select(music,opts,{original});
+    assert.equal(result.report.attempted,4);
+    assert.ok(result.report.eligible>1);
+    assert.deepEqual(rows(result.show),reference);
+    assert.deepEqual(payload(engine.generate(music,JSON.parse(JSON.stringify(result.settings)))),payload(result.show));
+    const manual=edits.settingsFor(opts,original.sections[0],'calm',1);
+    assert.equal(rows(engine.generate(music,manual)).length,0);
+    manual.sectionOverrides[0].take.sourceProvider='scnet-wrong-provider';
+    assert.equal(rows(engine.generate(music,manual)).length,0);
+    manual.sectionOverrides[0].take.sourceProvider=PROVIDER;
+    assert.deepEqual(rows(engine.generate(music,manual)),reference);
+  }
+});
