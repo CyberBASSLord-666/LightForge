@@ -38,3 +38,52 @@ Peak PSS sums the app and renderer at each sample. Android thermal status rose f
 The isolated native runner compared the earlier detector, melody detection before optimization, and the optimized C++20 transform with shared spectrum storage. Track A took 63.768, 74.487 and 67.356 seconds respectively. B took 113.955, 117.389 and 107.478 seconds. Relative to the earlier detector, peak process RSS fell by about 14 MiB on both tracks. The demo slowed from 17.490 to 26.884 seconds by the end of the series. The cross-library repeat key includes the binary digest, so different builds have different keys. The original onset streams were compared separately and matched on both full tracks. Trial order and thermal samples are included in the JSON. Repeat with cooled, counterbalanced trials before making a performance claim.
 
 In the private full SCNet accelerator screen, the strict GPU session failed during initialization and the strict HTP session failed during finalization. The hybrid trial stopped before inference. The installed APK uses neither backend. No full-song QNN timing was obtained.
+
+## Follow-up on the Galaxy without the fixed test RSS cutoff
+
+[Trial data](galaxy-retry.json) includes both positive and failed results. These were private CLI experiments. The phone's memory pressure and thermal readings still mattered. Removing the earlier 1.5 GiB process cutoff did not fix wide batches. GPU initialization aborted with last observed peaks of 2,859,036 KiB for temporal batch 4 and 2,627,140 KiB for frequency batch 128. The hybrid full SCNet HTP probe aborted during setup after a sample of 5,424,504 KiB. The last samples cannot establish how much memory a successful run would need.
+
+### Reduce independent batch size and preserve attention
+
+For Deux, each temporal invocation can process one band while retaining all 1,301 time positions. Each frequency invocation can process 16 independent time positions with all 60 bands. This changes neither the duration nor the frequency context. Here are warm medians over three synthetic first-layer calls, following one initial call per target. These are per-call comparisons within each row.
+
+| Shape | CPU | Adreno GPU | Hexagon HTP | Worst HTP relative L2 |
+|---|---:|---:|---:|---:|
+| 1 × 1301 × 256 | 41.052 ms | 62.383 ms | 12.508 ms | 0.0682% |
+| 16 × 60 × 256 | 16.013 ms | 36.161 ms | 4.519 ms | 0.2698% |
+
+Both smaller GPU graphs completed but lost to the CPU. The HTP profiles showed 187 and 87 assigned operators respectively, with CPU work remaining. A six-worker frequency pipeline can run multiple CPU calls concurrently, so the per-call comparison cannot predict its elapsed time.
+
+### Compare complete music passages
+
+The ordinary runtime took 41.794 s in reference mode, 30.127 s with six workers, 34.751 s with four and 34.663 s with four temporal and eight frequency workers on demo slot 1. All four produced the same two PCM streams. Worker modes include the row-copy change. See [device protocol](DEVICE.md) for the reproducible CPU arms.
+
+A separate private build used ONNX Runtime 1.25.1 with QNN 2.42. The CPU control used six workers in that same build. The experimental path requested HTP with FP16 enabled on each of the 12 temporal layers, with CPU fallback. Frequency processing, front and both output heads stayed on CPU. Each run covered all 27 graphs, all 60 bands and both margins. The elapsed times below include session setup. Each entry used a fresh process.
+
+| 13-second demo passage | CPU | First compilation and run | Restored contexts | Restored repeat |
+|---|---:|---:|---:|---:|
+| Slot 1, sample 374850 | 31.667 s | 107.523 s | 22.218 s | 23.282 s |
+| Slot 3, sample 1256850 | 27.907 s | — | 23.206 s | — |
+
+The twelve temporary compiled contexts occupied 101,640,189 bytes. Their combined setup time dropped from 84.955 s to 1.525 s on the first restored run. The first restored trials together took 45.424 s against 59.574 s on CPU, 23.8% less elapsed time. The initial compilation penalty is real. These are limited samples and exclude all subsequent lighting work. No speedup is established for a full song, SCNet or the installed app.
+
+The CPU controls reproduced the earlier demo digests. All three full-depth runs on slot 1 matched each other byte for byte. Relative L2 differences from CPU were 0.337% and 0.221% on slot 1 and 0.379% and 0.288% on slot 3 for vocals and accompaniment respectively. The accelerated path fails the existing exact PCM requirement.
+
+As a timing check, split each stream into 882-sample frames, take positive consecutive RMS differences and select the largest rise remaining twelve times, suppressing the five adjacent frames on either side after each selection. Search the central ten seconds only. The follow-up on slot 1 and the restored run on slot 3 matched all 48 CPU landmarks at exact frame resolution. These compare two renderings of the same detector input. They cannot establish instrument recognition accuracy, audible transparency or physical lamp timing.
+
+### SCNet thread count
+
+In the separate native C++20 SCNet trial, the 64-second demo took 23.731, 20.368, 22.330 and 22.290 seconds at four, six, eight and four threads in that order. On the full 208.051-second Track A, four threads took 71.614 s and six took 78.059 s with about 80 MiB higher peak RSS. The event and melody rows matched exactly within each track. Keep four threads for now. These measurements exclude the editor and take selection. No QNN software, compiled contexts, audio or private recording hashes are part of this change.
+
+### Reuse all sessions in one process
+
+The same private runtime then processed slots 1, 3 and 1 in that order. Each series opened all 27 model sessions on the first passage, retained them until the end and used fresh input, output and working buffers on subsequent passages. The HTP trial loaded the previously compiled contexts. The CPU control used the same six-worker settings and session lifetime. All 1,727 inference calls still ran per passage. The first exploratory harness incorrectly required new session counts on reuse. That interrupted series was discarded. The corrected check requires 27 distinct reused sessions and zero new sessions after the first passage.
+
+| Same runtime, session reuse | Slot 1 | Slot 3 | Slot 1 again | Sum | Peak process RSS |
+|---|---:|---:|---:|---:|---:|
+| Temporal HTP with CPU fallback | 18.936 s | 16.578 s | 17.772 s | 53.286 s | 2.78 GiB |
+| CPU only | 31.286 s | 31.186 s | 30.694 s | 93.166 s | 4.28 GiB |
+
+The elapsed sum was 42.8% lower in the hybrid trial. The sums exclude final session disposal and output comparisons. Each output matched its own backend's earlier digest. The HTP series went first, starting at thermal status 0 and ending at 1. CPU started and finished at 1. This is a short experiment with two distinct passages. It does not show that retention alone caused the entire gain, or that keeping every session alive will help the CPU. The 27-session policy is restricted to the lab. The installed QA app uses SCNet and does not contain the accelerated Studio runtime.
+
+The public CPU harness also completed the three-passage sequence with the ordinary runtime and the CPU arena disabled. The three times were 40.100, 29.408 and 31.554 s, totaling 101.062 s or 101.205 s including checks and teardown. Peak process RSS reached 1.37 GiB. All three digests matched the independent CPU controls. The runtime binary also differed from the private CPU arm, so this cannot isolate the allocator's effect. See the [resident test commands](DEVICE.md#retain-sessions-across-passages).

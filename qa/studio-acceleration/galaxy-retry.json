@@ -1,0 +1,1109 @@
+{
+  "device": "Galaxy S26 Ultra, Android API 37, arm64-v8a, SM8850",
+  "source": "0da21ac34b59f98dcb2c395c869d2e37dffbc7d8",
+  "scope": "Private device, one observation per configuration unless repeated. Only QA measurements. No private music or track fingerprints.",
+  "studioProtocol": "Released 2.4.6 APK and ONNX Runtime 1.25.1. Bundled demo, sample 374850, 573300 stereo frames, no preprocessing trim. Different CPU batch shapes. All worker arms use the row patch. Android thermal status 1 at the start and end of each. Peak values are sampled, not system totals.",
+  "studioRuns": [
+    {
+      "arm": "base",
+      "mode": "base",
+      "window": 1,
+      "startSample": 374850,
+      "elapsedMs": 41794,
+      "cpuMs": 131099,
+      "peakKiB": 828448,
+      "pcmSha256": "c02afccf41230f3e49756765c5c483a479826fcc080ed8f21dfac2d2b20256a3",
+      "temporalFourWorkerSessionCount": 0,
+      "temporalEightWorkerSessionCount": 0,
+      "frequencyFourWorkerSessionCount": 0,
+      "frequencyEightWorkerSessionCount": 0,
+      "preflightWallMs": 579,
+      "bufferInitWallMs": 9,
+      "modelInitWallMs": 1736,
+      "inferenceWallMs": 37275,
+      "inferenceCount": 335,
+      "sessionInitCount": 27,
+      "postprocessWallMs": 828,
+      "directBufferBytes": 179529744,
+      "cacheModelHits": 27,
+      "graphRecords": 27,
+      "establishedReference": true,
+      "batteryTenthsC": [
+        347,
+        359
+      ]
+    },
+    {
+      "arm": "tuned",
+      "mode": "w6",
+      "window": 1,
+      "startSample": 374850,
+      "elapsedMs": 30127,
+      "cpuMs": 145601,
+      "peakKiB": 750360,
+      "pcmSha256": "c02afccf41230f3e49756765c5c483a479826fcc080ed8f21dfac2d2b20256a3",
+      "temporalFourWorkerSessionCount": 0,
+      "temporalSixWorkerSessionCount": 12,
+      "temporalEightWorkerSessionCount": 0,
+      "frequencyFourWorkerSessionCount": 0,
+      "frequencySixWorkerSessionCount": 12,
+      "frequencyEightWorkerSessionCount": 0,
+      "preflightWallMs": 496,
+      "bufferInitWallMs": 11,
+      "modelInitWallMs": 2197,
+      "inferenceWallMs": 25722,
+      "inferenceCount": 1727,
+      "sessionInitCount": 27,
+      "postprocessWallMs": 885,
+      "directBufferBytes": 192851984,
+      "cacheModelHits": 27,
+      "graphRecords": 27,
+      "temporalWorkers": 6,
+      "temporalMs": 17730,
+      "frequencyWorkers": 6,
+      "frequencyMs": 5803,
+      "establishedReference": false,
+      "matchesBase": true,
+      "batteryTenthsC": [
+        359,
+        360
+      ]
+    },
+    {
+      "arm": "tuned",
+      "mode": "w4",
+      "window": 1,
+      "startSample": 374850,
+      "elapsedMs": 34751,
+      "cpuMs": 121627,
+      "peakKiB": 748148,
+      "pcmSha256": "c02afccf41230f3e49756765c5c483a479826fcc080ed8f21dfac2d2b20256a3",
+      "temporalFourWorkerSessionCount": 12,
+      "temporalSixWorkerSessionCount": 0,
+      "temporalEightWorkerSessionCount": 0,
+      "frequencyFourWorkerSessionCount": 12,
+      "frequencySixWorkerSessionCount": 0,
+      "frequencyEightWorkerSessionCount": 0,
+      "preflightWallMs": 559,
+      "bufferInitWallMs": 14,
+      "modelInitWallMs": 2251,
+      "inferenceWallMs": 30324,
+      "inferenceCount": 1727,
+      "sessionInitCount": 27,
+      "postprocessWallMs": 885,
+      "directBufferBytes": 187523088,
+      "cacheModelHits": 27,
+      "graphRecords": 27,
+      "temporalWorkers": 4,
+      "temporalMs": 21483,
+      "frequencyWorkers": 4,
+      "frequencyMs": 6623,
+      "establishedReference": false,
+      "matchesBase": true,
+      "batteryTenthsC": [
+        366,
+        366
+      ]
+    },
+    {
+      "arm": "tuned",
+      "mode": "w4f8",
+      "window": 1,
+      "startSample": 374850,
+      "elapsedMs": 34663,
+      "cpuMs": 136776,
+      "peakKiB": 752392,
+      "pcmSha256": "c02afccf41230f3e49756765c5c483a479826fcc080ed8f21dfac2d2b20256a3",
+      "temporalFourWorkerSessionCount": 12,
+      "temporalSixWorkerSessionCount": 0,
+      "temporalEightWorkerSessionCount": 0,
+      "frequencyFourWorkerSessionCount": 0,
+      "frequencySixWorkerSessionCount": 0,
+      "frequencyEightWorkerSessionCount": 12,
+      "preflightWallMs": 559,
+      "bufferInitWallMs": 13,
+      "modelInitWallMs": 2180,
+      "inferenceWallMs": 30145,
+      "inferenceCount": 1727,
+      "sessionInitCount": 27,
+      "postprocessWallMs": 901,
+      "directBufferBytes": 198180880,
+      "cacheModelHits": 27,
+      "graphRecords": 27,
+      "temporalWorkers": 4,
+      "temporalMs": 21478,
+      "frequencyWorkers": 8,
+      "frequencyMs": 6404,
+      "establishedReference": false,
+      "matchesBase": true,
+      "batteryTenthsC": [
+        366,
+        366
+      ]
+    }
+  ],
+  "scnetProtocol": "Separate SCNet C++20 JNI timing with pinned app runtime. Single fresh analysis per row, no Android UI, no generation. The time covers all windows on the complete input. Compared complete event and pitch rows, not isolated audio samples. Run order shown.",
+  "scnetRuns": [
+    {
+      "track": "demo",
+      "threads": 4,
+      "frames": 2822400,
+      "elapsedMs": 23731,
+      "windows": 8,
+      "peakRssKiB": 1679312,
+      "eventsCounts": [
+        0,
+        147,
+        0,
+        0,
+        0,
+        288,
+        59,
+        37
+      ],
+      "melodyCounts": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        385,
+        421
+      ],
+      "setCpu4Reference": true,
+      "runUs": [
+        2174316,
+        3287109,
+        2779495,
+        3350626,
+        3310626,
+        2202253,
+        3422381,
+        2174081
+      ],
+      "thermalStatus": [
+        0,
+        0
+      ],
+      "batteryTenthsC": [
+        340,
+        346
+      ]
+    },
+    {
+      "track": "demo",
+      "threads": 6,
+      "frames": 2822400,
+      "elapsedMs": 20368,
+      "windows": 8,
+      "peakRssKiB": 1681192,
+      "eventsCounts": [
+        0,
+        147,
+        0,
+        0,
+        0,
+        288,
+        59,
+        37
+      ],
+      "melodyCounts": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        385,
+        421
+      ],
+      "eventsExactCpu4": true,
+      "melodyExactCpu4": true,
+      "runUs": [
+        2282056,
+        2886378,
+        2282838,
+        2474138,
+        2238636,
+        2386318,
+        2384367,
+        2422861
+      ],
+      "thermalStatus": [
+        0,
+        0
+      ],
+      "batteryTenthsC": [
+        342,
+        346
+      ]
+    },
+    {
+      "track": "demo",
+      "threads": 8,
+      "frames": 2822400,
+      "elapsedMs": 22330,
+      "windows": 8,
+      "peakRssKiB": 1681000,
+      "eventsCounts": [
+        0,
+        147,
+        0,
+        0,
+        0,
+        288,
+        59,
+        37
+      ],
+      "melodyCounts": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        385,
+        421
+      ],
+      "eventsExactCpu4": true,
+      "melodyExactCpu4": true,
+      "runUs": [
+        2206863,
+        2657663,
+        2668364,
+        2643447,
+        2686425,
+        2680066,
+        2705189,
+        2698119
+      ],
+      "thermalStatus": [
+        0,
+        1
+      ],
+      "batteryTenthsC": [
+        355,
+        354
+      ]
+    },
+    {
+      "track": "demo",
+      "threads": 4,
+      "frames": 2822400,
+      "elapsedMs": 22290,
+      "windows": 8,
+      "peakRssKiB": 1679644,
+      "eventsCounts": [
+        0,
+        147,
+        0,
+        0,
+        0,
+        288,
+        59,
+        37
+      ],
+      "melodyCounts": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        385,
+        421
+      ],
+      "eventsExactCpu4": true,
+      "melodyExactCpu4": true,
+      "runUs": [
+        2159635,
+        2186197,
+        2383945,
+        2820349,
+        3032160,
+        2357841,
+        2484817,
+        3574805
+      ],
+      "thermalStatus": [
+        1,
+        1
+      ],
+      "batteryTenthsC": [
+        354,
+        362
+      ]
+    },
+    {
+      "track": "A",
+      "threads": 4,
+      "frames": 9175040,
+      "elapsedMs": 71614,
+      "windows": 25,
+      "peakRssKiB": 1595616,
+      "eventsCounts": [
+        0,
+        358,
+        0,
+        0,
+        0,
+        32,
+        115,
+        124
+      ],
+      "melodyCounts": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        600,
+        1172
+      ],
+      "setCpu4Reference": true,
+      "runUs": [
+        2601370,
+        2654363,
+        2754788,
+        2903300,
+        2609741,
+        2943436,
+        2913866,
+        2939388,
+        3745581,
+        2508974,
+        2789707,
+        2618210,
+        2204167,
+        2595943,
+        2196061,
+        3385003,
+        2884756,
+        2180626,
+        2484149,
+        2409831,
+        3356536,
+        3024259,
+        2236014,
+        2229934,
+        2379196
+      ],
+      "thermalStatus": [
+        0,
+        1
+      ],
+      "batteryTenthsC": [
+        365,
+        365
+      ]
+    },
+    {
+      "track": "A",
+      "threads": 6,
+      "frames": 9175040,
+      "elapsedMs": 78059,
+      "windows": 25,
+      "peakRssKiB": 1677252,
+      "eventsCounts": [
+        0,
+        358,
+        0,
+        0,
+        0,
+        32,
+        115,
+        124
+      ],
+      "melodyCounts": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        600,
+        1172
+      ],
+      "eventsExactCpu4": true,
+      "melodyExactCpu4": true,
+      "runUs": [
+        2262794,
+        3353253,
+        2631589,
+        3620061,
+        3832043,
+        3363809,
+        2706217,
+        3520411,
+        3533218,
+        3044149,
+        2690440,
+        2077857,
+        2425012,
+        3038369,
+        2864421,
+        2928234,
+        3093714,
+        2603473,
+        3998547,
+        2351595,
+        2151731,
+        2514873,
+        2313321,
+        3710360,
+        3000562
+      ],
+      "thermalStatus": [
+        0,
+        0
+      ],
+      "batteryTenthsC": [
+        360,
+        369
+      ]
+    }
+  ],
+  "acceleratorProtocol": "Private QNN 2.42 / ONNX Runtime 1.25.1. No fixed process RSS stop. Each target ran in a separate process. Both wide-batch GPU sessions aborted during initialization. The full SCNet hybrid HTP session aborted in setup. Peak samples below are lower bounds before abort. The smaller synthetic batches run complete first-layer graphs. No shortening of the time axis. A warm median uses three measurements after one invocation. Only the CPU baseline is byte exact.",
+  "failedInitialization": [
+    {
+      "backend": "gpu",
+      "block": "frequency",
+      "shape": [
+        128,
+        60,
+        256
+      ],
+      "lastPeakKiB": 2627140
+    },
+    {
+      "backend": "gpu",
+      "block": "time",
+      "shape": [
+        4,
+        1301,
+        256
+      ],
+      "lastPeakKiB": 2859036
+    },
+    {
+      "backend": "htp",
+      "block": "SCNet",
+      "lastPeakKiB": 5424504
+    }
+  ],
+  "smallBatch": [
+    {
+      "backend": "cpu",
+      "block": "frequency",
+      "loadUs": 48582,
+      "firstRunUs": 27297,
+      "warmUs": [
+        19057,
+        16013,
+        14549
+      ],
+      "warmMedianUs": 16013,
+      "peakKiB": 72492,
+      "finite": true,
+      "byteExactAllRuns": true,
+      "worstRelativeL2": 0,
+      "worstAbs": 0,
+      "minCosine": 1,
+      "shape": [
+        16,
+        60,
+        256
+      ],
+      "qnnOperators": 0,
+      "qnnMatrixOrAttention": 0
+    },
+    {
+      "backend": "htp",
+      "block": "frequency",
+      "loadUs": 1000708,
+      "firstRunUs": 8445,
+      "warmUs": [
+        7217,
+        4261,
+        4519
+      ],
+      "warmMedianUs": 4519,
+      "peakKiB": 153608,
+      "finite": true,
+      "byteExactAllRuns": false,
+      "worstRelativeL2": 0.00269793188,
+      "worstAbs": 0.0225429535,
+      "minCosine": 0.9999963931,
+      "shape": [
+        16,
+        60,
+        256
+      ],
+      "qnnOperators": 87,
+      "qnnMatrixOrAttention": 7
+    },
+    {
+      "backend": "cpu",
+      "block": "time",
+      "loadUs": 66504,
+      "firstRunUs": 54857,
+      "warmUs": [
+        41992,
+        38129,
+        41052
+      ],
+      "warmMedianUs": 41052,
+      "peakKiB": 93440,
+      "finite": true,
+      "byteExactAllRuns": true,
+      "worstRelativeL2": 0,
+      "worstAbs": 0,
+      "minCosine": 1,
+      "shape": [
+        1,
+        1301,
+        256
+      ],
+      "qnnOperators": 0,
+      "qnnMatrixOrAttention": 0
+    },
+    {
+      "backend": "htp",
+      "block": "time",
+      "loadUs": 6776662,
+      "firstRunUs": 15629,
+      "warmUs": [
+        16038,
+        12187,
+        12508
+      ],
+      "warmMedianUs": 12508,
+      "peakKiB": 232768,
+      "finite": true,
+      "byteExactAllRuns": false,
+      "worstRelativeL2": 0.000681202976,
+      "worstAbs": 0.0153508186,
+      "minCosine": 0.9999997997,
+      "shape": [
+        1,
+        1301,
+        256
+      ],
+      "qnnOperators": 187,
+      "qnnMatrixOrAttention": 47
+    },
+    {
+      "backend": "gpu",
+      "block": "frequency",
+      "loadUs": 4703166,
+      "firstRunUs": 54308,
+      "warmUs": [
+        39813,
+        35880,
+        36161
+      ],
+      "warmMedianUs": 36161,
+      "peakKiB": 1124380,
+      "finite": true,
+      "byteExactAllRuns": false,
+      "worstRelativeL2": 2.55452446e-07,
+      "worstAbs": 3.33786011e-06,
+      "minCosine": 1,
+      "shape": [
+        16,
+        60,
+        256
+      ],
+      "qnnOperators": 87,
+      "qnnMatrixOrAttention": 7
+    },
+    {
+      "backend": "gpu",
+      "block": "time",
+      "loadUs": 2199075,
+      "firstRunUs": 73275,
+      "warmUs": [
+        63180,
+        62383,
+        60927
+      ],
+      "warmMedianUs": 62383,
+      "peakKiB": 1245876,
+      "finite": true,
+      "byteExactAllRuns": false,
+      "worstRelativeL2": 2.26485144e-07,
+      "worstAbs": 1.78813934e-06,
+      "minCosine": 1,
+      "shape": [
+        1,
+        1301,
+        256
+      ],
+      "qnnOperators": 187,
+      "qnnMatrixOrAttention": 47
+    }
+  ],
+  "musicProtocol": "Slot 1 starts at sample 374850 and slot 3 at 1256850. Both use 573300 stereo frames from the same demo with an instrumented private QNN build, six CPU workers for the remaining graph families. depth counts temporal blocks requested through HTP with fixed batch one, all 1301 frames, CPU fallback allowed. Depth zero must reproduce both CPU output streams exactly. warm indicates previously compiled context files loaded in a new process. head0 and head1 compare all 573300 float samples of each output stream against depth zero, including margins. The temporalMs total includes htpGraphMs and excludes session setup. Peak matches compare the 12 strongest spaced rises in 20 ms RMS in each stream, inside the 10-second core, at exact or one-frame tolerance.",
+  "musicPassage": [
+    {
+      "depth": 0,
+      "warm": false,
+      "elapsedMs": 31667,
+      "peakKiB": 749684,
+      "temporalMs": 18228,
+      "frequencyMs": 5570,
+      "htpInitMs": 0,
+      "htpGraphMs": 0,
+      "sha": "c02afccf41230f3e49756765c5c483a479826fcc080ed8f21dfac2d2b20256a3",
+      "head0": {
+        "relativeL2": 0,
+        "cosine": 1,
+        "maxAbs": 0
+      },
+      "head1": {
+        "relativeL2": 0,
+        "cosine": 1,
+        "maxAbs": 0
+      },
+      "slot": 1
+    },
+    {
+      "depth": 1,
+      "warm": false,
+      "elapsedMs": 45195,
+      "peakKiB": 773676,
+      "temporalMs": 20030,
+      "frequencyMs": 6648,
+      "htpInitMs": 10534,
+      "htpGraphMs": 890,
+      "sha": "51f91e87fdf419fcd511a8bd62121c21b92d0bc2a78b1c9ea740533cc161bc1a",
+      "head0": {
+        "relativeL2": 0.001481929572311446,
+        "cosine": 0.9999989462740407,
+        "maxAbs": 0.0014814436435699463
+      },
+      "head1": {
+        "relativeL2": 0.0009382768801478474,
+        "cosine": 0.9999995644835544,
+        "maxAbs": 0.0015551857650279999
+      },
+      "slot": 1
+    },
+    {
+      "depth": 12,
+      "warm": false,
+      "elapsedMs": 107523,
+      "peakKiB": 827700,
+      "temporalMs": 9834,
+      "frequencyMs": 4700,
+      "htpInitMs": 84955,
+      "htpGraphMs": 9834,
+      "sha": "804856b37f5ac1662a901dccc4f4f51c74e18c4ade65a9f04b1f81aadab9ac7d",
+      "head0": {
+        "relativeL2": 0.0033718869835250506,
+        "cosine": 0.9999949092117025,
+        "maxAbs": 0.0026976540684700012
+      },
+      "head1": {
+        "relativeL2": 0.0022081531433264887,
+        "cosine": 0.9999975969876839,
+        "maxAbs": 0.0024909675121307373
+      },
+      "slot": 1
+    },
+    {
+      "depth": 12,
+      "warm": true,
+      "elapsedMs": 22218,
+      "peakKiB": 753968,
+      "temporalMs": 10073,
+      "frequencyMs": 4662,
+      "htpInitMs": 1525,
+      "htpGraphMs": 10073,
+      "sha": "804856b37f5ac1662a901dccc4f4f51c74e18c4ade65a9f04b1f81aadab9ac7d",
+      "head0": {
+        "relativeL2": 0.0033718869835250506,
+        "cosine": 0.9999949092117025,
+        "maxAbs": 0.0026976540684700012
+      },
+      "head1": {
+        "relativeL2": 0.0022081531433264887,
+        "cosine": 0.9999975969876839,
+        "maxAbs": 0.0024909675121307373
+      },
+      "slot": 1
+    },
+    {
+      "slot": 1,
+      "depth": 12,
+      "warm": true,
+      "elapsedMs": 23282,
+      "peakKiB": 749512,
+      "temporalMs": 9954,
+      "frequencyMs": 4653,
+      "htpInitMs": 1710,
+      "htpGraphMs": 9954,
+      "sha": "804856b37f5ac1662a901dccc4f4f51c74e18c4ade65a9f04b1f81aadab9ac7d",
+      "head0": {
+        "exactPeaks": 12,
+        "peaks20": 12,
+        "relativeL2": 0.0033718869835250506,
+        "cosine": 0.9999949092117025,
+        "maxAbs": 0.0026976540684700012
+      },
+      "head1": {
+        "exactPeaks": 12,
+        "peaks20": 12,
+        "relativeL2": 0.0022081531433264887,
+        "cosine": 0.9999975969876839,
+        "maxAbs": 0.0024909675121307373
+      }
+    },
+    {
+      "slot": 3,
+      "depth": 0,
+      "warm": false,
+      "elapsedMs": 27907,
+      "peakKiB": 743796,
+      "temporalMs": 16087,
+      "frequencyMs": 5389,
+      "htpInitMs": 0,
+      "htpGraphMs": 0,
+      "sha": "bc43be80c70ba46baaf29f72d63d65e5342b199dc55f42cb992caabac3028e26",
+      "head0": {
+        "exactPeaks": 12,
+        "peaks20": 12,
+        "relativeL2": 0,
+        "cosine": 1,
+        "maxAbs": 0
+      },
+      "head1": {
+        "exactPeaks": 12,
+        "peaks20": 12,
+        "relativeL2": 0,
+        "cosine": 1,
+        "maxAbs": 0
+      }
+    },
+    {
+      "slot": 3,
+      "depth": 12,
+      "warm": true,
+      "elapsedMs": 23206,
+      "peakKiB": 750772,
+      "temporalMs": 10089,
+      "frequencyMs": 4647,
+      "htpInitMs": 1659,
+      "htpGraphMs": 10089,
+      "sha": "32e243bcd9d94481673f7556e4390f8c27eafd34c8cb378c1d02d528c7dfbdad",
+      "head0": {
+        "exactPeaks": 12,
+        "peaks20": 12,
+        "relativeL2": 0.0037866884146921173,
+        "cosine": 0.9999932690724409,
+        "maxAbs": 0.0026394203305244446
+      },
+      "head1": {
+        "exactPeaks": 12,
+        "peaks20": 12,
+        "relativeL2": 0.0028832451466292842,
+        "cosine": 0.9999959558803708,
+        "maxAbs": 0.002721458673477173
+      }
+    }
+  ],
+  "residentProtocol": "Same QNN build and worker count as musicPassage. Each three-passage series ran in one process, HTP first and CPU second, slot 1 then 3 then 1. Each passage has its own input and working buffers. The first creates 27 sessions and the next two reuse all 27. Each row covers 1727 calls. peakKiB is the process high water mark so far. Sums exclude post-run comparisons and final release of the resident sessions.",
+  "compiledContextBytes": 101640189,
+  "residentTrials": [
+    {
+      "thermalStatus": [
+        0,
+        1
+      ],
+      "depth": 12,
+      "elapsedMs": 53286,
+      "runs": [
+        {
+          "reused": 0,
+          "slot": 1,
+          "depth": 12,
+          "warm": true,
+          "elapsedMs": 18936,
+          "peakKiB": 1903532,
+          "temporalMs": 8380,
+          "frequencyMs": 4968,
+          "htpInitMs": 559,
+          "htpGraphMs": 8380,
+          "sha": "804856b37f5ac1662a901dccc4f4f51c74e18c4ade65a9f04b1f81aadab9ac7d",
+          "head0": {
+            "exactPeaks": 12,
+            "peaks20": 12,
+            "relativeL2": 0.0033718869835250506,
+            "cosine": 0.9999949092117025,
+            "maxAbs": 0.0026976540684700012
+          },
+          "head1": {
+            "exactPeaks": 12,
+            "peaks20": 12,
+            "relativeL2": 0.0022081531433264887,
+            "cosine": 0.9999975969876839,
+            "maxAbs": 0.0024909675121307373
+          }
+        },
+        {
+          "reused": 27,
+          "slot": 3,
+          "depth": 12,
+          "warm": true,
+          "elapsedMs": 16578,
+          "peakKiB": 2849024,
+          "temporalMs": 8386,
+          "frequencyMs": 4992,
+          "htpInitMs": 0,
+          "htpGraphMs": 8386,
+          "sha": "32e243bcd9d94481673f7556e4390f8c27eafd34c8cb378c1d02d528c7dfbdad",
+          "head0": {
+            "exactPeaks": 12,
+            "peaks20": 12,
+            "relativeL2": 0.0037866884146921173,
+            "cosine": 0.9999932690724409,
+            "maxAbs": 0.0026394203305244446
+          },
+          "head1": {
+            "exactPeaks": 12,
+            "peaks20": 12,
+            "relativeL2": 0.0028832451466292842,
+            "cosine": 0.9999959558803708,
+            "maxAbs": 0.002721458673477173
+          }
+        },
+        {
+          "reused": 27,
+          "slot": 1,
+          "depth": 12,
+          "warm": true,
+          "elapsedMs": 17772,
+          "peakKiB": 2914408,
+          "temporalMs": 8331,
+          "frequencyMs": 5427,
+          "htpInitMs": 0,
+          "htpGraphMs": 8331,
+          "sha": "804856b37f5ac1662a901dccc4f4f51c74e18c4ade65a9f04b1f81aadab9ac7d",
+          "head0": {
+            "exactPeaks": 12,
+            "peaks20": 12,
+            "relativeL2": 0.0033718869835250506,
+            "cosine": 0.9999949092117025,
+            "maxAbs": 0.0026976540684700012
+          },
+          "head1": {
+            "exactPeaks": 12,
+            "peaks20": 12,
+            "relativeL2": 0.0022081531433264887,
+            "cosine": 0.9999975969876839,
+            "maxAbs": 0.0024909675121307373
+          }
+        }
+      ]
+    },
+    {
+      "thermalStatus": [
+        1,
+        1
+      ],
+      "depth": 0,
+      "elapsedMs": 93166,
+      "runs": [
+        {
+          "reused": 0,
+          "slot": 1,
+          "depth": 0,
+          "warm": false,
+          "elapsedMs": 31286,
+          "peakKiB": 4447648,
+          "temporalMs": 18303,
+          "frequencyMs": 5874,
+          "htpInitMs": 0,
+          "htpGraphMs": 0,
+          "sha": "c02afccf41230f3e49756765c5c483a479826fcc080ed8f21dfac2d2b20256a3",
+          "head0": {
+            "exactPeaks": 12,
+            "peaks20": 12,
+            "relativeL2": 0,
+            "cosine": 1,
+            "maxAbs": 0
+          },
+          "head1": {
+            "exactPeaks": 12,
+            "peaks20": 12,
+            "relativeL2": 0,
+            "cosine": 1,
+            "maxAbs": 0
+          }
+        },
+        {
+          "reused": 27,
+          "slot": 3,
+          "depth": 0,
+          "warm": false,
+          "elapsedMs": 31186,
+          "peakKiB": 4455572,
+          "temporalMs": 20610,
+          "frequencyMs": 6459,
+          "htpInitMs": 0,
+          "htpGraphMs": 0,
+          "sha": "bc43be80c70ba46baaf29f72d63d65e5342b199dc55f42cb992caabac3028e26",
+          "head0": {
+            "exactPeaks": 12,
+            "peaks20": 12,
+            "relativeL2": 0,
+            "cosine": 1,
+            "maxAbs": 0
+          },
+          "head1": {
+            "exactPeaks": 12,
+            "peaks20": 12,
+            "relativeL2": 0,
+            "cosine": 1,
+            "maxAbs": 0
+          }
+        },
+        {
+          "reused": 27,
+          "slot": 1,
+          "depth": 0,
+          "warm": false,
+          "elapsedMs": 30694,
+          "peakKiB": 4484616,
+          "temporalMs": 20411,
+          "frequencyMs": 6174,
+          "htpInitMs": 0,
+          "htpGraphMs": 0,
+          "sha": "c02afccf41230f3e49756765c5c483a479826fcc080ed8f21dfac2d2b20256a3",
+          "head0": {
+            "exactPeaks": 12,
+            "peaks20": 12,
+            "relativeL2": 0,
+            "cosine": 1,
+            "maxAbs": 0
+          },
+          "head1": {
+            "exactPeaks": 12,
+            "peaks20": 12,
+            "relativeL2": 0,
+            "cosine": 1,
+            "maxAbs": 0
+          }
+        }
+      ]
+    }
+  ],
+  "ordinaryRuntimeWithoutArena": [
+    {
+      "arm": "tuned",
+      "mode": "w6",
+      "window": 1,
+      "startSample": 374850,
+      "elapsedMs": 40100,
+      "cpuMs": 156112,
+      "peakKiB": 1304976,
+      "pcmSha256": "c02afccf41230f3e49756765c5c483a479826fcc080ed8f21dfac2d2b20256a3",
+      "temporalFourWorkerSessionCount": 0,
+      "temporalSixWorkerSessionCount": 12,
+      "temporalEightWorkerSessionCount": 0,
+      "frequencyFourWorkerSessionCount": 0,
+      "frequencySixWorkerSessionCount": 12,
+      "frequencyEightWorkerSessionCount": 0,
+      "preflightWallMs": 621,
+      "bufferInitWallMs": 11,
+      "modelInitWallMs": 2176,
+      "inferenceWallMs": 36128,
+      "inferenceCount": 1727,
+      "sessionInitCount": 27,
+      "postprocessWallMs": 792,
+      "directBufferBytes": 192851984,
+      "cacheModelHits": 27,
+      "graphRecords": 27,
+      "temporalWorkers": 6,
+      "temporalMs": 25327,
+      "frequencyWorkers": 6,
+      "frequencyMs": 8435,
+      "reusedSessions": 0,
+      "allocator": "direct",
+      "establishedReference": false,
+      "matchesBase": true
+    },
+    {
+      "arm": "tuned",
+      "mode": "w6",
+      "window": 3,
+      "startSample": 1256850,
+      "elapsedMs": 29408,
+      "cpuMs": 143017,
+      "peakKiB": 1434280,
+      "pcmSha256": "bc43be80c70ba46baaf29f72d63d65e5342b199dc55f42cb992caabac3028e26",
+      "temporalFourWorkerSessionCount": 0,
+      "temporalSixWorkerSessionCount": 0,
+      "temporalEightWorkerSessionCount": 0,
+      "frequencyFourWorkerSessionCount": 0,
+      "frequencySixWorkerSessionCount": 0,
+      "frequencyEightWorkerSessionCount": 0,
+      "preflightWallMs": 460,
+      "bufferInitWallMs": 18,
+      "modelInitWallMs": "unavailable",
+      "inferenceWallMs": 28037,
+      "inferenceCount": 1727,
+      "sessionInitCount": 0,
+      "postprocessWallMs": 754,
+      "directBufferBytes": 192851984,
+      "cacheModelHits": 27,
+      "graphRecords": 27,
+      "temporalWorkers": 6,
+      "temporalMs": 18890,
+      "frequencyWorkers": 6,
+      "frequencyMs": 7010,
+      "reusedSessions": 27,
+      "allocator": "direct",
+      "establishedReference": false,
+      "matchesBase": true
+    },
+    {
+      "arm": "tuned",
+      "mode": "w6",
+      "window": 1,
+      "startSample": 374850,
+      "elapsedMs": 31554,
+      "cpuMs": 165177,
+      "peakKiB": 1436088,
+      "pcmSha256": "c02afccf41230f3e49756765c5c483a479826fcc080ed8f21dfac2d2b20256a3",
+      "temporalFourWorkerSessionCount": 0,
+      "temporalSixWorkerSessionCount": 0,
+      "temporalEightWorkerSessionCount": 0,
+      "frequencyFourWorkerSessionCount": 0,
+      "frequencySixWorkerSessionCount": 0,
+      "frequencyEightWorkerSessionCount": 0,
+      "preflightWallMs": 729,
+      "bufferInitWallMs": 36,
+      "modelInitWallMs": "unavailable",
+      "inferenceWallMs": 29780,
+      "inferenceCount": 1727,
+      "sessionInitCount": 0,
+      "postprocessWallMs": 828,
+      "directBufferBytes": 192851984,
+      "cacheModelHits": 27,
+      "graphRecords": 27,
+      "temporalWorkers": 6,
+      "temporalMs": 20170,
+      "frequencyWorkers": 6,
+      "frequencyMs": 7316,
+      "reusedSessions": 27,
+      "allocator": "direct",
+      "establishedReference": false,
+      "matchesBase": true
+    }
+  ],
+  "residentHarnessSource": "b0c9bd03b39b8010d04deb79275abd0092f8c8b2",
+  "ordinaryRuntimeWithoutArenaProtocol": "Pinned non-QNN Android runtime. Tuned six workers, resident direct. Both allocators and runtime build can affect results compared to private CPU trial. Android thermal status 0 before and 1 after. Total 101205 ms including postprocessing, digest checks, profiling and teardown."
+}
