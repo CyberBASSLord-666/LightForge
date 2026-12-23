@@ -6,21 +6,21 @@ Use a clean checkout with the [Play build dependencies](README.md), JDK 17 and N
 python3 tools/build_scnet_qa.py
 ```
 
-The output is `build/play/scnet-qa/LightForge-SCNet-QA.apk` and its source and binary receipt is `build/play/scnet-qa/verified.json`. This ARM64 test app has package name `com.cyberbasslord.lightforge.scnetphrase`, its own storage and a disposable signing key. Production and ordinary QA omit its bridge registration, service declaration, separate JNI library and controls. A new locally generated key cannot update a previous install. Back up any work you want to keep before removing a QA build.
+The output is `build/play/scnet-qa/LightForge-SCNet-QA.apk` and its source and binary receipt is `build/play/scnet-qa/verified.json`. This ARM64 test app has package name `com.cyberbasslord.lightforge.scnetmotif`, its own storage and a disposable signing key. Production and ordinary QA omit its bridge registration, service declaration, separate JNI library and controls. A new locally generated key cannot update a previous install. Back up any work you want to keep before removing a QA build.
 
 ## Review a song
 
-1. Open **LightForge Phrase Lab**, import a track and create a Quick Mix. The baseline remains playable if the next step fails.
-2. Optionally turn on **Phrase dynamics**, then tap **Enhance with SCNet**. The app checks the canonical soundtrack and any saved event record. On a miss, it verifies the installed graph and runs native analysis offline. This experiment supports 1 second through 10 minutes. Keep the editor open for the results. Cancellation retires the native run before another can start. After interruption the next separation starts from the beginning.
+1. Open **LightForge Motif Lab**, import a track and create a Quick Mix. The baseline remains playable if the next step fails.
+2. Check that **Phrase dynamics** is on, then tap **Enhance with SCNet**. The app checks the canonical soundtrack and any saved event record. On a miss, it verifies the installed graph and runs native analysis offline. This experiment supports 1 second through 10 minutes. Keep the editor open for the results. Cancellation retires the native run before another can start. After interruption the next separation starts from the beginning.
 3. **Preview without source accents** and **Preview source accents** switch between the two arrangements without running separation again. The current arrangement is saved and is also used for export. **Return to Quick Mix** removes the optional layer. Undo works within the current editing session.
 
 ## Compare phrase dynamics
 
-Phrase Lab installs alongside the earlier Melody Lab in separate storage. The **Phrase dynamics** switch starts off. Change it before enhancement or while previewing the separated sources. Switching it on an enhanced project reuses the existing SCNet analysis. It changes the saved arrangement and exports. Undo or turn the switch off to recover the standard holds. Returning to Quick Mix clears the profile.
+Motif Lab installs alongside Phrase Lab and Melody Lab in separate storage. **Phrase dynamics** starts on for eligible new enhancements. The app remembers an opt-out. Existing enhanced projects retain their saved setting. Change it before enhancement or while previewing the separated sources. Switching it on an enhanced project reuses the existing SCNet analysis. It changes the saved arrangement and exports. Undo or turn the switch off to recover the standard holds. Returning to Quick Mix clears the profile.
 
 This option applies to 20 ms arrangements with zero global offset and no active vehicle calibration, manual lighting cues, music guides or vocal edits. Locked and manually varied sections remain protected. The first pass releases supporting lights earlier during quiet passages and spends only the saved lamp time in louder passages. If motif evolution is enabled and recurrence data validates, a second pass matches both harmony and rhythm across neighbouring windows. Two supporting groups can exchange hold time within the same second to echo an earlier shape or its mirror. Neither pass can add an attack or change a protected gesture. A song may have no eligible exchanges.
 
-Find best take verifies the current arrangement, ranks the original four candidates before these hold changes and regenerates the winner with the profile applied. The score describes the arrangement before this adjustment. The worker verifies the resulting frames before saving. The project stores the versioned profile on its own SCNet record, so earlier projects retain their exact input digest and standard rendering when the switch stays off. The automated Android separation benchmark keeps this option off to maintain the existing baseline.
+Find best take verifies the current arrangement, ranks the original four candidates before these hold changes and regenerates the winner with the profile applied. The score describes the arrangement before this adjustment. The worker verifies the resulting frames before saving. The project stores the versioned profile on its own SCNet record, so earlier projects retain their exact input digest and standard rendering when the switch stays off. An unmarked Android benchmark keeps this option off to maintain the existing baseline. The phrase marker below enables the comparison.
 
 Run the staged worker and reference checks from the repository root with Node.js and Python 3 available.
 
@@ -34,11 +34,19 @@ Quick Mix supplies timing and movement planning. SCNet supplies separate attack 
 
 The treble-v2 detector adds high-frequency attacks only in gaps in the separated drum stream. A rapid soft treble reply can use the two side repeaters, leaving the front turns for emphatic hits. Contiguous vocal and bass gestures adapt their releases to the gap between attacks. Section and phrase boundaries, rests, explicit guides and the next occupied lamp limit those changes. Measured stereo direction takes precedence over the local phrase pattern. Earlier project providers retain their previous arrangements.
 
-Phrase Lab estimates a dominant pitch in each of the vocal and residual streams. A corroborating midrange attack in the original audio supplies the timestamp within a 55 ms search. A four-note contour with similar relative rhythm can reuse a lighting route after a key change. Strong stereo evidence, edited regions, anchored takes, other lamps and recovery rules can override that route. The displayed pattern count describes musical candidates. Only `returningSlots` measures a repeated motif position actually rendered on the same lamp.
+Motif Lab estimates a dominant pitch in each of the vocal and residual streams. A corroborating midrange attack in the original audio supplies the timestamp within a 55 ms search. A four-note contour with similar relative rhythm can reuse a lighting route after a key change. Strong stereo evidence, edited regions, anchored takes, other lamps and recovery rules can override that route. The displayed pattern count describes musical candidates. Only `returningSlots` measures a repeated motif position actually rendered on the same lamp.
 
 A single moving light can replace an entire eligible detail burst. A section can spend saved channels on a new attack only in a sparse passage. A returning motif can share a beat. Quieter releases shorten, arrivals keep their existing cues and pickups leave room for a strong hit. See [the isolated guitar checks](../qa/guitarset/guitarset.md) and [comparison method](../qa/show-comparison/README.md).
 
 One disposable record of at most 512 KiB plus a digest lives in the private project directory. It contains events only, bound to the WAV digest, graph digest, detector, app installation timestamp, frame count and expected windows. A fresh run replaces the record atomically after validation. Canceling an in-flight separation never publishes a partial record. The project itself still contains the original WAV. Returning to Quick Mix keeps this record for fast re-entry.
+
+## Repeated melodic gestures
+
+A new enhancement records `motifRouting: paired-v1` in its SCNet metadata. Older arrangements keep their original mapping. The default planner chose a fixture for each attack independently. Centered notes could take the opposite side of a strongly panned repeat. A second problem arose when a dense arrangement already had a midrange gesture under the return.
+
+The revised planner first checks which occurrences actually earned gestures. A shared lamp must satisfy both placements, including stereo direction, user edits, recovery, hold and per-lamp density. A position with no counterpart keeps its original lamp. One additional strongly panned answer per occurrence can spend a saved channel only when the full minimum hold is already lit by an eligible midrange gesture. It must complete an actual same-lamp match at the original acoustic time. This happens before the optional supporting release adjustments. Those adjustments still cannot add or move attacks.
+
+`pairedSlots` counts positions with two or more rendered gestures. `returningSlots` counts repeated position and lamp combinations, independently checked on the frame table. `pairedMotifs` counts distinct motifs with a return. `repeatSequences` is stricter. The same two occurrences must share at least two position and lamp combinations. `motifBlockers` explains rejected note placements. Strong opposing stereo pans can legitimately leave a paired position with no return.
 
 ## Reproduce a full-song benchmark
 
@@ -46,7 +54,7 @@ Use the isolated package only. These shell commands run on an authorized Android
 
 ```sh
 set -e
-qa=com.cyberbasslord.lightforge.scnetphrase
+qa=com.cyberbasslord.lightforge.scnetmotif
 dir=/sdcard/Android/data/$qa/files
 activity=$qa/com.cyberbasslord.lightforge.MainActivity
 test -r "$input"
@@ -64,10 +72,14 @@ am force-stop "$qa"
 cat "$input" > "$dir/fixture.wav"
 rm -f "$dir/benchmark-result.json"
 touch "$dir/benchmark.request"
+# Include phrase dynamics and two same-analysis controls
+touch "$dir/benchmark.phrase"
 # Optional, run a second real separation in the same process
 # touch "$dir/benchmark.repeat"
 am start -W -n "$activity"
 ```
+
+With the phrase marker, the test reuses the same separated notes and settings for the old planner without shaping (`legacy`), corrected planner without shaping (`baseline`) and the corrected profiled show. Only the last is saved. The `phrase` object measures release changes separately. These comparisons add work to total time. The source timestamps and native analysis do not change between controls. Omit the phrase marker for an unprofiled run. Keep the phone unlocked until the app is in the foreground.
 
 After the test completes, collect `$dir/benchmark-result.json` and remove the temporary fixture. The imported QA project remains available. Do not interrupt a user's active editing session. Use only approved audio and keep private file names, audio and personal digests out of public test fixtures.
 

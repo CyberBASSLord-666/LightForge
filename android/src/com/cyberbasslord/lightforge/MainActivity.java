@@ -797,6 +797,9 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public synchronized boolean scnetBenchmarkRepeat(){
             return active()&&reportPending&&ScnetQaFiles.repeat(MainActivity.this);
         }
+        @JavascriptInterface public synchronized boolean scnetBenchmarkPhrase(){
+            return active()&&reportPending&&ScnetQaFiles.phrase(MainActivity.this);
+        }
         @JavascriptInterface public synchronized boolean scnetBenchmarkReport(String json){
             if(!active()||!reportPending||!ScnetQaFiles.report(MainActivity.this,json))return false;
             reportPending=false;

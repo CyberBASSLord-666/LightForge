@@ -539,6 +539,7 @@
         m.nativeHits=nativeHits;
         m.nativeProvider=music.nativeCues.provider;
         m.nativeMelody=LIGHTS.nativeMelody?.(music.nativeCues);
+        if(music.scnet?.provider===m.nativeProvider&&music.scnet.motifRouting==='paired-v1')m.motifRouting='paired-v1';
       }
     }
     if(m.silent&&s.manualCues.length){const i=warnings.findIndex(w=>w.includes('This audio is silent.'));if(i>=0)warnings[i]='This audio is silent. Automatic choreography is disabled; your manual cues still play.';}

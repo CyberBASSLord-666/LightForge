@@ -18,8 +18,8 @@ from play_qa import sha
 
 ROOT = b.ROOT
 STAGE = b.PLAY / 'build/staged-scnet-qa'
-APP = b.PACKAGE + '.scnetphrase'
-LABEL = 'LightForge Phrase Lab'
+APP = b.PACKAGE + '.scnetmotif'
+LABEL = 'LightForge Motif Lab'
 OUT = ROOT / 'build/play/scnet-qa'
 ABI = 'arm64-v8a'
 NATIVE = 'liblightforge_scnet.so'
@@ -155,7 +155,7 @@ def main():
         key = Path(scratch)/'test.p12'
         subprocess.run(['keytool','-genkeypair','-keystore',key,'-storepass:env','LF_QA_PASSWORD',
                         '-keyalg','RSA','-keysize','3072','-validity','365','-alias','qa',
-                        '-dname','CN=LightForge Phrase Lab'], env=dict(os.environ,LF_QA_PASSWORD=password),check=True)
+                        '-dname','CN=LightForge Motif Lab'], env=dict(os.environ,LF_QA_PASSWORD=password),check=True)
         sign_and_verify(key,password,source)
 
 

@@ -22,7 +22,7 @@
     const nativeCues=join?{...c,lanes:227,events:c.events.concat(stereo.events)
       .sort((a,b)=>a[0]-b[0]||a[1]-b[1])}:c;
     check(planner.nativeEvents(nativeCues,music.duration));
-    return {...music,nativeCues,scnet:{provider:PROVIDER,modelSHA256:MODEL,
+    return {...music,nativeCues,scnet:{provider:PROVIDER,motifRouting:'paired-v1',modelSHA256:MODEL,
       sourceSHA256:result.sourceSHA256,windows:result.windows,stereoProvider:stereo?.provider||null,
       separateMix:join?null:stereo,elapsedMs:result.elapsedMs,cached:result.cached===true}};
   }
@@ -50,7 +50,7 @@
     const outputs=root.VehicleProfile?.outputs||(typeof require==='function'?
       require('../web/engine/vehicle-profile.js').outputs:[]);
     let maxErrorMs=0,edgeErrors=0,minHoldMs=Infinity;
-    const starts=new Set();
+    const starts=new Set(),routes=new Map();
     for(const cue of after.lightEvents||[]){
       if(!cue.sourceAccent)continue;
       const channels=outputs.find(o=>o.id===cue.id)?.channels;
@@ -58,10 +58,23 @@
       maxErrorMs=Math.max(maxErrorMs,Math.abs(cue.a*after.stepMs-target));
       minHoldMs=Math.min(minHoldMs,(cue.b-cue.a)*after.stepMs);
       starts.add(cue.a);
+      const motif=cue.sourceAccent==='melody'&&cue.melodicMotif!=null&&Number.isInteger(cue.motifSlot);
       if(!channels?.length||channels.some(ch=>{
         const v=f=>after.frames[f*200+ch-1];
-        return cue.a<1||v(cue.a-1)!==0||v(cue.a)!==255;
-      }))edgeErrors++;
+        if(cue.a<1||v(cue.a-1)!==0||v(cue.a)!==255)return true;
+        if(motif){
+          if((cue.b-cue.a)*after.stepMs<100)return true;
+          for(let f=cue.a;f<cue.b;f++)if(v(f)!==255)return true;
+        }
+        return false;
+      })){edgeErrors++;continue;}
+      if(motif){
+        // Count a route once, only after two distinct attacks on the
+        // actual channel(s). Duplicate metadata is not a second flash.
+        const key=JSON.stringify([cue.melodicMotif,cue.motifSlot,cue.id]);
+        if(!routes.has(key))routes.set(key,new Set());
+        routes.get(key).add(cue.a);
+      }
     }
     return {changedFrames,changedBytes,outsideExterior,frameCount:after.frameCount,stepMs:after.stepMs,
       beforeTransitions:before.stats.lightTransitions,afterTransitions:after.stats.lightTransitions,
@@ -70,9 +83,19 @@
       pitchCandidates:accents?.pitchCandidates||0,melodyGestures:accents?.roles.melody||0,
       vocalGestures:accents?.vocalGestures||0,thinnedBursts:accents?.thinnedBursts||0,
       motifs:accents?.motifs||0,returningSlots:accents?.returningSlots||0,motifGestures:accents?.motifGestures||0,contrastHolds:accents?.contrastHolds||0,
+      pairedSlots:accents?.pairedSlots||0,pairedMotifs:accents?.pairedMotifs||0,
+      repeatSequences:accents?.repeatSequences||0,motifBlockers:accents?.motifBlockers||{},
+      verifiedReturningSlots:[...routes.values()].filter(frames=>frames.size>1).length,
       sourceEdges:starts.size,edgeErrors,maxErrorMs:Math.round(maxErrorMs*1000)/1000,
       minHoldMs:Number.isFinite(minHoldMs)?minHoldMs:null,
       darkEnd:after.frames.subarray(-200).every(v=>v===0)};
+  }
+
+  function verifyGestures(metrics){
+    check(!metrics.outsideExterior&&metrics.afterTransitions<=metrics.beforeTransitions&&
+      !metrics.edgeErrors&&metrics.sourceEdges===metrics.groups&&
+      metrics.verifiedReturningSlots===metrics.returningSlots&&
+      (!metrics.groups||metrics.minHoldMs>=100&&metrics.maxErrorMs<=metrics.stepMs/2));
   }
 
   if(typeof module!=='undefined'&&module.exports){
@@ -94,7 +117,15 @@
   option.innerHTML='<span><b>Phrase dynamics</b><small></small></span>'+
     '<input type="checkbox" id="scnetPhraseDynamics"><i></i>';
   const shape=option.querySelector('input'),hint=option.querySelector('small');
-  let choiceFor=null;
+  // The preference is for new enhancements only. A saved project's
+  // backing profile always wins, including an older project with none.
+  const preference='lightforge-scnet-phrase-default';
+  let preferPhrase=true;
+  try{preferPhrase=root.localStorage.getItem(preference)!=='off';}catch{}
+  function rememberPhrase(enabled){
+    preferPhrase=enabled;
+    try{root.localStorage.setItem(preference,enabled?'on':'off');}catch{}
+  }
   card.append(option,button,compare,note);
   const eligible=()=>state.show?.stepMs===20&&!state.settings.offsetMs&&
     !state.settings.vehicleTimingCalibration?.enabled&&!state.settings.musicCues?.length&&
@@ -116,13 +147,9 @@
     const active=advanced&&state.settings.sourceAccents&&state.settings.nativeAccents;
     const current=advanced&&state.music.scnet.provider===PROVIDER;
     const shaped=current&&state.music.scnet.backingProfile===dynamics.PROFILE;
-    if(choiceFor!==state.music||advanced){
-      choiceFor=state.music;
-      shape.checked=!!shaped;
-    }
+    shape.checked=advanced?!!shaped:eligible()&&preferPhrase;
     option.hidden=advanced&&!current;
     shape.disabled=running||(!eligible()&&!shaped)||(advanced&&!active);
-    if(!advanced&&!eligible())shape.checked=false;
     const stats=state.show?.choreography?.lighting?.backingDynamics;
     const detail=!eligible()?'Use 20 ms timing, zero global offset and no manual cues, vocal edits or calibration.':
       current&&!active?'Preview source accents to compare phrase dynamics.':
@@ -134,7 +161,9 @@
     const title=advanced?'Return to Quick Mix':'Enhance with SCNet';
     if(button.textContent!==title)button.textContent=title;
     const accents=state.show?.choreography?.lighting?.sourceAccents;
+    const returns=accents?.returningSlots||0;
     const text=advanced&&!active?'Quick Mix preview · SCNet details saved on this device.':advanced?'SCNet · '+(accents?.groups||0)+' refined accents · '+(accents?.roles.melody||0)+' melodic gestures · '+(accents?.motifs||0)+(accents?.motifs===1?' possible recurring phrase · ':' possible recurring phrases · ')+
+      returns+(returns===1?' repeated lamp position · ':' repeated lamp positions · ')+
       (state.music.scnet.cached?'reused verified events':(state.music.scnet.elapsedMs/1000).toFixed(1)+' s on device')+'. Original audio retained.':
       'Experimental · Separate drums, bass, vocals and other sounds. Follow pitched phrases on the exterior lights. Runs offline.';
     if(note.textContent!==text)note.textContent=text;
@@ -171,11 +200,12 @@
     }catch(e){cancelNative();throw e;}
     finally{signal.removeEventListener('abort',cancelNative);}
   }
-  async function change(report={},benchmark=false){
+  async function change(report={},benchmark=false,phrase=false){
     check(ready()&&!running);
-    running=true;
     const snap=app.captureSnapshot(),project=state.project,previous=!!snap.music.scnet;
-    const optIn=!previous&&!benchmark&&shape.checked&&eligible();
+    const optIn=!previous&&(benchmark?phrase:shape.checked)&&eligible();
+    if(phrase)check(optIn);
+    running=true;
     const original=JSON.stringify(snap.settings);
     const owns=()=>ready()&&state.project===project&&state.music===snap.music&&state.show===snap.show&&
       JSON.stringify(state.settings)===original;
@@ -210,11 +240,35 @@
       assertActive(signal);check(owns()&&next.show.validation.valid);
       if(!previous){
         Object.assign(report,differences(snap.show,next.show));
-        check(!report.outsideExterior&&report.afterTransitions<=report.beforeTransitions&&
-          !report.edgeErrors&&report.sourceEdges===report.groups&&
-          (!report.groups||report.minHoldMs>=100&&report.maxErrorMs<=report.stepMs/2));
+        verifyGestures(report);
       }
       if(benchmark){
+        if(phrase){
+          // Reuse the exact same separation and settings for both controls.
+          // Never install either control into the editor or the saved project.
+          const comparisonStart=performance.now();
+          const baseline=dynamics.configure(music,false);
+          const legacy={...baseline,scnet:{...baseline.scnet}};
+          delete legacy.scnet.motifRouting;
+          for(const [name,input] of [['legacy',legacy],['baseline',baseline]]){
+            const control=await root.ShowCompiler.generate(input,settings,()=>{},signal);
+            assertActive(signal);check(owns()&&control.show.validation.valid);
+            report[name]=differences(snap.show,control.show);
+            verifyGestures(report[name]);
+            if(name==='baseline'){
+              const stats=next.show.choreography?.lighting?.backingDynamics;
+              check(stats?.profile===dynamics.PROFILE&&music.scnet.motifRouting==='paired-v1');
+              const delta=differences(control.show,next.show);
+              check(!delta.outsideExterior&&delta.beforeTransitions===delta.afterTransitions&&
+                dynamics.verify(control.show.frames,next.show.frames,control.show.lightEvents)===stats.saved);
+              report.phrase={enabled:true,shorter:stats.shorter,longer:stats.longer,saved:stats.saved,
+                matchedSeconds:stats.returns?.matchedSeconds||0,exchanges:stats.returns?.exchanges||0,
+                transferred:stats.returns?.transferred||0,changedFrames:delta.changedFrames,
+                changedBytes:delta.changedBytes,recurrence:music.recurrenceAnalysis?.enabled===true,
+                motifEvolution:settings.motifEvolution===true,comparisonMs:elapsed(comparisonStart)};
+            }
+          }
+        }
         const t=performance.now(),bytes=root.ShowEngine.fseq(next.show);
         report.serializeMs=elapsed(t);
         report.fseqSHA256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
@@ -248,6 +302,10 @@
         const identity=sources(next.show),kept=sources(selected.show);
         const review=differences(next.show,selected.show);
         report.selectedGroups=review.sourceEdges;
+        if(phrase){
+          report.selectedReturningSlots=review.verifiedReturningSlots;
+          check(report.takes===4&&report.selectedReturningSlots===report.verifiedReturningSlots);
+        }
         report.selectionMatches=identity.length===kept.length&&identity.every((s,i)=>s===kept[i]);
         check(report.selectionMatches&&report.selectedGroups===report.groups&&!review.edgeErrors);
         const regenerated=await root.ShowCompiler.generate(music,selected.settings,()=>{},signal);
@@ -296,6 +354,7 @@
       await app.restoreSnapshot({...snap,settings,music,showMusic:music,show:next.show,compiled:next.compiled,
         exportHeader:next.header,renderedSettingsKey:JSON.stringify(settings)});
       check(state.music===music&&app.currentShowMatches()&&await app.saveProject());
+      if(changeProfile)rememberPhrase(profile);
     }catch(e){
       if(state.project===project&&music===state.music&&state.show!==snap.show&&
         JSON.stringify(settings)===JSON.stringify(state.settings)){
@@ -307,6 +366,7 @@
   compare.onclick=()=>switchPreview();
   shape.onchange=()=>{
     if(state.music?.scnet)return switchPreview(shape.checked);
+    if(eligible())rememberPhrase(shape.checked);
   };
   button.onclick=()=>change().catch(e=>app.toast(e.name==='AbortError'?'Canceled. Your show is unchanged.':
     'Could not apply the changes. Check storage and try again.',true));
@@ -326,6 +386,7 @@
       return original(type,payload);
     };
     try{
+      const phrase=android.scnetBenchmarkPhrase?.()===true;
       const old=state.project;
       root.onNativeEvent=listener;
       check(android.importScnetFixture());
@@ -335,6 +396,9 @@
       check(!importFailed);
       check(state.project!==old&&state.project?.sourceSHA256&&!state.loadingProject&&!state.busy);
       report.importMs=elapsed(start);report.phase=2;
+      // Fresh imports already request recurrence by default. Leave the
+      // analyzer untouched so the old and new routes use identical evidence.
+      if(phrase&&!state.settings.motifEvolution)state.settings={...state.settings,motifEvolution:true};
       const t=performance.now();
       await app.generate({freshQuick:true});
       report.quickGenerationMs=elapsed(t);report.phase=3;
@@ -343,7 +407,7 @@
       report.analysisMs=state.music.engine?.resourceDiagnostics?.totalWallClockMs??null;
       const repeat=android.scnetBenchmarkRepeat?.();
       const baseline=repeat?app.captureSnapshot():null;
-      await change(report,true);
+      await change(report,true,phrase);
       if(repeat){
         // Re-enter the service on the same canonical WAV in the same process.
         // Bypass any mixed-analysis work and explicitly require fresh inference.
@@ -353,7 +417,7 @@
         check(ready()&&project===state.project&&first===state.music&&reference===state.compiled);
         await app.restoreSnapshot(baseline,{recordHistory:false});
         const warm=report.warm={};
-        await change(warm,true);
+        await change(warm,true,phrase);
         report.sameOutput=warm.fseqSHA256===report.fseqSHA256&&warm.sourceSHA256===report.sourceSHA256;
         check(report.sameOutput);
         report.phase=10;

@@ -39,9 +39,13 @@ final class ScnetQaFiles {
         } catch (IOException | RuntimeException ignored) { /* runner checks the slot */ }
     }
 
-    static boolean repeat(Context app) {
+    static boolean repeat(Context app) { return consume(app, "benchmark.repeat"); }
+
+    static boolean phrase(Context app) { return consume(app, "benchmark.phrase"); }
+
+    private static boolean consume(Context app, String name) {
         try {
-            File tag = file(app, "benchmark.repeat");
+            File tag = file(app, name);
             return Files.isRegularFile(tag.toPath(), LinkOption.NOFOLLOW_LINKS) && tag.delete();
         } catch (IOException | RuntimeException unavailable) { return false; }
     }

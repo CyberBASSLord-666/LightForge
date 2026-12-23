@@ -83,3 +83,47 @@ test('Quiet releases leave more space and an emphatic arrival retains its own li
   const arrival=render({...input,impacts:[{time:1.4,strength:1}]});
   assert.ok(notes(arrival).every(c=>c.b*.02<=1.32||c.a*.02>=1.49));
 });
+
+function repeatSong(firstPan){
+  const input=song();
+  const attacks=[1.22,1.41,1.61,1.85,4.22,4.41,4.61,4.85];
+  const pitches=[52,56,54,59,57,61,59,64];
+  input.nativeCues.melody=attacks.map((t,i)=>[Math.round((t+.017)*44100),7,810,pitches[i],i<4?firstPan:-820]);
+  input.onsets=attacks.map(time=>({time,band:'mid',strength:.94}));
+  return {...input,scnet:{provider:Q.PROVIDER,motifRouting:'paired-v1'}};
+}
+
+test('a strongly panned return guides centered notes and preserves eligible source clocks',()=>{
+  const m=repeatSong(0),legacy={...m,scnet:{provider:Q.PROVIDER}};
+  const base=render(legacy),after=render(m),stats=after.choreography.lighting.sourceAccents;
+  assert.equal(base.choreography.lighting.sourceAccents.returningSlots,1);
+  assert.equal(stats.returningSlots,3);
+  assert.equal(stats.pairedSlots,3);
+  assert.equal(stats.repeatSequences,1);
+  assert.equal(stats.pairedMotifs,1);
+  assert.equal(Object.values(stats.motifBlockers).reduce((a,b)=>a+b,0)+stats.motifGestures,8);
+  assert.equal(Q.differences(base,after).verifiedReturningSlots,3);
+  assert(after.validation.valid);
+  const spans=show=>notes(show).map(c=>[c.sourceEventTime,c.a,c.b,c.midi]);
+  assert.deepEqual(spans(after),spans(base));
+  assert.deepEqual(after.movements,base.movements);
+  assert.deepEqual(E.fseq(after),E.fseq(render(structuredClone(m))));
+  const orphan=show=>notes(show).find(c=>c.motifSlot===0);
+  assert.equal(orphan(after).id,orphan(base).id);
+  assert.deepEqual(E.fseq(base),E.fseq(render({...m,scnet:undefined})));
+});
+
+test('conflicting pans, disabled lamps and author controls take precedence over route recall',()=>{
+  const m=repeatSong(840);
+  const show=render(m),stats=show.choreography.lighting.sourceAccents;
+  assert.equal(stats.pairedSlots,3);
+  assert.equal(stats.returningSlots,0);
+  assert.equal(stats.repeatSequences,0);
+  for(const c of notes(show))assert.ok(c.id.startsWith(c.sourceEventTime<3?'right-':'left-'));
+  const centered=repeatSong(0);
+  const disabled=render(centered,{outputEnabled:{'left-signature':false,'left-repeater':false}});
+  assert(disabled.validation.valid);
+  assert(notes(disabled).every(c=>!['left-signature','left-repeater'].includes(c.id)));
+  assert.equal(notes(render(centered,{sectionOverrides:{0:{seed:3}}})).length,0);
+  assert.equal(notes(render(centered,{musicCues:[{id:'mute',action:'mute',role:'vocals',start:0,end:8}]})).length,0);
+});
