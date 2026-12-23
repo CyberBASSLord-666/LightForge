@@ -20,12 +20,14 @@ Motif Lab installs alongside Phrase Lab and Melody Lab in separate storage. **Ph
 
 This option applies to 20 ms arrangements with zero global offset and no active vehicle calibration, manual lighting cues, music guides or vocal edits. Locked and manually varied sections remain protected. The first pass releases supporting lights earlier during quiet passages and spends only the saved lamp time in louder passages. If motif evolution is enabled and recurrence data validates, a second pass matches both harmony and rhythm across neighbouring windows. Two supporting groups can exchange hold time within the same second to echo an earlier shape or its mirror. Neither pass can add an attack or change a protected gesture. A song may have no eligible exchanges.
 
+Fresh Quick Mix passes the current job’s five pitch-class frames per second to the recurrence worker even when no persistent audio identity is available. The temporary copy is excluded from rhythm checkpoints. New enhancements with phrase dynamics use `returns-v2`. They check for changing pitch content and choose a reference that also matches an adjacent window. A held chord and a repeated beat alone are insufficient. Saved `returns-v1` arrangements still use the previous matcher. To obtain missing harmonic evidence on an old project, generate a fresh Quick Mix from the original audio in a new project.
+
 Find best take verifies the current arrangement, ranks the original four candidates before these hold changes and regenerates the winner with the profile applied. The score describes the arrangement before this adjustment. The worker verifies the resulting frames before saving. The project stores the versioned profile on its own SCNet record, so earlier projects retain their exact input digest and standard rendering when the switch stays off. An unmarked Android benchmark keeps this option off to maintain the existing baseline. The phrase marker below enables the comparison.
 
 Run the staged worker and reference checks from the repository root with Node.js and Python 3 available.
 
 ```sh
-node --test tests/scnet-dynamics.test.cjs qa/show-comparison/backing-dynamics.test.cjs
+node --test tests/scnet-dynamics.test.cjs tests/scnet-harmonics.test.cjs tests/scnet-phrase-benchmark.test.cjs tests/melody-gestures.test.cjs qa/show-comparison/backing-dynamics.test.cjs
 ```
 
 ## Source gestures
@@ -42,11 +44,13 @@ One disposable record of at most 512 KiB plus a digest lives in the private proj
 
 ## Repeated melodic gestures
 
-A new enhancement records `motifRouting: paired-v1` in its SCNet metadata. Older arrangements keep their original mapping. The default planner chose a fixture for each attack independently. Centered notes could take the opposite side of a strongly panned repeat. A second problem arose when a dense arrangement already had a midrange gesture under the return.
+New enhancements record `motifRouting: paired-v2`. Older arrangements keep their original mapping, including the first paired planner (`paired-v1`). The default planner chose a fixture for each attack independently. Centered notes could take the opposite side of a strongly panned repeat. A second problem arose when a dense arrangement already had a midrange gesture under the return.
 
-The revised planner first checks which occurrences actually earned gestures. A shared lamp must satisfy both placements, including stereo direction, user edits, recovery, hold and per-lamp density. A position with no counterpart keeps its original lamp. One additional strongly panned answer per occurrence can spend a saved channel only when the full minimum hold is already lit by an eligible midrange gesture. It must complete an actual same-lamp match at the original acoustic time. This happens before the optional supporting release adjustments. Those adjustments still cannot add or move attacks.
+Both paired planners first check which occurrences actually earned gestures. A shared lamp must satisfy both placements, including stereo direction, user edits, recovery, hold and per-lamp density. A position with no counterpart keeps its original lamp. One additional strongly panned answer per occurrence can spend a saved channel only when the full minimum hold is already lit by an eligible midrange gesture. It must complete an actual same-lamp match at the original acoustic time. This happens before the optional supporting release adjustments. Those adjustments still cannot add or move attacks.
 
-`pairedSlots` counts positions with two or more rendered gestures. `returningSlots` counts repeated position and lamp combinations, independently checked on the frame table. `pairedMotifs` counts distinct motifs with a return. `repeatSequences` is stricter. The same two occurrences must share at least two position and lamp combinations. `motifBlockers` explains rejected note placements. Strong opposing stereo pans can legitimately leave a paired position with no return.
+The second planner searches for an additional line in the same voice or instrumental stream. It allows a key change, octave errors, short ornaments and small differences in tempo. At least four notes must agree across the phrases, or six for a two-pitch figure. It can move existing accents between eligible lamps only if two distinct pitch classes return on at least two different lamps. A failed assignment rolls back the entire line. Timestamps and the number of gestures stay fixed.
+
+`extendedMotifs` counts these additional lines. `repeatTriples` counts motifs with at least three shared positions across the same two occurrences. `pairedSlots` counts positions with two or more rendered gestures. `returningSlots` counts repeated position and lamp combinations, independently checked on the frame table. `pairedMotifs` counts distinct motifs with a return. `repeatSequences` is stricter. The same two occurrences must share at least two position and lamp combinations. `motifBlockers` explains rejected note placements. Strong opposing stereo pans can legitimately leave a paired position with no return.
 
 ## Reproduce a full-song benchmark
 
@@ -72,14 +76,14 @@ am force-stop "$qa"
 cat "$input" > "$dir/fixture.wav"
 rm -f "$dir/benchmark-result.json"
 touch "$dir/benchmark.request"
-# Include phrase dynamics and two same-analysis controls
+# Include phrase dynamics and three same-analysis controls
 touch "$dir/benchmark.phrase"
 # Optional, run a second real separation in the same process
 # touch "$dir/benchmark.repeat"
 am start -W -n "$activity"
 ```
 
-With the phrase marker, the test reuses the same separated notes and settings for the old planner without shaping (`legacy`), corrected planner without shaping (`baseline`) and the corrected profiled show. Only the last is saved. The `phrase` object measures release changes separately. These comparisons add work to total time. The source timestamps and native analysis do not change between controls. Omit the phrase marker for an unprofiled run. Keep the phone unlocked until the app is in the foreground.
+With the phrase marker, the test reuses the same separated notes and settings for the original planner (`legacy`), first paired planner (`prior`), second paired planner (`baseline`) and the second paired planner with phrase dynamics. All three controls omit phrase dynamics. Only the last is saved. The `phrase` object measures release changes separately. Its numeric diagnostics distinguish missing pitch-class frames, incompatible playback clocks, rejected recurrence data, matched seconds and successful exchanges. A matched passage may have no eligible backing lamps. These comparisons add work to total time. The source timestamps and native analysis do not change between controls. Omit the phrase marker for an unprofiled run. Keep the phone unlocked until the app is in the foreground.
 
 After the test completes, collect `$dir/benchmark-result.json` and remove the temporary fixture. The imported QA project remains available. Do not interrupt a user's active editing session. Use only approved audio and keep private file names, audio and personal digests out of public test fixtures.
 

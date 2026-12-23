@@ -154,3 +154,50 @@ test('a paired answer fits entirely under an existing midrange hold without ligh
   m.nativeCues.melody[4][4]=0;
   assert.equal(render(m).choreography.lighting.sourceAccents.pairedEchoes,0);
 });
+
+function ornamentedPhrase(firstPan=0){
+  const m=song(),attacks=[1.22,1.41,1.61,1.85,2.20,2.42,2.65,2.90,4.22,4.41,4.61,4.72,4.85,5.20,5.42,5.65,5.90];
+  const pitches=[52,56,54,59,55,48,53,50,57,61,71,62,64,60,65,58,55];
+  m.nativeCues.melody=attacks.map((t,i)=>[Math.round((t+.017)*44100),7,810,pitches[i],i<8?firstPan:-820]);
+  m.onsets=attacks.map(time=>({time,band:'mid',strength:.94}));
+  return {...m,scnet:{provider:Q.PROVIDER,motifRouting:'paired-v2'}};
+}
+
+test('an ornament, octave errors and a key change preserve a three-position lamp sequence',()=>{
+  const m=ornamentedPhrase(),before=render({...m,scnet:{...m.scnet,motifRouting:'paired-v1'}});
+  const after=render(m),stats=after.choreography.lighting.sourceAccents;
+  assert.equal(before.choreography.lighting.sourceAccents.motifs,0);
+  assert.equal(stats.extendedMotifs,1);
+  assert.equal(stats.repeatSequences,1);
+  assert.equal(stats.repeatTriples,1);
+  const path=notes(after).filter(c=>c.melodicMotif);
+  assert.deepEqual(path.map(c=>c.motifSlot),[0,1,2,0,1,2]);
+  assert.deepEqual(path.slice(0,3).map(c=>c.id),path.slice(3).map(c=>c.id));
+  assert.equal(new Set(path.map(c=>c.id)).size,3);
+  const audit=Q.differences(before,after);
+  assert.equal(audit.verifiedReturningSlots,3);
+  assert.equal(audit.edgeErrors+audit.outsideExterior,0);
+  assert.ok(after.validation.valid&&audit.darkEnd&&audit.minHoldMs>=100);
+  const spans=show=>notes(show).map(c=>[c.sourceEventTime,c.a,c.b,c.midi]);
+  assert.deepEqual(spans(after),spans(before));
+  assert.deepEqual(after.movements,before.movements);
+  assert.deepEqual(E.fseq(after),E.fseq(render(structuredClone(m))));
+});
+
+test('isolated matches, flat lines, incompatible pans and locked scenes cannot trigger a moving return',()=>{
+  const flat=ornamentedPhrase(),unrelated=ornamentedPhrase(),opposite=ornamentedPhrase(820);
+  for(const row of flat.nativeCues.melody)row[3]=62;
+  unrelated.nativeCues.melody.slice(8).forEach((row,i)=>{row[3]=[51,63,71,62,68,59,65,58,58][i];});
+  for(const m of [flat,unrelated,opposite]){
+    const before=render({...m,scnet:{...m.scnet,motifRouting:'paired-v1'}});
+    const after=render(m);
+    assert.equal(after.choreography.lighting.sourceAccents.extendedMotifs,0);
+    assert.deepEqual(E.fseq(after),E.fseq(before));
+  }
+  const m=ornamentedPhrase();
+  assert.equal(notes(render(m,{sectionOverrides:{0:{seed:3}}})).length,0);
+  assert.equal(notes(render(m,{sourceAccents:false})).length,0);
+  const disabled=render(m,{outputEnabled:{'left-tail':false,'left-repeater':false}});
+  assert(disabled.validation.valid);
+  assert(notes(disabled).every(c=>!['left-tail','left-repeater'].includes(c.id)));
+});

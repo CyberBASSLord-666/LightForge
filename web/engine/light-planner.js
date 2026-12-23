@@ -91,6 +91,84 @@
     }
     return count;
   }
+  // The four-note pass needs uninterrupted notes. For ornamented phrases,
+  // start with pairs of already-rendered notes and look for the same interval
+  // over a similar span. Verify a single transposition against the intervening
+  // and adjacent attacks. Octave errors can change register but not pitch class.
+  function returningLines(anchors,canJoin){
+    const candidates=[];
+    const order=(a,b)=>b.lit.length-a.lit.length||b.score-a.score;
+    for(const lane of [6,7]){
+      const notes=anchors.filter(x=>x.note.lane===lane).sort((a,b)=>a.time-b.time||b.weight-a.weight);
+      const played=notes.filter(x=>x.gesture),index=new Map();
+      const pitch=x=>x.note.midi;
+      function match(a,b,c,d,choices){
+        const span=b.time-a.time,drift=d.time-c.time-span,gap=c.time-b.time;
+        if(gap<.45||Math.abs(drift)>.045+.04*span)return;
+        const margin=Math.min(1.25,(gap-.1)/2),transpose=pitch(c)-pitch(a);
+        const first=lower(notes,a.time-margin,'time'),last=lower(notes,b.time+margin,'time');
+        let j=lower(notes,c.time-margin,'time'),error=0;
+        const stop=lower(notes,d.time+margin,'time'),size=Math.max(last-first,stop-j);
+        if(size<4)return;
+        const pairs=[],classes=new Set();
+        let head,coverage;
+        for(let i=first;i<last&&j<stop;i++){
+          const x=notes[i],expected=c.time+x.time-a.time+drift*clamp((x.time-a.time)/span);
+          if(x.scene!==a.scene||!canJoin(a,x))continue;
+          while(j<stop&&notes[j].time<expected-.055)j++;
+          let closest=-1,dist=.055;
+          for(let k=j;k<stop&&notes[k].time<=expected+.055;k++){
+            const y=notes[k],dt=Math.abs(y.time-expected);
+            if(y.scene!==c.scene||dt>=dist||(pitch(y)-pitch(x)-transpose)%12!==0||!canJoin(c,y))continue;
+            closest=k;dist=dt;
+          }
+          if(closest<0)continue;
+          const y=notes[closest];
+          if(pairs.length&&(x.time-pairs.at(-1)[0].time<.075||y.time-pairs.at(-1)[1].time<.075))continue;
+          if(!head)head=[i,closest];
+          coverage=1+Math.max(i-head[0],closest-head[1]);
+          pairs.push([x,y]);classes.add(pitch(x)%12);j=closest+1;error+=dist;
+        }
+        // Reject repeated single tones, sparse coincidences and isolated
+        // pairs. Two-pitch figures need two extra supporting attacks.
+        if(pairs.length<4||classes.size<2||classes.size===2&&pairs.length<6||
+           pairs.length/coverage<.35||pairs.at(-1)[0].time-pairs[0][0].time<.5)return;
+        const lit=pairs.filter(([x,y])=>x.gesture&&y.gesture);
+        if(!lit.some(([x,y])=>x===a&&y===c)||!lit.some(([x,y])=>x===b&&y===d))return;
+        // An ostinato can produce thousands of near-identical matches.
+        // Retain four distinct alternatives per start, not every alignment.
+        const line={lit,score:pairs.length+pairs.length/coverage-error};
+        const prior=choices.findIndex(row=>row.lit[0][0]===lit[0][0]&&row.lit[0][1]===lit[0][1]);
+        if(prior>=0){
+          if(order(line,choices[prior])>=0)return;
+          choices[prior]=line;
+        }else choices.push(line);
+        choices.sort(order);
+        if(choices.length>4)choices.pop();
+      }
+      for(let i=0;i<played.length;i++){
+        const c=played[i],choices=[];
+        for(let j=i+1;j<played.length;j++){
+          const d=played[j],span=d.time-c.time;
+          if(span>3.2)break;
+          if(c.scene!==d.scene||!canJoin(c,d))continue;
+          // Bound work for a long ostinato even on a dense 10-minute song.
+          const interval=(pitch(d)-pitch(c)+72)%12,bin=Math.floor(span/.2);
+          // Eight already playable positions make a complete moving line.
+          if(!choices.length||choices[0].lit.length<8)for(let q=bin-1;q<=bin+1;q++){
+            for(const [a,b] of index.get(q*12+interval)||[])match(a,b,c,d,choices);
+          }
+          const key=bin*12+interval;
+          if(!index.has(key))index.set(key,[]);
+          const recent=index.get(key);
+          if(recent.length>=16)recent.shift();
+          recent.push([c,d]);
+        }
+        candidates.push(...choices);
+      }
+    }
+    return candidates.sort(order);
+  }
   function corroboration(m,ctx,t,window,lanes){
     const cues=m.nativeHits;
     if(!cues?.length)return null;
@@ -1237,7 +1315,7 @@
         const protectedStarts=new Set(times.filter(c=>c.sourceAccent||c.manual||c.role||
           c.kind==='movement arrival'||c.semanticTargetAttack||c.semanticRhythmAttack).map(c=>c.a));
         const realized=new Map();
-        const paired=m.motifRouting==='paired-v1';
+        const extended=m.motifRouting==='paired-v2',paired=extended||m.motifRouting==='paired-v1';
         const routes=new Map(),blocked=new Map(),echoes=new Set(),rendered=new Set();
         const reject=(anchor,reason)=>{
           if(paired&&anchor.motif)blocked.set(anchor,reason);
@@ -1412,6 +1490,10 @@
               }
               credits.set(scene.index,balance+(donor?.length||0)-1);
               const item=accept(cue,slot);serial++;
+              if(extended&&!motif){
+                const spare=side+(lamp==='tail'?'repeater':'tail');
+                anchor.gesture={cue:item,options:options.concat(strongPan?[spare]:[spare,mirror(spare)])};
+              }
               if(paired&&motif){
                 if(!routes.has(motif))routes.set(motif,[]);
                 routes.get(motif).push({cue:item,options,occurrence});
@@ -1436,6 +1518,47 @@
             }
           }
         }
+        if(extended){
+          const canJoin=(a,b)=>a===b||ctx.samePassage(Math.min(a.time,b.time),Math.max(a.time,b.time))&&
+            !guides.some(g=>g.start<Math.max(a.time,b.time)&&g.end>Math.min(a.time,b.time));
+          const shared=new Set();
+          sourceAccents.extendedMotifs=0;
+          for(const {lit} of returningLines(anchors,canJoin)){
+            const matched=[],originals=[],used=new Set();
+            for(const [x,y] of lit){
+              if(shared.has(x)||shared.has(y))continue;
+              const p=x.gesture,q=y.gesture;
+              const score=id=>Number(p.cue.id===id)+Number(q.cue.id===id)-3*Number(used.has(id));
+              const choices=p.options.filter(id=>q.options.includes(id)).sort((a,b)=>score(b)-score(a));
+              for(const id of choices){
+                if(!destination(p,id))continue;
+                const old=p.cue.id;
+                move(p,id);
+                if(!destination(q,id)){move(p,old);continue;}
+                originals.push([p,old],[q,q.cue.id]);
+                move(q,id);matched.push([x,y]);used.add(id);break;
+              }
+            }
+            // Commit a spatial line atomically. A single surviving position
+            // or the same bulb pulsing throughout is not a moving phrase.
+            if(used.size<2||new Set(matched.map(([x])=>x.note.midi%12)).size<2){
+              for(const [entry,id] of originals.reverse())move(entry,id);
+              continue;
+            }
+            const id=++sourceAccents.motifs;
+            sourceAccents.extendedMotifs++;
+            matched.forEach((pair,slot)=>{
+              const motif={id,slot};
+              routes.set(motif,pair.map((x,i)=>{
+                shared.add(x);
+                const {cue,options}=x.gesture;
+                cue.melodicMotif=id;cue.motifSlot=slot;
+                sourceAccents.motifGestures++;
+                return {cue,options,occurrence:id+'/'+matched[0][i].time};
+              }));
+            });
+          }
+        }
         if(paired){
           realized.clear();
           const repeated=new Set(),patterns=new Set(),paths=new Map(),blockers={};
@@ -1458,6 +1581,15 @@
             const pair=[keys[i],keys[j]].sort().join('|');
             if(seen.has(pair))patterns.add(keys[i].split('/')[0]);
             seen.add(pair);
+          }
+          if(extended){
+            const triples=new Set(),prior=new Set();
+            for(const keys of paths.values())for(let i=2;i<keys.length;i++)for(let j=1;j<i;j++)for(let k=0;k<j;k++){
+              const key=[keys[i],keys[j],keys[k]].sort().join('|');
+              if(prior.has(key))triples.add(keys[i].split('/')[0]);
+              prior.add(key);
+            }
+            sourceAccents.repeatTriples=triples.size;
           }
           Object.assign(sourceAccents,{pairedSlots,pairedMotifs:repeated.size,repeatSequences:patterns.size,
             motifBlockers:blockers,pairedEchoes:echoes.size});

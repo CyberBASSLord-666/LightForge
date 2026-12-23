@@ -6,7 +6,7 @@ const P=root.LightPlanner||(typeof require==='function'&&require('../web/engine/
 const R=root.LightForgeRecurrence||(typeof require==='function'&&require('../web/analysis/recurrence.js'));
 const vehicle=root.VehicleProfile||(typeof require==='function'&&require('../web/engine/vehicle-profile.js'));
 const PROVIDER='scnet-982289314941-ort1251-w485100-s363825-v1-treble-v2-melody-v1';
-const PROFILE='returns-v1';
+const LEGACY_PROFILE='returns-v1',PROFILE='returns-v2';
 function check(value,message='Supporting light verification failed.'){
   if(!value)throw Error(message);
 }
@@ -16,18 +16,22 @@ const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
 
 // Search the music only. Match a phrase's changing chord shape first,
 // then line up the local rhythm on the 20 ms command clock.
-function phraseReturns(music,frameCount){
+function phraseReturns(music,frameCount,diagnostics={}){
   const matches=new Map(),evidence=music.recurrenceEvidence;
   const chroma=evidence?.chroma;
+  const consensus=music.scnet?.backingProfile===PROFILE;
   if(!Number.isInteger(frameCount)||frameCount<400||frameCount>30000||
       evidence?.chromaStep!==.2||!Array.isArray(chroma)||chroma.length%12||
       !chroma.every(Number.isFinite)||Math.abs(chroma.length/12-frameCount/10)>2||
       !Array.isArray(music.onsets))return matches;
-  const n=chroma.length/12,tones=new Float32Array(chroma.length);
+  const n=chroma.length/12,tones=new Float32Array(chroma.length),tonal=new Uint8Array(n);
   for(let j=0;j<chroma.length;j+=12){
     let mean=0,size=0;
     for(let k=j;k<j+12;k++)mean+=chroma[k]/12;
     for(let k=j;k<j+12;k++){tones[k]=chroma[k]-mean;size+=tones[k]**2;}
+    // Unit normalization alone magnifies arbitrary fluctuations around
+    // a flat spectrum. Require at least 5% RMS variation across bins.
+    if(mean>0&&size>=12*(.05*mean)**2)tonal[j/12]=1;
     for(let k=j;k<j+12;k++)tones[k]/=Math.sqrt(size)||1;
   }
   const rhythm=new Float32Array(frameCount*3);
@@ -47,7 +51,23 @@ function phraseReturns(music,frameCount){
   // A 3.2 s clip contains 16 chroma frames and 160 lamp frames.
   // Keep at most eight tonal neighbours, search rhythm within 120 ms.
   const span=16,columns=span*12,frames=span*10,windowSize=frames*3;
-  const norm=new Float32Array(frameCount-frames+1);
+  const norm=new Float32Array(frameCount-frames+1),neighbours=new Map();
+  // A single held chord (even with a pumping volume envelope) over a
+  // repeated beat is insufficient. Require a changing pitch-class shape
+  // in both passages, ignoring gaps rather than counting them as changes.
+  const moving=new Uint8Array(n);
+  if(consensus)for(let j=0;j+span<=n;j++){
+    let changes=0,shortChanges=0,coverage=0;
+    for(let k=j;k<j+span;k++){
+      if(!tonal[k])continue;
+      coverage++;
+      if(k>=j+3&&tonal[k-3]&&dot(tones,(k-3)*12,k*12,12)<.92)changes++;
+      // A 600 ms arpeggio returns to the same note every three frames.
+      // Require repeated movement at 400 ms to corroborate this faster cycle.
+      if(k>=j+2&&tonal[k-2]&&dot(tones,(k-2)*12,k*12,12)<.92)shortChanges++;
+    }
+    if(coverage>=12&&(changes>=2||shortChanges>=4))moving[j]=1;
+  }
   for(let i=0;i<norm.length;i++)norm[i]=Math.sqrt(dot(rhythm,3*i,3*i,windowSize));
   for(let start=50;start+frames<=frameCount;start+=50){
     const index=start/10,candidates=[];
@@ -58,17 +78,24 @@ function phraseReturns(music,frameCount){
       if(tone>=.6)candidates.push({j,tone});
     }
     let best=.82;
+    const viable=[];
     for(const {j,tone} of candidates.sort((a,b)=>b.tone-a.tone).slice(0,8)){
+      let candidate=null;
       for(let i=Math.max(0,j*10-6);i<=Math.min(norm.length-1,j*10+6);i++){
         if(norm[i]<4)continue;
         const attack=dot(rhythm,3*start,3*i,windowSize)/(norm[start]*norm[i]);
         const score=.45*tone+.55*attack;
+        if(consensus&&moving[index]&&moving[j]&&attack>=.65&&score>(candidate?.score??.82)){
+          candidate={score,offset:i-start};
+        }
         if(attack>=.65&&score>best){
           best=score;
           matches.set(start+50,i-start);
         }
       }
+      if(candidate)viable.push(candidate);
     }
+    if(viable.length)neighbours.set(start+50,viable);
   }
   // Require consistent phase along the phrase, avoiding a chance
   // correspondence between two isolated figures.
@@ -76,7 +103,26 @@ function phraseReturns(music,frameCount){
   for(const [start,offset] of matches){
     if([-50,50].some(d=>Math.abs(matches.get(start+d)-offset)<=2))confirmed.set(start,offset);
   }
-  return confirmed;
+  if(!consensus)return confirmed;
+  // An A/B/A/B/A chorus can have several equally convincing references.
+  // Confirm a *pair* of adjacent windows before selecting the offset. A
+  // near tie that switches between references no longer breaks the phrase.
+  const agreed=new Map();
+  for(const [start,options] of neighbours){
+    let best=0;
+    for(const a of options)for(const d of [-50,50]){
+      for(const b of neighbours.get(start+d)||[]){
+        if(Math.abs(a.offset-b.offset)>2)continue;
+        const joint=a.score+b.score;
+        if(joint>best){best=joint;agreed.set(start,a.offset);}
+      }
+    }
+  }
+  diagnostics.legacySeconds=confirmed.size;
+  diagnostics.candidateSeconds=neighbours.size;
+  diagnostics.recoveredSeconds=Array.from(agreed.keys()).filter(t=>!confirmed.has(t)).length;
+  diagnostics.rejectedSeconds=Array.from(confirmed.keys()).filter(t=>!agreed.has(t)).length;
+  return agreed;
 }
 
 // Exchange equal amounts of hold time within the same second. This keeps
@@ -248,10 +294,24 @@ function shape(show,music,{matchReturns=false}={}){
         }
       }
       const changes={shorter,longer,saved:credit};
-      if(matchReturns&&music.recurrenceAnalysis?.enabled&&s.motifEvolution&&cues.length&&
-          music.recurrenceEvidence?.duration===music.duration&&
-          R.validate(music.recurrenceSidecar,music.semanticTimeline,music.recurrenceEvidence).valid){
-        const pairs=phraseReturns(music,show.frameCount);
+      const current=music.scnet?.backingProfile===PROFILE;
+      const evidence=music.recurrenceEvidence;
+      // Android's 22.05 kHz analysis WAV rounds up an odd playback sample.
+      // Admit that exact pair of canonical sample counts only. The evidence
+      // remains bound to its own timeline and unmodified fingerprints.
+      const exact=evidence?.duration===music.duration;
+      const rounded=current&&music.nativeCues.frames%2===1&&
+        music.duration===music.nativeCues.frames/44100&&
+        evidence?.duration===Math.ceil(music.nativeCues.frames/2)/22050;
+      const ready=matchReturns&&music.recurrenceAnalysis?.enabled&&s.motifEvolution&&cues.length>0;
+      const valid=ready&&(exact||rounded)&&R.validate(music.recurrenceSidecar,music.semanticTimeline,evidence).valid;
+      if(current&&matchReturns)changes.diagnostics={
+        chromaFrames:Array.isArray(evidence?.chroma)?Math.floor(evidence.chroma.length/12):0,
+        eligibleCues:cues.length,exactClock:Number(exact),roundedClock:Number(rounded),
+        enabled:Number(!!ready),linked:Number(!!valid)
+      };
+      if(valid){
+        const pairs=phraseReturns(music,show.frameCount,changes.diagnostics);
         if(pairs.size){
           const counts=lampTimes(show.frames);
           changes.returns=matchReleases(show,ctx,cues,pairs);
@@ -307,13 +367,13 @@ function configure(music,enabled){
 // A failed guard rejects this compilation and leaves the saved show intact.
 function apply(show,music){
   if(music.scnet?.backingProfile===undefined)return;
-  check(music.scnet.backingProfile===PROFILE&&music.scnet.provider===PROVIDER&&
+  check([PROFILE,LEGACY_PROFILE].includes(music.scnet.backingProfile)&&music.scnet.provider===PROVIDER&&
     music.nativeCues?.provider===PROVIDER,'Unsupported phrase dynamics profile.');
   if(!show.settings.sourceAccents||!show.settings.nativeAccents)return;
   const before=Uint8Array.from(show.frames);
   const changes=shape(show,music,{matchReturns:true});
   check(verify(before,show.frames,show.lightEvents)===changes.saved);
-  show.choreography.lighting.backingDynamics={profile:PROFILE,...changes};
+  show.choreography.lighting.backingDynamics={profile:music.scnet.backingProfile,...changes};
 }
 
 // The worker first verifies the current profiled frame digest. Rank the
@@ -322,7 +382,7 @@ function apply(show,music){
 function select(music,settings,options){
   if(music.scnet?.backingProfile===undefined||!settings.sourceAccents||!settings.nativeAccents)
     return root.TakeSelection.select(music,settings,options);
-  check(music.scnet.backingProfile===PROFILE);
+  check([PROFILE,LEGACY_PROFILE].includes(music.scnet.backingProfile));
   const baseline=configure(music,false);
   const chosen=root.TakeSelection.select(baseline,settings,{...options,original:undefined});
   const show=root.ShowEngine.generate(music,chosen.settings,options.timing);
@@ -334,7 +394,7 @@ function select(music,settings,options){
   return {show,settings:chosen.settings,report};
 }
 
-const api={PROVIDER,PROFILE,configure,apply,select,shape,verify,phraseReturns,matchReleases,lampTimes};
+const api={PROVIDER,PROFILE,LEGACY_PROFILE,configure,apply,select,shape,verify,phraseReturns,matchReleases,lampTimes};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 else root.ScnetDynamics=api;
 })(globalThis);

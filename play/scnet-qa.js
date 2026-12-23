@@ -22,7 +22,7 @@
     const nativeCues=join?{...c,lanes:227,events:c.events.concat(stereo.events)
       .sort((a,b)=>a[0]-b[0]||a[1]-b[1])}:c;
     check(planner.nativeEvents(nativeCues,music.duration));
-    return {...music,nativeCues,scnet:{provider:PROVIDER,motifRouting:'paired-v1',modelSHA256:MODEL,
+    return {...music,nativeCues,scnet:{provider:PROVIDER,motifRouting:'paired-v2',modelSHA256:MODEL,
       sourceSHA256:result.sourceSHA256,windows:result.windows,stereoProvider:stereo?.provider||null,
       separateMix:join?null:stereo,elapsedMs:result.elapsedMs,cached:result.cached===true}};
   }
@@ -84,7 +84,8 @@
       vocalGestures:accents?.vocalGestures||0,thinnedBursts:accents?.thinnedBursts||0,
       motifs:accents?.motifs||0,returningSlots:accents?.returningSlots||0,motifGestures:accents?.motifGestures||0,contrastHolds:accents?.contrastHolds||0,
       pairedSlots:accents?.pairedSlots||0,pairedMotifs:accents?.pairedMotifs||0,
-      repeatSequences:accents?.repeatSequences||0,motifBlockers:accents?.motifBlockers||{},
+      repeatSequences:accents?.repeatSequences||0,repeatTriples:accents?.repeatTriples||0,
+      extendedMotifs:accents?.extendedMotifs||0,motifBlockers:accents?.motifBlockers||{},
       verifiedReturningSlots:[...routes.values()].filter(frames=>frames.size>1).length,
       sourceEdges:starts.size,edgeErrors,maxErrorMs:Math.round(maxErrorMs*1000)/1000,
       minHoldMs:Number.isFinite(minHoldMs)?minHoldMs:null,
@@ -146,7 +147,7 @@
     compare.disabled=running;
     const active=advanced&&state.settings.sourceAccents&&state.settings.nativeAccents;
     const current=advanced&&state.music.scnet.provider===PROVIDER;
-    const shaped=current&&state.music.scnet.backingProfile===dynamics.PROFILE;
+    const shaped=current&&[dynamics.PROFILE,dynamics.LEGACY_PROFILE].includes(state.music.scnet.backingProfile);
     shape.checked=advanced?!!shaped:eligible()&&preferPhrase;
     option.hidden=advanced&&!current;
     shape.disabled=running||(!eligible()&&!shaped)||(advanced&&!active);
@@ -161,8 +162,9 @@
     const title=advanced?'Return to Quick Mix':'Enhance with SCNet';
     if(button.textContent!==title)button.textContent=title;
     const accents=state.show?.choreography?.lighting?.sourceAccents;
-    const returns=accents?.returningSlots||0;
+    const returns=accents?.returningSlots||0,sequences=accents?.repeatSequences||0;
     const text=advanced&&!active?'Quick Mix preview · SCNet details saved on this device.':advanced?'SCNet · '+(accents?.groups||0)+' refined accents · '+(accents?.roles.melody||0)+' melodic gestures · '+(accents?.motifs||0)+(accents?.motifs===1?' possible recurring phrase · ':' possible recurring phrases · ')+
+      sequences+(sequences===1?' repeated sequence · ':' repeated sequences · ')+
       returns+(returns===1?' repeated lamp position · ':' repeated lamp positions · ')+
       (state.music.scnet.cached?'reused verified events':(state.music.scnet.elapsedMs/1000).toFixed(1)+' s on device')+'. Original audio retained.':
       'Experimental · Separate drums, bass, vocals and other sounds. Follow pitched phrases on the exterior lights. Runs offline.';
@@ -244,24 +246,25 @@
       }
       if(benchmark){
         if(phrase){
-          // Reuse the exact same separation and settings for both controls.
-          // Never install either control into the editor or the saved project.
+          // Reuse the exact same separation and settings for all controls.
+          // Never install a control into the editor or the saved project.
           const comparisonStart=performance.now();
           const baseline=dynamics.configure(music,false);
           const legacy={...baseline,scnet:{...baseline.scnet}};
           delete legacy.scnet.motifRouting;
-          for(const [name,input] of [['legacy',legacy],['baseline',baseline]]){
+          const prior={...baseline,scnet:{...baseline.scnet,motifRouting:'paired-v1'}};
+          for(const [name,input] of [['legacy',legacy],['prior',prior],['baseline',baseline]]){
             const control=await root.ShowCompiler.generate(input,settings,()=>{},signal);
             assertActive(signal);check(owns()&&control.show.validation.valid);
             report[name]=differences(snap.show,control.show);
             verifyGestures(report[name]);
             if(name==='baseline'){
               const stats=next.show.choreography?.lighting?.backingDynamics;
-              check(stats?.profile===dynamics.PROFILE&&music.scnet.motifRouting==='paired-v1');
+              check(stats?.profile===dynamics.PROFILE&&music.scnet.motifRouting==='paired-v2');
               const delta=differences(control.show,next.show);
               check(!delta.outsideExterior&&delta.beforeTransitions===delta.afterTransitions&&
                 dynamics.verify(control.show.frames,next.show.frames,control.show.lightEvents)===stats.saved);
-              report.phrase={enabled:true,shorter:stats.shorter,longer:stats.longer,saved:stats.saved,
+              report.phrase={enabled:true,diagnostics:stats.diagnostics||{},shorter:stats.shorter,longer:stats.longer,saved:stats.saved,
                 matchedSeconds:stats.returns?.matchedSeconds||0,exchanges:stats.returns?.exchanges||0,
                 transferred:stats.returns?.transferred||0,changedFrames:delta.changedFrames,
                 changedBytes:delta.changedBytes,recurrence:music.recurrenceAnalysis?.enabled===true,

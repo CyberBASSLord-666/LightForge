@@ -431,6 +431,15 @@ async function reusableRhythmFeatures(options,config,resourceDiagnostics=null,du
 async function recurrenceEvidenceInput(result,options,config,telemetry){
  const input={duration:result?.duration,sections:result?.sections,energy:result?.energy,energyStep:result?.energyStep};
  if(result?.chroma!==undefined||result?.chromaStep!==undefined){input.chroma=result.chroma;input.chromaStep=result.chromaStep;return input;}
+ const current=result?.quickTones;
+ if(current&&options.analysisQuality==='quick'&&typeof options.workId==='string'&&
+    /^[a-f0-9]{64}$/.test(options.workId)&&current.workId===options.workId&&
+    current.duration===result.duration&&current.chromaStep===.2&&
+    floatFeature(current.chroma,Math.ceil(Math.ceil(result.duration*50)/10)*12)&&
+    current.chroma.every(x=>Number.isFinite(x)&&x>=0)){
+  input.chroma=current.chroma;input.chromaStep=current.chromaStep;
+  return input;
+ }
  // The rhythm stage already owns these feature frames. Reuse an exact,
  // version-bound shared record when it is available; no new decode, FFT, or
  // resample is permitted for recurrence analysis.
@@ -546,6 +555,7 @@ self.onmessage=async e=>{
   }
   const recurrencePhase=telemetry.begin('structure.recurrence');
   const recurrence=await ensureRecurrenceAnalysis(result,options,store,telemetry,featureConfig),sidecar=recurrence.sidecar;
+  delete result.quickTones;
   telemetry.end(recurrencePhase,{enabled:recurrence.enabled,unavailable:recurrence.unavailable===true,reason:recurrence.reason||null,restored:recurrence.restored,motifCount:sidecar?.summary?.motifCount||0,repeatedSectionCount:sidecar?.summary?.repeatedSectionCount||0});
   if(recurrence.enabled)report(1,'Mapping recurring material','Validated generic repeated-section evidence saved',{checkpointSaved:true,analysisStage:stage});
   else report(1,'Mapping recurring material',recurrence.unavailable?'Base analysis complete; optional recurrence exceeds its evidence limit':'Opt-in recurrence analysis is disabled');
@@ -722,12 +732,16 @@ self.onmessage=async e=>{
   const hierarchy=ensureRhythmHierarchy(result,options);
   telemetry.end(hierarchyPhase,{restored:false,attached:hierarchy.attached,reused:hierarchy.reused,beatCount:hierarchy.hierarchy.beats.length,barCount:hierarchy.hierarchy.bars.length});
  }
- // Release rhythm feature buffers and both transformer sessions before the
- // independent musical-role passes. Every pass uses the same original PCM clock.
+ // Fresh Quick Mix has a unique job ID but no reusable source identity.
+ // Hand off just the existing 5 Hz pitch classes to its next worker. Keep
+ // them out of the rhythm checkpoint and drop the copy after recurrence.
+ const quickTones=quick&&recurrenceAnalysisEnabled(options)&&!featureStore?
+  {workId:options.workId,duration:data.duration,chroma:data.chroma,chromaStep:data.chromaStep}:null;
  data=null;
 
   await store.write(stage,result);
   if(quick)finishQuickMix(result,selected,models.frontend);
+  if(quickTones)result.quickTones=quickTones;
   // OPFS has a durable, checksummed rhythm result even before the Java
   // checkpoint is committed. Surface that fact immediately so a killed
   // renderer offers Resume instead of reporting a blank status.

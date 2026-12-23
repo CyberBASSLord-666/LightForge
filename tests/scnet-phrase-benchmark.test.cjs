@@ -74,6 +74,8 @@ test('new eligible shows default on, opting out survives reopen and existing pro
   assert.equal(two.checkbox.checked,false);
   two.state.music={...two.state.music,scnet:{provider:Q.PROVIDER,backingProfile:D.PROFILE}};
   two.update();assert.equal(two.checkbox.checked,true);
+  two.state.music.scnet.backingProfile=D.LEGACY_PROFILE;
+  two.update();assert.equal(two.checkbox.checked,true);
   const old=editor();
   old.state.music={...old.state.music,scnet:{provider:Q.PROVIDER}};
   old.update();assert.equal(old.checkbox.checked,false);
@@ -89,7 +91,7 @@ test('unmarked benchmark stays unprofiled despite the new enhancement preference
   assert.equal(e.state.music.scnet.backingProfile,undefined);
 });
 
-test('the phrase marker compares both controls on each fresh separation and saves only the profiled show',async()=>{
+test('the phrase marker compares all three controls on each fresh separation and saves only the profiled show',async()=>{
   const e=editor({phrase:true,repeat:true});
   const {report,fresh}=await e.run();
   assert.equal(report.passed,true,JSON.stringify(report));
@@ -97,12 +99,16 @@ test('the phrase marker compares both controls on each fresh separation and save
   assert.equal(fresh,2);
   assert.equal(report.sameOutput,true);
   for(const r of [report,report.warm]){
-    assert(r.legacy&&r.baseline&&r.phrase.enabled&&r.phrase.changedFrames>0);
+    assert(r.legacy&&r.prior&&r.baseline&&r.phrase.enabled&&r.phrase.changedFrames>0);
+    assert.equal(r.phrase.diagnostics.chromaFrames,0);
+    assert.equal(r.phrase.diagnostics.linked,0);
+    assert.equal(r.prior.extendedMotifs,0);
+    assert(r.repeatTriples<=r.repeatSequences&&r.extendedMotifs<=r.motifs);
     assert.equal(r.selectedReturningSlots,r.verifiedReturningSlots);
     assert.equal(r.verifiedReturningSlots,r.returningSlots);
     assert.equal(r.cacheWindows,0);
     assert(r.takeReplays&&r.takes===4);
   }
-  assert.equal(e.state.music.scnet.motifRouting,'paired-v1');
+  assert.equal(e.state.music.scnet.motifRouting,'paired-v2');
   assert.equal(e.state.music.scnet.backingProfile,D.PROFILE);
 });
