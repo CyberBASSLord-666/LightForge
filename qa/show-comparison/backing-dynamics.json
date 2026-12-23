@@ -1,0 +1,163 @@
+{
+  "elevator": {
+    "secondsPerGroup": 8,
+    "baseline": {
+      "onsetGroups": 214,
+      "meanOutputs": 3.569,
+      "darkPercent": 27.22,
+      "oneSecondP90MinusP10": 2.892,
+      "repeatCosine": 0.493,
+      "low": 3.417,
+      "high": 3.775,
+      "lift": 0.357
+    },
+    "trial": {
+      "onsetGroups": 214,
+      "meanOutputs": 3.518,
+      "darkPercent": 27.98,
+      "oneSecondP90MinusP10": 2.886,
+      "repeatCosine": 0.506,
+      "low": 3.152,
+      "high": 3.933,
+      "lift": 0.78
+    }
+  },
+  "auldLangSyne": {
+    "secondsPerGroup": 23,
+    "baseline": {
+      "onsetGroups": 547,
+      "meanOutputs": 3.393,
+      "darkPercent": 32.05,
+      "oneSecondP90MinusP10": 3.724,
+      "repeatCosine": 0.173,
+      "low": 2.413,
+      "high": 3.112,
+      "lift": 0.699
+    },
+    "trial": {
+      "onsetGroups": 547,
+      "meanOutputs": 3.393,
+      "darkPercent": 32.48,
+      "oneSecondP90MinusP10": 4.032,
+      "repeatCosine": 0.2,
+      "low": 2.243,
+      "high": 3.27,
+      "lift": 1.028
+    }
+  },
+  "sayaAnakMalaysia": {
+    "secondsPerGroup": 40,
+    "baseline": {
+      "onsetGroups": 917,
+      "meanOutputs": 3.534,
+      "darkPercent": 32.64,
+      "oneSecondP90MinusP10": 3.128,
+      "repeatCosine": 0.551,
+      "low": 2.974,
+      "high": 3.992,
+      "lift": 1.018
+    },
+    "trial": {
+      "onsetGroups": 917,
+      "meanOutputs": 3.534,
+      "darkPercent": 33.58,
+      "oneSecondP90MinusP10": 3.308,
+      "repeatCosine": 0.547,
+      "low": 2.705,
+      "high": 4.22,
+      "lift": 1.516
+    }
+  },
+  "majorTom": {
+    "secondsPerGroup": 58,
+    "baseline": {
+      "onsetGroups": 1105,
+      "meanOutputs": 3.156,
+      "darkPercent": 38.93,
+      "oneSecondP90MinusP10": 2.732,
+      "repeatCosine": 0.48,
+      "low": 2.312,
+      "high": 3.436,
+      "lift": 1.124
+    },
+    "trial": {
+      "onsetGroups": 1105,
+      "meanOutputs": 3.101,
+      "darkPercent": 40.3,
+      "oneSecondP90MinusP10": 2.802,
+      "repeatCosine": 0.474,
+      "low": 2.205,
+      "high": 3.591,
+      "lift": 1.387
+    }
+  },
+  "yeah": {
+    "secondsPerGroup": 12,
+    "baseline": {
+      "onsetGroups": 242,
+      "meanOutputs": 3.66,
+      "darkPercent": 37.64,
+      "oneSecondP90MinusP10": 4.024,
+      "repeatCosine": 0.766,
+      "low": 3.033,
+      "high": 3.558,
+      "lift": 0.525
+    },
+    "trial": {
+      "onsetGroups": 242,
+      "meanOutputs": 3.596,
+      "darkPercent": 38.99,
+      "oneSecondP90MinusP10": 4.004,
+      "repeatCosine": 0.76,
+      "low": 2.795,
+      "high": 3.69,
+      "lift": 0.895
+    }
+  },
+  "candlelight": {
+    "secondsPerGroup": 24,
+    "baseline": {
+      "onsetGroups": 449,
+      "meanOutputs": 2.545,
+      "darkPercent": 47.15,
+      "oneSecondP90MinusP10": 5.098,
+      "repeatCosine": 0.148,
+      "low": 0.636,
+      "high": 4.035,
+      "lift": 3.399
+    },
+    "trial": {
+      "onsetGroups": 449,
+      "meanOutputs": 2.545,
+      "darkPercent": 47.15,
+      "oneSecondP90MinusP10": 5.172,
+      "repeatCosine": 0.148,
+      "low": 0.636,
+      "high": 4.051,
+      "lift": 3.415
+    }
+  },
+  "fleetCar": {
+    "secondsPerGroup": 22,
+    "baseline": {
+      "onsetGroups": 487,
+      "meanOutputs": 3.106,
+      "darkPercent": 39.86,
+      "oneSecondP90MinusP10": 5.304,
+      "repeatCosine": 0.19,
+      "low": 0.488,
+      "high": 4.02,
+      "lift": 3.532
+    },
+    "trial": {
+      "onsetGroups": 487,
+      "meanOutputs": 3.106,
+      "darkPercent": 39.88,
+      "oneSecondP90MinusP10": 5.304,
+      "repeatCosine": 0.19,
+      "low": 0.488,
+      "high": 4.035,
+      "lift": 3.546
+    }
+  }
+}

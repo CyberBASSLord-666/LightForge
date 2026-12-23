@@ -76,3 +76,21 @@ Across the six standalone tracks, 415 of 877 protected groups followed pitched a
 At 50 ms the margin above local rotations improved from 14.73 to 15.40 percentage points on that guide. On Saya Anak Malaysia the match counts stayed at 40 of 46 phrase starts and 152 of 175 word starts. These editor marks are timing references, not pitch labels. See the [separate guitar test](../guitarset/guitarset.md) for exact pitch.
 
 Across the six tracks the number of matched audio peaks within 50 ms increased from 1,170 to 1,172 of 1,262, with 3,474 exterior starts instead of 3,338. The margin above local rotations fell from 44.07 to 43.19 percentage points. More starts are a plausible explanation for the two extra matches. The evidence supports a gain on one melody guide. It does not establish an overall artistic win.
+
+## Backing-light dynamics trial
+
+This separate offline experiment holds the selected take fixed. It is **outside the installed APK**. The first prototype adjusted holds before selection and lost a bass response. That version was rejected. The current trial runs after generation, checks that the original FSEQ matches byte for byte and changes only selected supporting lights. In a quieter passage it can release a pair sooner. In a sustained loud passage it can extend a hold using only the lamp time already saved. It leaves fully dark frames dark, keeps four frames of recovery and refuses to overwrite a file.
+
+Use local JSON with the generator's original `music` including Melody Lab native cues, the chosen `settings` and no audio. Use the canonical WAV for the independent check. Keep the inputs and generated shows private.
+
+```sh
+node --test backing-dynamics.test.cjs
+node backing-dynamics.cjs selection.json selected.fseq trial.fseq
+OPENBLAS_NUM_THREADS=1 python3 -B compare_dynamics.py track.wav selected.fseq trial.fseq
+```
+
+The [measured runs](backing-dynamics.json) compare the final Melody Lab selections with these release changes. Each run regenerated twice with identical bytes. All seven trials and the demo passed the Tesla validator. No exterior rising edge moved. The assertions also check source gestures, non-exterior bytes, dark frames and total output time.
+
+To measure how closely the lighting follows musical dynamics, rank complete one-second stereo PCM blocks by mean square amplitude. Subtract the average number of active exterior outputs during the bottom fifth from the average during the top fifth. Give each song equal weight. Across the six standalone shows this difference rose from 1.187 to 1.504 outputs. All six differences increased. The generator never sees the evaluation ranks.
+
+The separate 90th to 10th percentile spread improved on four of the six, with small declines on Elevator Music and Yeah. Repeated-passage similarity improved on two, fell on three and held steady on one. This small development set guided the experiment. Physical output, perception and held-out performance remain untested.
