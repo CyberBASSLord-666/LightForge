@@ -103,3 +103,22 @@ The denominator counts positions with two or more placed gestures after correcti
 Both full songs kept all 707 source groups through four-take selection. The selected shows regenerated exactly. Both cache checks inferred zero new windows. All three profiled outputs ended dark, had no source edge errors, held source gestures for at least 100 ms and stayed within 10 ms of their planned audio times. Those checks compare digital commands to planner targets. They do not measure source detection accuracy, vehicle latency or audience preference.
 
 Track A had 10 motif families. Five repeated a lamp position, but none repeated two positions across the same pair of occurrences. Track B had 13 families. Seven repeated a lamp position and three repeated multiple positions. Across the songs, the largest reasons for skipping candidate notes were 51 protected starts and 46 dense passages. The maximum sampled thermal status was 1. One foreground sample on B missed the activity, which resumed and completed. The demo ran last and took longer than the earlier 17.5–17.7 s standalone measurements. These single trials under different conditions do not establish a speedup or regression.
+
+## Whole-song runner
+
+The [Android protocol](full-song/README.md) builds an isolated runner from source, verifies execution provider assignment on each graph and processes every overlapping passage. It supports both a complete CPU control and smaller spot checks. The optional local export reads back both stitched stems and rejects any mismatch. It uses the licensed test environment supplied by the operator. The repository includes no vendor runtime or compiled contexts for this experiment.
+
+### Check the reconstructed timeline
+
+The per-passage comparison includes overlapping samples and context. For one count per musical event on the song clock, first complete both arms and their unindexed `compare` check. Run the independent C++20 comparator before cleaning up. The commands below assume the same device directory and toolchain as the full-song protocol and a canonical track named `track.wav`.
+
+```bash
+python3 qa/studio-acceleration/test-stitched.py
+compiler="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++"
+"$compiler" -std=c++20 -O3 -ffp-contract=off -fno-exceptions -fno-rtti -static-libstdc++ \
+    -Wl,-z,max-page-size=16384,--gc-sections -s qa/studio-acceleration/stitched.cpp -o "$work/stitched"
+adb push "$work/stitched" "$device/stitched"
+adb shell "cd '$device' && chmod 500 stitched && ./stitched \$(( (\$(stat -c %s track.wav) - 44) / 4 )) qnn/full-track-cpu qnn/full-track-htp && rm stitched"
+```
+
+The comparator uses the same raised-cosine crossfade and checks every emitted sample, including the final partial frame. Each stream independently ranks positive changes of RMS between full 882-sample frames, selects up to 12 per 500 frames across the song (rounded up), and excludes five neighbouring frames either side. A CPU pick can have at most one HTP match within one frame. A match measures timing agreement between renders. It does not establish recognition accuracy.

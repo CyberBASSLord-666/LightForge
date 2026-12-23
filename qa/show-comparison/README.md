@@ -119,3 +119,23 @@ In the demo the first occurrence of motif 2 at position 3 had weak stereo eviden
 Across all eight, 43 motif families were detected. Before the change, 20 musical positions survived placement in at least two occurrences and 11 repeated on the same lamp. Afterward, 21 survived and 20 repeated on the same lamp. Sixteen families repeated at least one position. Two repeated multiple positions across the same two occurrences. Five of the eight inputs still had no verified return. One had no detected motifs and the others had no positions with two eligible gestures. Locked attacks, competing parts, insufficient channel credit and recovery intervals still take priority.
 
 For each selected output, check actual lamp edges using the motif, position, output ID and frame. Reject duplicate frame counts and inspect the FSEQ data from its declared offset. The eight files passed the Tesla validator and replayed identically. The previous input records also reproduced the original eight unshaped shows and eight selected files byte for byte. The number of independent peak matches within 20 ms remained 1,188. Winning take indices, repeat cosine and loud-to-quiet lift were unchanged at the reported precision. These counts measure alignment and recurrence, not viewer preference or instrument classification accuracy. See [the Android procedure](../../play/SCNET-QA.md) for the separate foreground tests.
+
+### Repeated lines and harmonic evidence
+
+[Eight-track melody comparison](repeated-lines.json) isolates the routing change. Both arms use the same validated chroma, the new backing profile, the same controls and the same source events. Each searches four takes. Compare the selected frames at each returning note with its first occurrence.
+
+| Measure | First paired planner | Second paired planner |
+|---|---:|---:|
+| Motif families identified | 43 | 46 |
+| Positions with a repeated lamp | 20 | 28 |
+| Families with two or more positions repeated together | 2 | 5 |
+| Families with three or more positions repeated together | 0 | 1 |
+| Attacks from the sources | 1,038 | 1,038 |
+| Selected light transitions | 46,043 | 46,043 |
+| Strong spectrum rises within 20 ms of a light edge | 1,188 | 1,188 |
+
+The gains came from Auld Lang Syne (two more sequences) and Major Tom (one more). Six newly credited positions changed to use a matching lamp. The other two already shared a lamp by chance. All 20 earlier matches survived on their original lamps and frames. The other six tracks gained no sequences. Both sets of eight selected files passed the repository copy of the Tesla validator. The detector tracks a dominant pitch in each of two streams. These figures measure repeated choreography. Establishing note accuracy would require independent labels.
+
+[Harmonic comparison](harmonic-windows.json) holds melodic routing constant and varies only the release profile. On the same eight inputs, adjacent comparisons with compatible timing supported 555 one-second positions, up from 468. The new matcher recovered 112 positions and rejected 25 others. It made 205 hold exchanges, up from 167. No attack moved and the total active time of the exterior lamps within each second was preserved. The initial light arrangements here precede take selection.
+
+For the fresh-job check, generate the built-in demo with recurrence enabled and no reusable source identity. In the previous worker the rhythm stage discarded the only copy of the pitch-class frames. The next stage had no cache identity to retrieve them. In the revised worker the current job carries its own 320 frames, discards that temporary copy after matching and produces the same 1,668 onsets. Replaying the old versioned profile with its saved inputs preserved all eight earlier selected files byte for byte.
