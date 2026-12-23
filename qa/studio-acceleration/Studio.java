@@ -1,0 +1,228 @@
+package com.cyberbasslord.lightforge;
+
+import ai.onnxruntime.OrtEnvironment;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import org.json.JSONObject;
+
+/** Shell-only benchmark for the published 2.4.6 package and its built-in demo. */
+public final class Studio {
+    private static final String APK = "38053965e03c1ef1afd73de718acf46007cae396ed38cb70ab234ab90a07c646";
+    private static final String ORT = "b87030d6d0876af371e00a99368f01a05ceb8ed36f88859e30ee8c3649811acd";
+    private static final String JNI = "cd11ea73f2e9b1d799b936d1dfc8a13719832a8244cd1b12d6f58bda1f2d1ddf";
+    private static final String DEMO = "33f07d502ba19832b62b97d8fb4a11354e81310264bd885d7a06438228773650";
+    private static final String SPEC = "3707d1e8c3e640caf02a1cdf8e616bd801f4687caca782ac0541f62d1e1312a7";
+    private static final String MODELS = "assets/analysis/models/deux/";
+    private static final String RESULT = "studio-result";
+    static String mode = "base";
+
+    static int intra(int threads) {
+        if (threads == 1 || mode.equals("w8")) return threads;
+        return mode.endsWith("6") ? 6 : mode.endsWith("8") ? 8 : threads;
+    }
+
+    static String spin() { return mode.contains("spin") ? "1" : "0"; }
+    private static long now() { return System.nanoTime() / 1000000; }
+
+    private static void require(boolean ok, String label) throws IOException {
+        if (!ok) throw new IOException(label);
+    }
+
+    private static String digest(Path file) throws Exception {
+        MessageDigest hash = MessageDigest.getInstance("SHA-256");
+        byte[] buf = new byte[262144];
+        try (InputStream in = Files.newInputStream(file)) {
+            for (int n; (n = in.read(buf)) > 0;) hash.update(buf, 0, n);
+        }
+        StringBuilder hex = new StringBuilder();
+        for (byte b : hash.digest()) {
+            hex.append(Character.forDigit((b >> 4) & 15, 16));
+            hex.append(Character.forDigit(b & 15, 16));
+        }
+        return hex.toString();
+    }
+
+    private static void verify(Path file, long bytes, String sha) throws Exception {
+        require(Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.size(file) == bytes
+                && digest(file).equals(sha), "Failed verification of " + file.getFileName());
+    }
+
+    private static void extract(ZipFile z, String entry, String name, long bytes, String sha) throws Exception {
+        ZipEntry item = z.getEntry(entry);
+        require(item != null && item.getSize() == bytes, "Missing or changed " + name);
+        Path path = Paths.get(name);
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+            Path temp = Files.createTempFile(Paths.get("."), "extract-", ".partial");
+            try {
+                try (InputStream in = z.getInputStream(item)) {
+                    Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
+                }
+                verify(temp, bytes, sha);
+                Files.move(temp, path);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+        } else {
+            verify(path, bytes, sha);
+        }
+    }
+
+    private static void stage(String apk) throws Exception {
+        long start = now();
+        verify(Paths.get(apk), 1204302368L, APK);
+        Files.createDirectories(Paths.get("deux"));
+        require(!Files.isSymbolicLink(Paths.get("deux")), "Unexpected model directory");
+        try (ZipFile z = new ZipFile(apk)) {
+            extract(z, "lib/arm64-v8a/libonnxruntime.so", "libonnxruntime.so", 27072384, ORT);
+            extract(z, "lib/arm64-v8a/libonnxruntime4j_jni.so", "libonnxruntime4j_jni.so", 111648, JNI);
+            extract(z, "assets/demo/glass-castle.wav", "demo.wav", 11289644, DEMO);
+            long size = manifestSize(z);
+            extract(z, MODELS + "manifest.json", "deux/manifest.json", size, SPEC);
+            JSONObject files = new JSONObject(new String(Files.readAllBytes(Paths.get("deux/manifest.json")),
+                    StandardCharsets.UTF_8)).getJSONObject("files");
+            require(files.length() == 27, "Graph count");
+            long total = 0;
+            for (Iterator<String> it = files.keys(); it.hasNext();) {
+                String name = it.next();
+                require(name.matches("(front|head-[01]|block-(0[0-9]|1[01])-(time|frequency))\\.onnx"), "Graph name");
+                JSONObject item = files.getJSONObject(name);
+                long bytes = item.getLong("bytes");
+                extract(z, MODELS + name, "deux/" + name, bytes, item.getString("sha256"));
+                total += bytes;
+            }
+            require(total == 921547393L, "Graph byte count");
+            System.out.println(new JSONObject().put("verifiedGraphs", 27).put("bytes", total)
+                    .put("stageMs", now() - start));
+        }
+    }
+
+    private static long manifestSize(ZipFile z) throws IOException {
+        ZipEntry spec = z.getEntry(MODELS + "manifest.json");
+        require(spec != null && spec.getSize() > 0 && spec.getSize() <= 262144, "Invalid manifest");
+        return spec.getSize();
+    }
+
+    private static void load() throws Exception {
+        verify(Paths.get("demo.wav"), 11289644, DEMO);
+        Path spec = Paths.get("deux/manifest.json");
+        require(Files.size(spec) <= 262144 && digest(spec).equals(SPEC), "Changed manifest");
+        verify(Paths.get("libonnxruntime.so"), 27072384, ORT);
+        verify(Paths.get("libonnxruntime4j_jni.so"), 111648, JNI);
+        System.load(new File("libonnxruntime.so").getCanonicalPath());
+        System.load(new File("libonnxruntime4j_jni.so").getCanonicalPath());
+    }
+
+    private static int rss(String key) throws IOException {
+        for (String line : Files.readAllLines(Paths.get("/proc/self/status"))) {
+            if (line.startsWith(key + ":")) return Integer.parseInt(line.split("\\s+")[1]);
+        }
+        throw new IOException("Unavailable " + key);
+    }
+
+    private static long started;
+    private static int last = -1;
+    private static void tick(double progress, String message) {
+        int i = (int) Math.floor(progress * 15 + 1e-7);
+        if (i <= last) return;
+        last = i;
+        try {
+            System.out.println("stageMsRssPeak " + i + "," + (now() - started) + "," + rss("VmRSS") + "," + rss("VmHWM"));
+        } catch (IOException unavailable) {
+            System.out.println("stageMsRssPeak " + i + "," + (now() - started) + ",NA,NA");
+        }
+    }
+
+    private static NativeExecutionPolicy.Config config(int cores) throws IOException {
+        if (!mode.startsWith("w")) return null;
+        int workers = mode.charAt(1) - '0';
+        NativeExecutionPolicy.Key key = new NativeExecutionPolicy.Key("probe", "ort", "android", "arm64", cores);
+        // An explicit experiment, independent from the app's adaptive scheduler.
+        for (NativeExecutionPolicy.Config c : NativeExecutionPolicy.temporalCandidates(key, Long.MAX_VALUE))
+            if (c.temporalWorkers == workers) return c;
+        throw new IOException("Unsupported worker count");
+    }
+
+    private static void run(int window) throws Exception {
+        require(mode.matches("base|spin[468]|cpu[468]|w[48](spin[468]?)?|noKleidi"), "Invalid mode");
+        require(window >= 0 && window <= 5, "Invalid demo slot");
+        Path baseline = Paths.get("base-" + window + ".sha");
+        boolean reference = Arm.NAME.equals("base") && mode.equals("base");
+        if (!reference) require(Files.isRegularFile(baseline), "Run base base for this slot first");
+        load();
+        File output = new File("stage.pcm");
+        require(!output.exists(), "Stale output. Use a clean staging directory");
+        NativeExecutionPolicy.Config choice = config(Runtime.getRuntime().availableProcessors());
+        long startSample = 441000L * window - 66150L;
+        long cpu = android.os.Process.getElapsedCpuTime();
+        started = now();
+        NativeInferenceProfile profile = new NativeInferenceProfile();
+        profile.captureStartMemory();
+        try {
+            try (NativeDeux runner = new NativeDeux(new File("deux"), choice, null)) {
+                runner.predict(new File("demo.wav"), startSample, output, Studio::tick, () -> false, null, profile);
+            }
+            long elapsed = now() - started;
+            cpu = android.os.Process.getElapsedCpuTime() - cpu;
+            int peak = rss("VmHWM");
+            String[] summary = profile.finish("completed").records();
+            require(output.length() == 2L * 573300 * 4, "Partial result");
+            String sha = digest(output.toPath());
+            JSONObject report = new JSONObject().put("arm", Arm.NAME).put("mode", mode).put("window", window)
+                    .put("startSample", startSample).put("elapsedMs", elapsed).put("cpuMs", cpu)
+                    .put("peakKiB", peak).put("pcmSha256", sha);
+            for (String field : summary[0].split(" ")) {
+                String[] kv = field.split("=");
+                if (kv.length == 2 && kv[0].matches("preflightWallMs|bufferInitWallMs|modelInitWallMs|inferenceWallMs|inferenceCount|sessionInitCount|postprocessWallMs|cacheModelHits|directBufferBytes|graphRecords"))
+                    report.put(kv[0], kv[1]);
+            }
+            require(report.getInt("graphRecords") == 27 && report.getInt("sessionInitCount") == 27
+                    && report.getInt("cacheModelHits") == 27, "Incomplete graph coverage");
+            require(report.getInt("inferenceCount") == (choice == null ? 335 : 1727), "Unexpected inference count");
+            boolean established = !Files.exists(baseline);
+            if (established) {
+                require(reference, "Missing baseline");
+                Files.write(baseline, sha.getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE_NEW);
+            }
+            boolean exact = sha.equals(new String(Files.readAllBytes(baseline), StandardCharsets.UTF_8));
+            Path profileFile = Files.createTempFile(Paths.get("."), "profile-" + Arm.NAME + "-" + mode + "-" + window + "-", ".txt");
+            Files.write(profileFile, Arrays.asList(summary));
+            report.put("profile", profileFile.getFileName().toString()).put("establishedReference", established);
+            if (!established) report.put("matchesBase", exact);
+            System.out.println(RESULT + " " + report);
+            require(exact, "Output differs from reference");
+        } finally {
+            Files.deleteIfExists(output.toPath());
+        }
+    }
+
+    public static void main(String[] args) {
+        try {
+            if (args.length == 2 && args[0].equals("stage")) {
+                stage(args[1]);
+            } else if (args.length == 1 && args[0].equals("smoke")) {
+                load();
+                try (NativeDeux runner = new NativeDeux(new File("deux"))) {
+                    require("1.25.1".equals(OrtEnvironment.getEnvironment().getVersion()), "Unexpected ORT version");
+                    System.out.println("Runtime and Studio manifest verified");
+                }
+            } else if (args.length == 3 && args[0].equals("run")) {
+                mode = args[1];
+                run(Integer.parseInt(args[2]));
+            } else throw new IOException("Expected stage, smoke or run");
+        } catch (Exception | LinkageError | OutOfMemoryError failure) {
+            System.err.println("Studio benchmark failed: " + failure.getClass().getSimpleName() + " " + failure.getMessage());
+            System.exit(1);
+        }
+    }
+}
+
+// NativeDeux uses no Context on this explicit file-backed benchmark path.
+final class AppDiagnostics {
+    static void log(android.content.Context c, String level, String tag, String message) {}
+    static void flush(int millis) {}
+}

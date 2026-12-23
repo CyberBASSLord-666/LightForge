@@ -61,3 +61,18 @@ OPENBLAS_NUM_THREADS=1 python3 -B compare_local.py track.wav selected.fseq --tim
 Keep both optional inputs private and outside the repository. The timing JSON maps track names to arrays of layers. Each layer contains pairs of start and end times in integer milliseconds. For example, `{"Main Melody":[[[0,200],[200,380],[380,600]]]}` gives two starts on layer 0 after excluding time zero. Repeat `--layer NAME INDEX` for other tracks. The notes file is an array of `[sample, lane, strength, midi, pan]` rows on the 44,100 Hz PCM clock. It scores unique starts for vocals (6) and other instruments (7) separately, before frame rounding or lighting decisions. An unlabelled editor boundary may represent a rest. Neither guide agreement nor note timing establishes correct pitch or instrument identity.
 
 For each guide and tolerance, compare the observed one-to-one match count with 31 seeded rotations. Rotate starts within roughly four-second blocks on the original frame or sample grid. Merge a final block shorter than two seconds into its predecessor. This retains the number of starts per block and the circular gaps within each block, including pauses in sparse passages. `aboveRotatedPoints` is the observed coverage minus the mean rotated coverage in percentage points. A high hit count with a value near zero is consistent with the local flash rate alone. The calculation is descriptive. It cannot establish statistical significance or visual preference.
+
+## Melody Lab follow-up
+
+The [gesture audit](melody-gestures.json) covers the same six standalone tracks, car one of The Arrival and the demo, in that order. Each tested source edit preserved every protected onset, kept the exterior transition count at or below Quick Mix and left other channels alone. This constraint applies before take selection. The selected take may use a different overall density. All eight selections preserved the protected rows, replayed exactly and passed the Tesla validator along with their eight enhanced inputs.
+
+Across the six standalone tracks, 415 of 877 protected groups followed pitched attacks, including 135 vocal gestures. The planner shortened 67 holds for contrast. Eleven combinations of motif, note position and lamp recurred, ten on Major Tom and one on Saya Anak Malaysia. The other four tracks did not demonstrate that kind of reuse. A candidate motif count alone overstates visible repetition.
+
+| Auld Lang Syne In The City, Main Melody layer 0 | Previous selection | Melody Lab | Published |
+|---|---:|---:|---:|
+| Matched starts within 20 ms of 361 guide entries | 161 | 170 | 318 |
+| Matched starts within 50 ms | 199 | 210 | 325 |
+
+At 50 ms the margin above local rotations improved from 14.73 to 15.40 percentage points on that guide. On Saya Anak Malaysia the match counts stayed at 40 of 46 phrase starts and 152 of 175 word starts. These editor marks are timing references, not pitch labels. See the [separate guitar test](../guitarset/guitarset.md) for exact pitch.
+
+Across the six tracks the number of matched audio peaks within 50 ms increased from 1,170 to 1,172 of 1,262, with 3,474 exterior starts instead of 3,338. The margin above local rotations fell from 44.07 to 43.19 percentage points. More starts are a plausible explanation for the two extra matches. The evidence supports a gain on one melody guide. It does not establish an overall artistic win.

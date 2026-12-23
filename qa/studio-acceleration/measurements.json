@@ -1,0 +1,310 @@
+{
+  "device": "Galaxy S26 Ultra, SM8850, arm64-v8a, API 37",
+  "model": "Deux, LightForge 2.4.6 APK",
+  "runtime": "1.25.1",
+  "input": "bundled demo, 13 s stereo windows",
+  "cliRunsInOrder": [
+    {
+      "mode": "base",
+      "window": 1,
+      "startSample": 374850,
+      "elapsedMs": 44619,
+      "cpuMs": 140761,
+      "peakKiB": 823936,
+      "pcmSha256": "c02afccf41230f3e49756765c5c483a479826fcc080ed8f21dfac2d2b20256a3",
+      "preflightWallMs": 558,
+      "bufferInitWallMs": 9,
+      "modelInitWallMs": 2106,
+      "inferenceWallMs": 39514,
+      "inferenceCount": 335,
+      "sessionInitCount": 27,
+      "postprocessWallMs": 921,
+      "directBufferBytes": 179529744,
+      "cacheModelHits": 27,
+      "graphRecords": 27,
+      "matchesReference": true,
+      "arm": "original"
+    },
+    {
+      "mode": "w4",
+      "window": 1,
+      "startSample": 374850,
+      "elapsedMs": 35500,
+      "cpuMs": 123718,
+      "peakKiB": 742232,
+      "pcmSha256": "c02afccf41230f3e49756765c5c483a479826fcc080ed8f21dfac2d2b20256a3",
+      "preflightWallMs": 655,
+      "bufferInitWallMs": 15,
+      "modelInitWallMs": 2379,
+      "inferenceWallMs": 30733,
+      "inferenceCount": 1727,
+      "sessionInitCount": 27,
+      "postprocessWallMs": 896,
+      "directBufferBytes": 187523088,
+      "cacheModelHits": 27,
+      "graphRecords": 27,
+      "matchesBase": true,
+      "matchesReference": true,
+      "arm": "rows"
+    },
+    {
+      "mode": "w8",
+      "window": 1,
+      "startSample": 374850,
+      "elapsedMs": 34314,
+      "cpuMs": 192897,
+      "peakKiB": 752304,
+      "pcmSha256": "c02afccf41230f3e49756765c5c483a479826fcc080ed8f21dfac2d2b20256a3",
+      "preflightWallMs": 711,
+      "bufferInitWallMs": 16,
+      "modelInitWallMs": 2305,
+      "inferenceWallMs": 29109,
+      "inferenceCount": 1727,
+      "sessionInitCount": 27,
+      "postprocessWallMs": 922,
+      "directBufferBytes": 198180880,
+      "cacheModelHits": 27,
+      "graphRecords": 27,
+      "matchesBase": true,
+      "matchesReference": true,
+      "arm": "rows"
+    },
+    {
+      "mode": "w4",
+      "window": 3,
+      "startSample": 1256850,
+      "elapsedMs": 29839,
+      "cpuMs": 101727,
+      "peakKiB": 745312,
+      "pcmSha256": "bc43be80c70ba46baaf29f72d63d65e5342b199dc55f42cb992caabac3028e26",
+      "preflightWallMs": 650,
+      "bufferInitWallMs": 7,
+      "modelInitWallMs": 2211,
+      "inferenceWallMs": 25412,
+      "inferenceCount": 1727,
+      "sessionInitCount": 27,
+      "postprocessWallMs": 874,
+      "directBufferBytes": 187523088,
+      "cacheModelHits": 27,
+      "graphRecords": 27,
+      "matchesReference": true,
+      "arm": "rows"
+    },
+    {
+      "mode": "base",
+      "window": 3,
+      "startSample": 1256850,
+      "elapsedMs": 50638,
+      "cpuMs": 159444,
+      "peakKiB": 827472,
+      "pcmSha256": "bc43be80c70ba46baaf29f72d63d65e5342b199dc55f42cb992caabac3028e26",
+      "preflightWallMs": 711,
+      "bufferInitWallMs": 16,
+      "modelInitWallMs": 2277,
+      "inferenceWallMs": 44927,
+      "inferenceCount": 335,
+      "sessionInitCount": 27,
+      "postprocessWallMs": 921,
+      "directBufferBytes": 179529744,
+      "cacheModelHits": 27,
+      "graphRecords": 27,
+      "matchesReference": true,
+      "arm": "original"
+    }
+  ],
+  "timedScope": "Isolated app_process64, full prediction, 27 graphs, includes cache verification and output. Excludes CLI setup and cloning the model from the APK.",
+  "access": "Original and rows variants with forced worker counts for screening. CLI wrapper subsequently hardened.",
+  "acceleratorScreen": {
+    "model": "Deux block 00, synthetic Float32[4,1301,256] temporal or [128,60,256] frequency, runtime 1.25.1 QNN and Qualcomm AI Stack 2.42.0. Three warm calls, one cold call.",
+    "runs": [
+      {
+        "backend": "cpu-fixed",
+        "block": "frequency",
+        "loadUs": 41056,
+        "firstRunUs": 136624,
+        "warmUs": [
+          98894,
+          87541,
+          86870
+        ],
+        "warmMedianUs": 87541,
+        "peakKiB": 503436,
+        "finite": true,
+        "byteExactAllRuns": true,
+        "worstRelativeL2": 0,
+        "worstAbs": 0,
+        "minCosine": 1,
+        "qnnAssignment": {
+          "ep": "QNN",
+          "groups": 0,
+          "ops": 0,
+          "matmulGemmAttention": 0,
+          "softmax": 0,
+          "norm": 0
+        }
+      },
+      {
+        "backend": "cpu-fixed",
+        "block": "time",
+        "loadUs": 52849,
+        "firstRunUs": 156467,
+        "warmUs": [
+          123512,
+          112895,
+          111992
+        ],
+        "warmMedianUs": 112895,
+        "peakKiB": 370796,
+        "finite": true,
+        "byteExactAllRuns": true,
+        "worstRelativeL2": 0,
+        "worstAbs": 0,
+        "minCosine": 1,
+        "qnnAssignment": {
+          "ep": "QNN",
+          "groups": 0,
+          "ops": 0,
+          "matmulGemmAttention": 0,
+          "softmax": 0,
+          "norm": 0
+        }
+      },
+      {
+        "backend": "cpu",
+        "block": "frequency",
+        "loadUs": 36281,
+        "firstRunUs": 112146,
+        "warmUs": [
+          86753,
+          84261,
+          84955
+        ],
+        "warmMedianUs": 84955,
+        "peakKiB": 358524,
+        "finite": true,
+        "byteExactAllRuns": true,
+        "worstRelativeL2": 0,
+        "worstAbs": 0,
+        "minCosine": 1,
+        "qnnAssignment": {
+          "ep": "QNN",
+          "groups": 0,
+          "ops": 0,
+          "matmulGemmAttention": 0,
+          "softmax": 0,
+          "norm": 0
+        }
+      },
+      {
+        "backend": "cpu",
+        "block": "time",
+        "loadUs": 54642,
+        "firstRunUs": 153407,
+        "warmUs": [
+          136081,
+          118926,
+          121083
+        ],
+        "warmMedianUs": 121083,
+        "peakKiB": 272908,
+        "finite": true,
+        "byteExactAllRuns": true,
+        "worstRelativeL2": 0,
+        "worstAbs": 0,
+        "minCosine": 1,
+        "qnnAssignment": {
+          "ep": "QNN",
+          "groups": 0,
+          "ops": 0,
+          "matmulGemmAttention": 0,
+          "softmax": 0,
+          "norm": 0
+        }
+      },
+      {
+        "backend": "htp",
+        "block": "frequency",
+        "loadUs": 13878438,
+        "firstRunUs": 97479,
+        "warmUs": [
+          97849,
+          51487,
+          54185
+        ],
+        "warmMedianUs": 54185,
+        "peakKiB": 495760,
+        "finite": true,
+        "byteExactAllRuns": false,
+        "worstRelativeL2": 0.002702256,
+        "worstAbs": 0.0250763893,
+        "minCosine": 0.999996381,
+        "qnnAssignment": {
+          "ep": "QNN",
+          "groups": 2,
+          "ops": 87,
+          "matmulGemmAttention": 7,
+          "softmax": 1,
+          "norm": 0
+        }
+      },
+      {
+        "backend": "htp",
+        "block": "time",
+        "loadUs": 18411809,
+        "firstRunUs": 105457,
+        "warmUs": [
+          110700,
+          93859,
+          95066
+        ],
+        "warmMedianUs": 95066,
+        "peakKiB": 794400,
+        "finite": true,
+        "byteExactAllRuns": false,
+        "worstRelativeL2": 0.367720239,
+        "worstAbs": 4.16819572,
+        "minCosine": 0.9323943557,
+        "qnnAssignment": {
+          "ep": "QNN",
+          "groups": 2,
+          "ops": 187,
+          "matmulGemmAttention": 47,
+          "softmax": 21,
+          "norm": 0
+        }
+      }
+    ],
+    "qnnGpuTime": "Stopped by 1536 MiB RSS watchdog.",
+    "qnnGpuFrequency": "No result. Remote restarted."
+  },
+  "transportMicrobenchmark": {
+    "unit": "nanoseconds",
+    "scope": "Ten alternating sweeps on Android ART. No ONNX inference or audio import. Allocation deltas are process-wide.",
+    "reference": [
+      56045365,
+      53463906,
+      55642500,
+      50432188,
+      56030781,
+      53961979,
+      55973750,
+      56112188,
+      53934271,
+      55915052
+    ],
+    "rows": [
+      15455781,
+      15258698,
+      15655000,
+      15240989,
+      15502031,
+      15609115,
+      15468177,
+      15318229,
+      15434791,
+      15407396
+    ],
+    "referenceAllocatedBytes": 40009728,
+    "rowsAllocatedBytes": 32768
+  }
+}
