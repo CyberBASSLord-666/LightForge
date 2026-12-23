@@ -274,7 +274,7 @@ async function selectProject(project,isNew=false,{navigate=true,restoreLease=nul
   if(saved!==undefined&&(saved===null||typeof saved!=='object'||Array.isArray(saved)||(saved.settings!=null&&(typeof saved.settings!=='object'||Array.isArray(saved.settings)))||(saved.music!=null&&(typeof saved.music!=='object'||Array.isArray(saved.music)))||(saved.compiled!=null&&(typeof saved.compiled!=='object'||Array.isArray(saved.compiled)))||(saved.projectId&&saved.projectId!==id)))throw Error('The saved project is damaged or belongs to another show. Restore a backup to recover it.');
   if(saved){state.settings=mergeSettings(saved.settings);state.music=saved.music||null;state.compiled=saved.compiled||null;state.needAnalysis=!!saved.needAnalysis;}else{
    // Keep creative preferences but never carry the previous song's beat grid or timing corrections into a new analysis.
-   const {vehicleTimingCalibration,applyLampTiming,...creativePreferences}=state.settings;
+   const {vehicleTimingCalibration,applyLampTiming,sourceAccents,...creativePreferences}=state.settings;
    state.settings=mergeSettings({...creativePreferences,...recommendedExpression,instrumentDetail:true,
     mainBeamAccents:creativePreferences.mainBeamAccents!==false,
     palette:creativePreferences.mainBeamAccents===undefined?'heat':creativePreferences.palette,
@@ -823,6 +823,8 @@ async function generate(request){
     ?{analysisRefreshEpoch:crypto.randomUUID()}:await browserAnalysisBinding(project,signal);
    if(job!==state.job||project!==state.project||signal.aborted)return;
    state.analysisExecutionMode='resume';
+   // Fresh mix analysis has no prior source identity or onset lanes.
+   delete settings.sourceAccents;
    music=await MusicAnalyzer.analyze(project.audioUrl,{...binding,sensitivity:settings.sensitivity,bpmOverride:settings.bpmOverride||undefined,analysisQuality:settings.analysisQuality,vocalSemanticEnrichment:!quickOnly&&settings.vocalSemanticEnrichment===true,recurrenceAnalysis:settings.recurrenceAnalysis===true,...(settings.instrumentDetail===true?{instrumentDetail:true}:{}),projectId:project.id,analysisUrl:project.analysisUrl||undefined},p=>{if(job===state.job)setProgress({...p,progress:.96*Math.max(0,Math.min(1,Number(p.progress)||0))});},signal);
   }
   if(job!==state.job)return;

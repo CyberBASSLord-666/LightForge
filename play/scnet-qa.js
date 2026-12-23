@@ -62,7 +62,9 @@
   card.className='guide-card';card.id='scnetCard';
   button.className='button primary';button.type='button';button.id='scnetEnhance';
   note.className='fine-print';note.setAttribute('role','status');
-  card.append(button,note);
+  const compare=document.createElement('button');
+  compare.className='text-button';compare.type='button';compare.id='scnetCompare';
+  card.append(button,compare,note);
   document.querySelector('#workingStudio .quick-actions').after(card);
   dialog.innerHTML='<h2>SCNet · on device</h2><p role="status"></p><button class="button" type="button">Cancel</button>';
   dialog.setAttribute('aria-label','Advanced analysis');
@@ -75,10 +77,15 @@
     const advanced=state.music?.scnet?.provider===PROVIDER;
     card.hidden=!ready();
     button.disabled=running;
+    compare.hidden=!advanced;
+    compare.disabled=running;
+    const active=advanced&&state.settings.sourceAccents&&state.settings.nativeAccents;
+    const compareTitle=active?'Preview without source accents':'Preview source accents';
+    if(compare.textContent!==compareTitle)compare.textContent=compareTitle;
     const title=advanced?'Return to Quick Mix':'Enhance with SCNet';
     if(button.textContent!==title)button.textContent=title;
     const accents=state.show?.choreography?.lighting?.sourceAccents;
-    const text=advanced?'SCNet · '+(accents?.groups||0)+' refined accents · '+
+    const text=advanced&&!active?'Quick Mix preview · SCNet details saved on this device.':advanced?'SCNet · '+(accents?.groups||0)+' refined accents · '+
       (state.music.scnet.elapsedMs/1000).toFixed(1)+' s on device. Original audio retained.':
       'Experimental · Separate drums, bass, vocals and other sounds to refine exterior accents. Runs offline.';
     if(note.textContent!==text)note.textContent=text;
@@ -178,6 +185,32 @@
       controller=null;running=false;dialog.close();update();
     }
   }
+  compare.onclick=async()=>{
+    if(!ready()||running||!state.music.scnet)return;
+    const snap=app.captureSnapshot(),project=state.project,settings={...snap.settings};
+    const active=settings.nativeAccents&&settings.sourceAccents;
+    settings.sourceAccents=!active;
+    settings.nativeAccents=active?snap.music.scnet.wasStereo===true:true;
+    running=true;
+    try{
+      cancel.disabled=false;controller=new AbortController();
+      status.textContent='Preparing the comparison…';dialog.showModal();
+      const next=await root.ShowCompiler.generate(snap.music,settings,()=>{},controller.signal);
+      assertActive(controller.signal);
+      check(ready()&&project===state.project&&snap.music===state.music&&snap.show===state.show&&
+        JSON.stringify(snap.settings)===JSON.stringify(state.settings)&&next.show.validation.valid);
+      cancel.disabled=true;
+      await app.restoreSnapshot({...snap,settings,show:next.show,compiled:next.compiled,
+        exportHeader:next.header,renderedSettingsKey:JSON.stringify(settings)});
+      check(app.currentShowMatches()&&await app.saveProject());
+    }catch(e){
+      if(state.project===project&&snap.music===state.music&&state.show!==snap.show&&
+        JSON.stringify(settings)===JSON.stringify(state.settings)){
+        await app.restoreSnapshot(snap,{recordHistory:false});await app.saveProject();
+      }
+      if(e.name!=='AbortError')app.toast('Could not switch the preview.',true);
+    }finally{controller=null;dialog.close();running=false;update();}
+  };
   button.onclick=()=>change().catch(e=>app.toast(e.name==='AbortError'?'Canceled. Your show is unchanged.':
     'Could not apply the changes. Check storage and try again.',true));
   update();
@@ -189,11 +222,20 @@
   async function benchmark(){
     if(!android.scnetBenchmarkRequested?.())return;
     const start=performance.now(),report={phase:1,passed:false};
+    let importFailed=false;
+    const original=root.onNativeEvent;
+    const listener=(type,payload)=>{
+      if(type==='cancelled'||type==='error')importFailed=true;
+      return original(type,payload);
+    };
     try{
       const old=state.project;
+      root.onNativeEvent=listener;
       check(android.importScnetFixture());
       while((!state.project||state.project===old||!state.project.sourceSHA256||state.loadingProject||state.busy)
-        &&elapsed(start)<90000)await delay(100);
+        &&!importFailed&&elapsed(start)<90000)await delay(100);
+      if(root.onNativeEvent===listener)root.onNativeEvent=original;
+      check(!importFailed);
       check(state.project!==old&&state.project?.sourceSHA256&&!state.loadingProject&&!state.busy);
       report.importMs=elapsed(start);report.phase=2;
       const t=performance.now();
@@ -202,9 +244,26 @@
       check(ready()&&!state.music.scnet);
       report.durationMs=Math.round(state.music.duration*1000);
       report.analysisMs=state.music.engine?.resourceDiagnostics?.totalWallClockMs??null;
+      const repeat=android.scnetBenchmarkRepeat?.();
+      const baseline=repeat?app.captureSnapshot():null;
       await change(report,true);
+      if(repeat){
+        // Re-enter the service on the same canonical WAV in the same process.
+        // Bypass any mixed-analysis work and explicitly require fresh inference.
+        report.phase=9;
+        const project=state.project,first=state.music,reference=state.compiled;
+        await delay(2000);
+        check(ready()&&project===state.project&&first===state.music&&reference===state.compiled);
+        await app.restoreSnapshot(baseline,{recordHistory:false});
+        const warm=report.warm={};
+        await change(warm,true);
+        report.sameOutput=warm.fseqSHA256===report.fseqSHA256&&warm.sourceSHA256===report.sourceSHA256;
+        check(report.sameOutput);
+        report.phase=10;
+      }
       report.passed=true;
     }catch(e){report.cancelled=e.name==='AbortError';}
+    if(root.onNativeEvent===listener)root.onNativeEvent=original;
     report.totalMs=elapsed(start);
     if(!android.scnetBenchmarkReport(JSON.stringify(report)))app.toast('Could not write the test result.',true);
   }

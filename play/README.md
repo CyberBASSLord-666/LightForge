@@ -12,6 +12,7 @@ Run from a clean checkout with the SDK, JDK and NDK described below. The default
 | `--native-cues` | Quick Mix and C++20 stereo attacks | Default |
 | `--unified` | Native Quick Mix plus compact SCNet and its MIT notice | Packaging qualification |
 | `--qa` | Same unified inputs in a separate ARM64 test app | Device checks |
+| `python3 tools/build_scnet_qa.py` | [C++20 SCNet QA](SCNET-QA.md) with separate app ID | Experimental source accents and full-track profiling |
 | `--full-development` | Legacy model packs including restricted graphs | Development only |
 
 The unified variant preserves the private AnalysisService and MovieRenderService. The Quick Mix flag still prevents legacy jobs, voice controls and Advanced selection. SCNet lives outside the Quick cache inventory. Its install-time presence does not qualify playback, separation, cancellation or the Android memory budget. [SCNet pins](scnet.json) bind the conversion, grant, size and notice. Recheck the [rights review](../store/RIGHTS.md) before distribution.

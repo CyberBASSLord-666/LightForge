@@ -123,11 +123,25 @@ async function main() {
       const actual=await page.evaluate(()=>LightForgeApp.state.music.nativeCues);
       assert.deepEqual(actual,nativeInput);
       if(advanced){
+        const frames=()=>page.evaluate(async()=>{
+          const hash=await crypto.subtle.digest('SHA-256',ShowEngine.fseq(LightForgeApp.state.show));
+          return Array.from(new Uint8Array(hash));
+        });
+        const baseline=await frames();
         await page.locator('#scnetEnhance').click();
         await page.waitForFunction(()=>LightForgeApp.state.music.scnet && LightForgeApp.currentShowMatches(),null,{timeout:15000});
         const refined=await page.evaluate(()=>LightForgeApp.state.show.choreography.lighting.sourceAccents);
         assert.ok(refined.groups>0);
         console.log('Verified source routing',refined);
+        const enhanced=await frames();
+        assert.notDeepEqual(enhanced,baseline);
+        await page.evaluate(()=>{ Android.startScnet=()=>{throw Error('Unexpected extra inference');}; });
+        await page.locator('#scnetCompare').click();
+        await page.waitForFunction(()=>!LightForgeApp.state.settings.sourceAccents && LightForgeApp.currentShowMatches());
+        assert.deepEqual(await frames(),baseline);
+        await page.locator('#scnetCompare').click();
+        await page.waitForFunction(()=>LightForgeApp.state.settings.sourceAccents && LightForgeApp.currentShowMatches());
+        assert.deepEqual(await frames(),enhanced);
         await page.locator('#scnetEnhance').click();
         await page.waitForFunction(()=>!LightForgeApp.state.music.scnet && LightForgeApp.currentShowMatches());
         assert.deepEqual(await page.evaluate(()=>LightForgeApp.state.music.nativeCues),nativeInput);

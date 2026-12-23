@@ -28,6 +28,24 @@ final class ScnetQaFiles {
         return file;
     }
 
+    // Android may allow a shell-created marker to be deleted but deny an
+    // app access to its bytes. Create the empty slot as the actual app UID.
+    // A test runner can write those bytes in place without changing ownership.
+    static void prepare(Context app) {
+        try {
+            File tag = file(app, "benchmark.prepare");
+            if (!Files.isRegularFile(tag.toPath(), LinkOption.NOFOLLOW_LINKS) || !tag.delete()) return;
+            file(app, "fixture.wav").createNewFile(); // never truncate an existing input
+        } catch (IOException | RuntimeException ignored) { /* runner checks the slot */ }
+    }
+
+    static boolean repeat(Context app) {
+        try {
+            File tag = file(app, "benchmark.repeat");
+            return Files.isRegularFile(tag.toPath(), LinkOption.NOFOLLOW_LINKS) && tag.delete();
+        } catch (IOException | RuntimeException unavailable) { return false; }
+    }
+
     static boolean requested(Context app) {
         try {
             File tag = file(app, "benchmark.request");

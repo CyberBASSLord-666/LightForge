@@ -778,11 +778,15 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public synchronized boolean scnetBenchmarkRequested(){
             if(!active()||reportPending)return false;
+            ScnetQaFiles.prepare(MainActivity.this);
             reportPending=ScnetQaFiles.requested(MainActivity.this);
             if(reportPending)runOnUiThread(()->{
                 if(active()&&reportPending)getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             });
             return reportPending;
+        }
+        @JavascriptInterface public synchronized boolean scnetBenchmarkRepeat(){
+            return active()&&reportPending&&ScnetQaFiles.repeat(MainActivity.this);
         }
         @JavascriptInterface public synchronized boolean scnetBenchmarkReport(String json){
             if(!active()||!reportPending||!ScnetQaFiles.report(MainActivity.this,json))return false;
@@ -791,7 +795,7 @@ public final class MainActivity extends Activity {
             return true;
         }
         @JavascriptInterface public boolean importScnetFixture(){
-            if(!active()||!foreground||!claimImport())return false;
+            if(!active()||!reportPending||!foreground||!claimImport())return false;
             try {
                 worker.execute(()->{
                     try(InputStream in=ScnetQaFiles.fixture(MainActivity.this)){
