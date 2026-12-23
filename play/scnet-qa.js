@@ -3,7 +3,8 @@
 (function(root){
   'use strict';
   const MODEL='98228931494151762a1c4ab1ec7899a894b1f81fd4a509921a9d2f9bacc50845';
-  const PROVIDER='scnet-982289314941-ort1251-w485100-s363825-v1';
+  const LEGACY='scnet-982289314941-ort1251-w485100-s363825-v1';
+  const PROVIDER=LEGACY+'-treble-v2';
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const elapsed=start=>Math.round(performance.now()-start);
   function check(ok){if(!ok)throw Error('Advanced analysis did not pass verification.');}
@@ -23,7 +24,7 @@
     check(planner.nativeEvents(nativeCues,music.duration));
     return {...music,nativeCues,scnet:{provider:PROVIDER,modelSHA256:MODEL,
       sourceSHA256:result.sourceSHA256,windows:result.windows,stereoProvider:stereo?.provider||null,
-      separateMix:join?null:stereo,elapsedMs:result.elapsedMs}};
+      separateMix:join?null:stereo,elapsedMs:result.elapsedMs,cached:result.cached===true}};
   }
 
   function quick(music){
@@ -45,9 +46,28 @@
       if(changed)changedFrames++;
     }
     const accents=after.choreography?.lighting?.sourceAccents;
+    const outputs=root.VehicleProfile?.outputs||(typeof require==='function'?
+      require('../web/engine/vehicle-profile.js').outputs:[]);
+    let maxErrorMs=0,edgeErrors=0,minHoldMs=Infinity;
+    const starts=new Set();
+    for(const cue of after.lightEvents||[]){
+      if(!cue.sourceAccent)continue;
+      const channels=outputs.find(o=>o.id===cue.id)?.channels;
+      const target=cue.sourceEventTime*1000+after.settings.offsetMs;
+      maxErrorMs=Math.max(maxErrorMs,Math.abs(cue.a*after.stepMs-target));
+      minHoldMs=Math.min(minHoldMs,(cue.b-cue.a)*after.stepMs);
+      starts.add(cue.a);
+      if(!channels?.length||channels.some(ch=>{
+        const v=f=>after.frames[f*200+ch-1];
+        return cue.a<1||v(cue.a-1)!==0||v(cue.a)!==255;
+      }))edgeErrors++;
+    }
     return {changedFrames,changedBytes,outsideExterior,frameCount:after.frameCount,stepMs:after.stepMs,
       beforeTransitions:before.stats.lightTransitions,afterTransitions:after.stats.lightTransitions,
       groups:accents?.groups||0,retimed:accents?.retimed||0,roles:accents?.roles||{},
+      connected:accents?.connected||0,drumReplies:accents?.drumReplies||0,shapedHolds:accents?.shapedHolds||0,
+      sourceEdges:starts.size,edgeErrors,maxErrorMs:Math.round(maxErrorMs*1000)/1000,
+      minHoldMs:Number.isFinite(minHoldMs)?minHoldMs:null,
       darkEnd:after.frames.subarray(-200).every(v=>v===0)};
   }
 
@@ -74,7 +94,7 @@
   const ready=()=>!!state.project&&!state.busy&&!state.loadingProject&&!state.composing&&
     app.currentShowMatches()&&state.music?.engine?.quality==='quick';
   function update(){
-    const advanced=state.music?.scnet?.provider===PROVIDER;
+    const advanced=[LEGACY,PROVIDER].includes(state.music?.scnet?.provider);
     card.hidden=!ready();
     button.disabled=running;
     compare.hidden=!advanced;
@@ -86,7 +106,7 @@
     if(button.textContent!==title)button.textContent=title;
     const accents=state.show?.choreography?.lighting?.sourceAccents;
     const text=advanced&&!active?'Quick Mix preview · SCNet details saved on this device.':advanced?'SCNet · '+(accents?.groups||0)+' refined accents · '+
-      (state.music.scnet.elapsedMs/1000).toFixed(1)+' s on device. Original audio retained.':
+      (state.music.scnet.cached?'reused verified events':(state.music.scnet.elapsedMs/1000).toFixed(1)+' s on device')+'. Original audio retained.':
       'Experimental · Separate drums, bass, vocals and other sounds to refine exterior accents. Runs offline.';
     if(note.textContent!==text)note.textContent=text;
   }
@@ -94,8 +114,9 @@
   cancel.onclick=stop;
   dialog.oncancel=e=>{e.preventDefault();stop();};
   const assertActive=signal=>{if(signal.aborted)throw new DOMException('Canceled','AbortError');};
-  async function analyze(project,signal,report){
-    const start=performance.now(),token=android.startScnet(project.id);
+  async function analyze(project,signal,report,fresh=false){
+    const total=1+Math.ceil(Math.max(0,Math.round(project.duration*44100)-485100)/363825);
+    const start=performance.now(),token=fresh?android.startScnetFresh(project.id):android.startScnet(project.id);
     check(token);
     const cancelNative=()=>android.cancelScnet(token);
     signal.addEventListener('abort',cancelNative,{once:true});
@@ -105,12 +126,16 @@
         const raw=android.pollScnet(token);
         if(raw){
           const result=JSON.parse(raw);
-          check(result.status==='complete');
+          check(result.status==='complete'&&(!fresh||(!result.cached&&result.computedWindows===result.windows)));
+          if(result.cached)check(result.computedWindows===0&&result.inferenceMs===0);
           Object.assign(report,{pollMs:elapsed(start),nativeMs:result.elapsedMs,
-            inferenceMs:result.inferenceMs,windows:result.windows,sourceSHA256:result.sourceSHA256,modelSHA256:result.modelSHA256});
+            inferenceMs:result.inferenceMs,cached:result.cached===true,computedWindows:result.computedWindows,
+            windows:result.windows,sourceSHA256:result.sourceSHA256,modelSHA256:result.modelSHA256});
           return result;
         }
-        status.textContent='Separating four sources · '+Math.floor(elapsed(start)/1000)+' s';
+        const done=android.scnetCompletedWindows?.(token)??0;
+        status.textContent='Separating four sources · '+Math.max(0,done)+' of '+total+
+          ' windows complete · '+Math.floor(elapsed(start)/1000)+' s';
         await delay(250);
       }
       throw Error('Analysis timed out.');
@@ -130,7 +155,7 @@
       cancel.disabled=false;status.textContent='Preparing the soundtrack…';dialog.showModal();
       document.getElementById('audio').pause();
       report.phase=4;
-      const result=previous?null:await analyze(project,signal,report);
+      const result=previous?null:await analyze(project,signal,report,benchmark);
       assertActive(signal);check(owns());
       report.phase=5;
       const music=previous?quick(snap.music):enrich(snap.music,result,project.sourceSHA256,root.LightPlanner);
@@ -154,7 +179,9 @@
       assertActive(signal);check(owns()&&next.show.validation.valid);
       if(!previous){
         Object.assign(report,differences(snap.show,next.show));
-        check(!report.outsideExterior&&report.afterTransitions<=report.beforeTransitions);
+        check(!report.outsideExterior&&report.afterTransitions<=report.beforeTransitions&&
+          !report.edgeErrors&&report.sourceEdges===report.groups&&
+          (!report.groups||report.minHoldMs>=100&&report.maxErrorMs<=report.stepMs/2));
       }
       if(benchmark){
         const t=performance.now(),bytes=root.ShowEngine.fseq(next.show);
@@ -166,7 +193,17 @@
         const copy=root.ShowEngine.fseq(replay.show);
         report.repeatMs=elapsed(again);
         report.deterministic=bytes.length===copy.length&&bytes.every((v,i)=>v===copy[i]);
-        check(report.deterministic);
+        check(report.deterministic&&report.darkEnd);
+        // Reopen the verified, per-project feature record via a separate job.
+        // This is never counted toward the fresh-job timing or repeat pass.
+        const reuse={};
+        const saved=await analyze(project,signal,reuse);
+        check(saved.cached&&saved.sourceSHA256===result.sourceSHA256&&saved.modelSHA256===MODEL&&
+          saved.windows===result.windows&&JSON.stringify(saved.cues)===JSON.stringify(result.cues));
+        report.cacheMs=reuse.nativeMs;
+        report.cachePollMs=reuse.pollMs;
+        report.cacheWindows=reuse.computedWindows;
+        report.cacheMatches=true;
       }
       assertActive(signal);check(owns());
       report.phase=7;cancel.disabled=true;

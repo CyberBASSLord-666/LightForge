@@ -941,6 +941,28 @@
         roles:{mix:0,drums:0,bass:0,vocals:0,other:0}};
       const edits=new Set((s.manualCues||[]).map(c=>c.outputId));
       const guides=(s.musicCues||[]).concat(s.vocalRegions||[]);
+      // A detector version is part of a saved arrangement. Preserve earlier
+      // arrangements and the unseparated stereo clock exactly.
+      const expressive=m.nativeProvider==='scnet-982289314941-ort1251-w485100-s363825-v1-treble-v2';
+      const following=new Map(),preceding=new Map(),lastHit=[];
+      if(expressive){
+        Object.assign(sourceAccents,{connected:0,drumReplies:0,shapedHolds:0});
+        // Link nearby attacks only within the same uninterrupted line.
+        // Tempo limits the distance, never the onset time.
+        for(const hit of sourceHits){
+          if(!hit.lane||hit.strength<.48||!ctx.active(hit.time))continue;
+          const previous=lastHit[hit.lane];
+          lastHit[hit.lane]=hit;
+          if(!previous)continue;
+          const gap=hit.time-previous.time;
+          const period=ctx.periodAt(Math.max(0,lower(m.beats,previous.time)-1));
+          if(gap<.075||gap>Math.min(.72,1.45*period)||!ctx.samePassage(previous.time,hit.time)||
+             ctx.phraseAt(previous.time)!==ctx.phraseAt(hit.time)||
+             guides.some(g=>g.start<hit.time&&g.end>previous.time))continue;
+          following.set(previous,gap);
+          preceding.set(hit,gap);
+        }
+      }
       const details=new Set(['detected high attack','detected bass attack','detected mid attack','offbeat detail']);
       const eligible=c=>details.has(c.kind)&&!edits.has(c.id)&&!c.role&&!c.manual&&!c.fade&&!c.release&&
         !c.semanticTargetAttack&&!c.semanticRhythmAttack&&(!c.semanticTier||['micro','secondary','primary'].includes(c.semanticTier));
@@ -987,7 +1009,10 @@
                lane===6&&(!mid&&!(bands.mid>=.75)||!vocalFocus||s.vocalOffsetMs)||
                lane===7&&!mid&&!high)continue;
           }
-          const rank=(lane?2:0)+hit.strength-.30*delta/.03;
+          // Close calls favor a supported vocal or bass line over an
+          // isolated competing attack. A loud foreground hit still wins.
+          const line=(lane===6&&mid||lane===5&&bass)&&(following.has(hit)||preceding.has(hit));
+          const rank=(lane?2:0)+hit.strength-.30*delta/.03+(line?.08:0);
           if(rank>score){score=rank;best=hit;}
         }
         if(!best)continue;
@@ -995,13 +1020,41 @@
         if(a<=0||t<nextTime)continue;
         // Crisp paired turns, sustained tail weight, longer signature
         // phrasing and a side answer. "Other" need not be a guitar or synth.
-        const left=Math.abs(best.pan)>=.38?best.pan<0:(ctx.phraseAt(t)+scene.variant)%2===0;
-        const ids=role==='drums'?['left-front-turn','right-front-turn']:
+        const phase=ctx.phraseAt(t)-(expressive?ctx.phraseAt(scene.start):0);
+        const left=Math.abs(best.pan)>=.38?best.pan<0:(phase+scene.variant)%2===0;
+        const gap=following.get(best),prior=preceding.get(best);
+        const connected=!!(gap||prior);
+        const reply=role==='drums'&&high&&!bass&&best.strength<=.65&&
+          Math.min(prior||Infinity,gap||Infinity)<=.28;
+        const ids=reply?['left-repeater','right-repeater']:role==='drums'?['left-front-turn','right-front-turn']:
           role==='bass'?(group.length===1?['brakes']:['left-tail','right-tail']):role==='vocals'?['left-signature','right-signature']:
           role==='other'?(left?AMBER_L:AMBER_R).slice(1):group.map(c=>c.id);
-        const hold=role==='vocals'?.22+.10*best.strength:role==='bass'?.16+.05*best.strength:
+        const originalHold=role==='vocals'?.22+.10*best.strength:role==='bass'?.16+.05*best.strength:
           role==='drums'?.11:.14;
-        const span=role==='mix'?Math.max(...group.map(c=>c.b-c.a)):Math.round(hold/step);
+        // Leave air between syllables. Give the final note of a line a
+        // little more weight. Placement still owns the 80 ms recovery.
+        const hold=!connected?originalHold:
+          role==='vocals'?(gap?clamp(gap-.09,.14,.42):.36):
+          role==='bass'?(gap?clamp(gap*.38,.12,.24):.21):originalHold;
+        let span=role==='mix'?Math.max(...group.map(c=>c.b-c.a)):Math.round(hold/step);
+        // An expressive release is expendable. Before losing the attack
+        // shorten the entire pair together to fit the next occupied slot.
+        if(connected&&(role==='bass'||role==='vocals')){
+          let room=Math.floor((Math.min(scene.end,end,scene.end+shift)+1e-8)/step)-a;
+          for(const id of ids){
+            const lane=lanes.get(id);
+            if(!lane)continue;
+            let i=lower(lane,a,'a');
+            while(i<lane.length&&group.includes(lane[i]))i++;
+            if(i<lane.length)room=Math.min(room,lane[i].a-a-recoveryFrames);
+          }
+          if(room*s.stepMs<100)continue;
+          span=Math.min(room,span);
+          const stop=(a+span)*step;
+          if(span>Math.round(originalHold/step)&&(ctx.activeEnd(t,stop-shift)<stop-shift||
+             ids.some(id=>reserved(id,a*step,stop))||
+             guides.some(g=>g.start<stop-shift&&g.end>t)))span=Math.round(originalHold/step);
+        }
         const stop=(a+span)*step,until=stop-shift;
         const from=Math.min(frame,a)*step,to=Math.max(stop,...group.map(c=>c.b*step));
         const available=id=>enabled(id)&&!edits.has(id)&&!reserved(id,a*step,stop);
@@ -1024,7 +1077,17 @@
             changed.kind='source '+role+' accent';
             changed.bilateralGroup=role==='other'||ids.length===1?null:'source-'+frame;
           }
-          return {cue:changed,slot:placement(changed)};
+          const slot=placement(changed);
+          if(expressive&&slot.ok){
+            // Bound each rolling second, including already scheduled attacks
+            // on both sides of the proposed replacement.
+            const {lane,index}=slot;
+            for(let k=Math.max(0,index-4);k<=index&&k+3<lane.length;k++){
+              const lo=k===index?a:lane[k].a,hi=k+4===index?a:lane[k+3].a;
+              if((hi-lo)*s.stepMs<1000)return {cue:changed,slot:{ok:false,reason:'density'}};
+            }
+          }
+          return {cue:changed,slot};
         };
         let staged=ids.map(stage);
         // A centered response can change sides when the preferred lamps are
@@ -1050,6 +1113,9 @@
         }
         for(const entry of staged)accept(entry.cue,entry.slot);
         sourceAccents.roles[role]++;sourceAccents.groups++;
+        if(connected)sourceAccents.connected++;
+        if(reply)sourceAccents.drumReplies++;
+        if(connected&&Math.round(originalHold/step)!==span)sourceAccents.shapedHolds++;
         sourceAccents.removedCues+=group.length-staged.length;
         if(frame!==a)sourceAccents.retimed++;
         nextTime=t+(scene.style==='cinematic'?.5:role==='vocals'?.4:.26);

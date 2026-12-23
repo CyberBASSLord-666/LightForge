@@ -168,3 +168,37 @@ if(process.env.LIGHTFORGE_REPLAY_PROJECT)test('device capture preserves the save
     }
   }
 });
+
+test('connected SCNet lines answer softly, breathe between notes and preserve the original render on opt-out',()=>{
+  const {PROVIDER,differences}=require('../play/scnet-qa.js');
+  const rows=[event(1.207,1,560),event(1.395,1),event(2.587,5),event(2.927,5),
+    event(3.207,1,850),event(3.207,6),event(3.71,6),event(4.207,7,890,800)];
+  for(const stepMs of [15,20])for(const offsetMs of [-51,0,69]){
+    const patch={nativeCues:cues(rows,PROVIDER)},opts={stepMs,offsetMs};
+    const base=render(patch,{...opts,sourceAccents:false}),show=render(patch,opts);
+    const report=differences(base,show);
+    assert.ok(compare(base,show)>0);
+    assert.equal(report.drumReplies,1);
+    assert.equal(report.edgeErrors,0);
+    assert.equal(report.groups,report.sourceEdges);
+    assert.ok(report.maxErrorMs<=stepMs/2&&report.minHoldMs>=100);
+    assert.ok(report.shapedHolds>=1&&report.connected>=2);
+    const byRole=role=>show.lightEvents.filter(c=>c.sourceAccent===role);
+    assert.deepEqual(byRole('drums').map(c=>c.id),['left-repeater','right-repeater']);
+    assert.equal(byRole('vocals').length,2);
+    for(const c of byRole('vocals'))assert.ok((c.b-c.a)*stepMs<=420+stepMs/2);
+    assert.deepEqual(payload(render(patch,opts)),payload(show));
+    assert.deepEqual(payload(render({nativeCues:cues(rows)}, {...opts,sourceAccents:false})),payload(base));
+  }
+});
+
+test('the quiet drum response cannot borrow evidence across a rest or replace a disabled pair',()=>{
+  const {PROVIDER}=require('../play/scnet-qa.js');
+  const nativeCues=cues([event(1.207,1,560),event(1.395,1)],PROVIDER);
+  const paused=render({nativeCues,activityRanges:[{start:0,end:1.35},{start:1.38,end:8}]});
+  assert.equal(paused.choreography.lighting.sourceAccents.drumReplies,0);
+  for(const opts of [{outputEnabled:{'left-repeater':false}},{manualCues:[
+    {id:'protect',outputId:'right-repeater',start:1,end:2,value:0}]}]){
+    assert.deepEqual(payload(render({nativeCues},opts)),payload(render({nativeCues},{...opts,sourceAccents:false})));
+  }
+});

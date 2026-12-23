@@ -5,14 +5,18 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
-#include <numbers>
+#include <exception>
+#include <thread>
 #include <stdexcept>
 #include <vector>
+
+#include "../scnet_fft.hpp"
+#include "../scnet_workspace.hpp"
 
 namespace lf {
 namespace {
 constexpr int window = 11 * rate, overlap = window / 4, step = window - overlap;
-constexpr int fft = 4096, hop = 1024, bins = fft / 2 + 1, steps = 476;
+constexpr int fft = detail::StereoTransform::size, hop = 1024, bins = fft / 2 + 1, steps = 476;
 constexpr int padded = (steps - 1) * hop, plane = bins * steps;
 constexpr double scale = 1.0 / 64.0; // 1 / sqrt(4096), for both transforms
 constexpr std::array<Lane, 4> order{Lane::drums, Lane::bass, Lane::other, Lane::vocals};
@@ -24,41 +28,12 @@ void poll(const Output& out) {
     if (out.cancelled()) throw std::runtime_error("SCNet cancelled");
 }
 
-// Shared fixed-size transform keeps Android and Linux on the same signal path.
-class Transform {
-    using Complex = std::complex<double>;
-    std::array<Complex, fft / 2> roots{};
-    std::array<int, fft> reversal{};
-public:
-    std::array<Complex, fft> row{};
-    Transform() {
-        for (int i = 0; i < fft / 2; ++i)
-            roots[i] = std::polar(1., -2. * std::numbers::pi * i / fft);
-        for (int i = 1; i < fft; ++i)
-            reversal[i] = (reversal[i / 2] >> 1) | ((i & 1) * (fft / 2));
-    }
-    void run(bool inverse) {
-        for (int i = 0; i < fft; ++i)
-            if (i < reversal[i]) std::swap(row[i], row[reversal[i]]);
-        for (int stride = 2; stride <= fft; stride *= 2) {
-            for (int pos = 0; pos < fft; pos += stride) {
-                for (int j = 0; j < stride / 2; ++j) {
-                    const auto w = roots[j * (fft / stride)];
-                    auto& a = row[pos + j];
-                    auto& b = row[pos + j + stride / 2];
-                    const auto t = b * (inverse ? std::conj(w) : w);
-                    b = a - t;
-                    a += t;
-                }
-            }
-        }
-    }
-};
-
 Ort::SessionOptions options() {
     Ort::SessionOptions o;
     o.SetIntraOpNumThreads(4).SetInterOpNumThreads(1);
     o.DisableCpuMemArena().DisableMemPattern();
+    o.AddConfigEntry("session.use_env_allocators", "1");
+    o.AddConfigEntry("session.force_spinning_stop", "1");
     o.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
     return o;
 }
@@ -72,71 +47,75 @@ void checkShape(const Ort::ConstTensorTypeAndShapeInfo& info, const std::array<i
 
 class Scnet final : public Provider {
     Ort::Env env{ORT_LOGGING_LEVEL_ERROR, "lf-scnet"};
+    // C++ destroys members in reverse order. All session-owned tensors and
+    // the session must be gone before unbinding the CPU workspace.
+    detail::Workspace memory{env};
     Ort::Session session;
     Ort::RunOptions defaultRun{nullptr};
     Ort::RunOptions& run;
     WindowProgress progress;
     int windows = 0;
-    Transform transform;
+    detail::StereoTransform transform;
     std::vector<Stereo> pending;
     std::array<std::vector<Stereo>, 4> tail;
     std::vector<float> spectrum = std::vector<float>(4 * plane);
     std::vector<Stereo> pcm = std::vector<Stereo>(window);
-    std::vector<double> sum = std::vector<double>(window);
+    std::vector<std::complex<double>> sum = std::vector<std::complex<double>>(window);
     std::uint64_t first = 0;
     bool finished = false;
 
     // The public graph consumes rectangular, centered, orthonormal STFTs,
     // with waveform padding *before* the centered reflect operation.
+    // Pack both real channels into one complex FFT.
     void encode(double mean, double deviation, const Output& out) {
         const int valid = static_cast<int>(pending.size());
-        for (int c = 0; c < 2; ++c) {
-            for (int t = 0; t < steps; ++t) {
-                if ((t & 31) == 0) poll(out);
-                for (int j = 0; j < fft; ++j) {
-                    int pos = t * hop - fft / 2 + j;
-                    if (pos < 0) pos = -pos;
-                    if (pos >= padded) pos = 2 * padded - 2 - pos;
-                    if (pos < window && pos >= valid && valid > window / 2)
-                        pos = 2 * valid - 2 - pos;
-                    transform.row[j] = pos < valid
-                        ? static_cast<float>((pending[pos][c] - mean) / deviation) : 0.f;
-                }
-                transform.run(false);
-                for (int f = 0; f < bins; ++f) {
-                    const int i = 2 * c * plane + f * steps + t;
-                    spectrum[i] = static_cast<float>(transform.row[f].real() * scale);
-                    spectrum[i + plane] = static_cast<float>(transform.row[f].imag() * scale);
-                }
+        for (int t = 0; t < steps; ++t) {
+            if ((t & 31) == 0) poll(out);
+            for (int j = 0; j < fft; ++j) {
+                int pos = t * hop - fft / 2 + j;
+                if (pos < 0) pos = -pos;
+                if (pos >= padded) pos = 2 * padded - 2 - pos;
+                if (pos < window && pos >= valid && valid > window / 2)
+                    pos = 2 * valid - 2 - pos;
+                if (pos >= valid) transform.row[j] = 0.;
+                else transform.row[j] = {static_cast<float>((pending[pos][0] - mean) / deviation),
+                                         static_cast<float>((pending[pos][1] - mean) / deviation)};
+            }
+            transform.run(false);
+            for (int f = 0; f < bins; ++f) {
+                const int i = f * steps + t;
+                const auto pair = transform.bin(f);
+                for (int q = 0; q < 4; ++q)
+                    spectrum[i + q * plane] = static_cast<float>(pair[q] * scale);
             }
         }
     }
 
     void decode(const float* spec, double deviation, const Output& out) {
         const int valid = static_cast<int>(pending.size());
-        for (int c = 0; c < 2; ++c) {
-            std::fill_n(sum.begin(), valid, 0.);
-            for (int t = 0; t < steps; ++t) {
-                if ((t & 31) == 0) poll(out);
-                for (int f = 0; f < bins; ++f) {
-                    const int i = 2 * c * plane + f * steps + t;
-                    if (!std::isfinite(spec[i]) || !std::isfinite(spec[i + plane]))
-                        throw std::runtime_error("Invalid SCNet output");
-                    transform.row[f] = {spec[i], spec[i + plane]};
-                    if (f && f != fft / 2) transform.row[fft - f] = std::conj(transform.row[f]);
-                }
-                transform.run(true);
-                const int start = t * hop - fft / 2;
-                for (int j = std::max(0, -start); j < std::min(fft, valid - start); ++j)
-                    sum[start + j] += transform.row[j].real();
+        std::fill_n(sum.begin(), valid, std::complex<double>{});
+        for (int t = 0; t < steps; ++t) {
+            if ((t & 31) == 0) poll(out);
+            for (int f = 0; f < bins; ++f) {
+                const int i = f * steps + t;
+                const double lr = spec[i], li = spec[i + plane];
+                const double rr = spec[i + 2 * plane], ri = spec[i + 3 * plane];
+                if (!std::isfinite(lr) || !std::isfinite(li) || !std::isfinite(rr) || !std::isfinite(ri))
+                    throw std::runtime_error("Invalid SCNet output");
+                transform.put(f, lr, li, rr, ri);
             }
-            for (int i = 0; i < valid; ++i) {
-                // Number of rectangular windows covering this PCM sample.
-                const int q = (i + fft / 2) / hop;
-                const int count = std::min(q + 1, steps) - std::max(0, q - fft / hop + 1);
-                pcm[i][c] = static_cast<float>(sum[i] * (scale * deviation) / count);
-                if (!std::isfinite(pcm[i][c])) throw std::runtime_error("Invalid SCNet PCM");
-            }
+            transform.run(true);
+            const int start = t * hop - fft / 2;
+            for (int j = std::max(0, -start); j < std::min(fft, valid - start); ++j)
+                sum[start + j] += transform.row[j];
+        }
+        for (int i = 0; i < valid; ++i) {
+            const int q = (i + fft / 2) / hop;
+            const int count = std::min(q + 1, steps) - std::max(0, q - fft / hop + 1);
+            pcm[i] = {static_cast<float>(sum[i].real() * (scale * deviation) / count),
+                      static_cast<float>(sum[i].imag() * (scale * deviation) / count)};
+            if (!std::isfinite(pcm[i][0]) || !std::isfinite(pcm[i][1]))
+                throw std::runtime_error("Invalid SCNet PCM");
         }
     }
 
@@ -186,7 +165,21 @@ class Scnet final : public Provider {
         const char* inputNames[]{"mix_spec"};
         const char* outputNames[]{"stems_spec"};
         poll(out);
-        auto result = session.Run(run, inputNames, &in, 1, outputNames, 1);
+        // On Arm SME, ORT 1.25.1 caches convolution offsets on the calling
+        // thread under a hash of the input samples. A song can otherwise
+        // accumulate a new offset table per non-silent window. Bound the
+        // cache lifetime while retaining the session, its worker pool and
+        // the tensor workspace. Never call Java from the temporary thread.
+        std::vector<Ort::Value> result;
+        std::exception_ptr failure;
+        std::thread([&] {
+            try {
+                result = session.Run(run, inputNames, &in, 1, outputNames, 1);
+            } catch (...) {
+                failure = std::current_exception();
+            }
+        }).join();
+        if (failure) std::rethrow_exception(failure);
         poll(out);
         checkShape(result.at(0).GetTensorTypeAndShapeInfo().GetConst(), outputShape);
         const float* data = result.at(0).GetTensorData<float>();
@@ -221,7 +214,13 @@ public:
         : session(env, model.data(), model.size(), options()), run(opts), progress(std::move(notify)) {
         checkModel();
     }
-    const char* id() const override { return "scnet-982289314941-ort1251-w485100-s363825-v1"; }
+    const char* id() const override {
+#if defined(LF_SCNET_DRUM_TREBLE) && LF_SCNET_DRUM_TREBLE
+        return "scnet-982289314941-ort1251-w485100-s363825-v1-treble-v2";
+#else
+        return "scnet-982289314941-ort1251-w485100-s363825-v1";
+#endif
+    }
     unsigned lanes() const override {
         return mask(Lane::drums) | mask(Lane::bass) | mask(Lane::other) | mask(Lane::vocals);
     }

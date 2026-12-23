@@ -28,8 +28,8 @@ import org.json.JSONObject;
  * No partial state is persisted. An interrupted job requires a fresh explicit run.
  */
 public final class ScnetService extends Service {
-    static final String PACKAGE = "com.cyberbasslord.lightforge.scnetqa";
-    private static final String PROVIDER = "scnet-982289314941-ort1251-w485100-s363825-v1";
+    static final String PACKAGE = "com.cyberbasslord.lightforge.scnetlab";
+    private static final String PROVIDER = "scnet-982289314941-ort1251-w485100-s363825-v1-treble-v2";
     private static final String CHANNEL = "advanced-qa";
     private static final int NOTICE = 5813;
     private static final long MAX_MS = 60L * 60 * 1000;
@@ -47,15 +47,17 @@ public final class ScnetService extends Service {
         final long token;
         final ScnetInput input;
         final String expectedSHA256;
+        final boolean fresh;
         volatile boolean cancelled, inNative;
         volatile int windows;
         boolean started;
         String result;
 
-        Job(Object owner, ScnetInput input, String expectedSHA256) {
+        Job(Object owner, ScnetInput input, String expectedSHA256, boolean fresh) {
             this.owner = owner;
             this.input = input;
             this.expectedSHA256 = expectedSHA256;
+            this.fresh = fresh;
             token = ++sequence;
         }
 
@@ -65,10 +67,10 @@ public final class ScnetService extends Service {
         }
     }
 
-    static synchronized String start(Context app, Object owner, File projects, String projectId, String expectedSHA256) {
+    static synchronized String start(Context app, Object owner, File projects, String projectId, String expectedSHA256, boolean fresh) {
         if (!PACKAGE.equals(app.getPackageName()) || current != null || sequence == Long.MAX_VALUE) return "";
         try {
-            Job job = new Job(owner, new ScnetInput(projects, projectId), expectedSHA256);
+            Job job = new Job(owner, new ScnetInput(projects, projectId), expectedSHA256, fresh);
             current = job;
             if (app.startForegroundService(new Intent(app, ScnetService.class).putExtra("key", job.key)) == null)
                 throw new IllegalStateException("Advanced service unavailable");
@@ -93,6 +95,11 @@ public final class ScnetService extends Service {
             job.input.check();
             return job.cancelled ? ERROR : job.result;
         } catch (IOException | RuntimeException stale) { return ERROR; }
+    }
+
+    static synchronized int completedWindows(Object owner, String key) {
+        Job job = current;
+        return job != null && job.owner == owner && job.key.equals(key) ? job.windows : -1;
     }
 
     static synchronized void cancel(Object owner, String key) {
@@ -194,34 +201,78 @@ public final class ScnetService extends Service {
         String sha = AnalysisJobStore.hash(job.input.wav);
         if (job.expectedSHA256 != null && !sha.equals(job.expectedSHA256)) return ERROR;
         job.check();
-        byte[] graph;
-        try (InputStream in = getAssets().open("providers/scnet.int8.onnx")) {
-            graph = ScnetInput.verifiedModel(in);
+        long install = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
+        ScnetEventCache cache = new ScnetEventCache(job.input, sha, PROVIDER, install);
+        JSONObject cues = null;
+        if (!job.fresh) {
+            try {
+                String saved = cache.read();
+                if (saved != null) cues = validated(job.input, saved);
+            } catch (IOException | org.json.JSONException | RuntimeException damaged) {
+                AppDiagnostics.log(this, "WARN", "advanced", "Discarded unreadable SCNet events");
+            }
         }
         job.check();
-        NativeScnet.load();
-        String value;
-        long inference = SystemClock.elapsedRealtime();
-        job.inNative = true;
-        try {
+        boolean cached = cues != null;
+        long inferenceMs = 0;
+        if (!cached) {
+            byte[] graph;
+            try (InputStream in = getAssets().open("providers/scnet.int8.onnx")) {
+                graph = ScnetInput.verifiedModel(in);
+            }
             job.check();
-            value = NativeScnet.analyze(job.input.wav.getPath(), graph, job.token);
-        } finally {
-            job.inNative = false;
+            NativeScnet.load();
+            String value;
+            long inference = SystemClock.elapsedRealtime();
+            job.inNative = true;
+            try {
+                job.check();
+                value = NativeScnet.analyze(job.input.wav.getPath(), graph, job.token);
+            } finally {
+                job.inNative = false;
+            }
+            inferenceMs = SystemClock.elapsedRealtime() - inference;
+            job.check();
+            if (job.windows != job.input.windows || !sha.equals(AnalysisJobStore.hash(job.input.wav))) return ERROR;
+            cues = validated(job.input, value);
+            if (cues == null) return ERROR;
+            job.check();
+            try { cache.store(value); }
+            catch (IOException | RuntimeException storage) {
+                AppDiagnostics.log(this, "WARN", "advanced", "SCNet events could not be cached");
+            }
         }
-        long inferenceMs = SystemClock.elapsedRealtime() - inference;
         job.check();
-        if (value == null || value.length() > 512 * 1024 || job.windows != job.input.windows
-                || !sha.equals(AnalysisJobStore.hash(job.input.wav))) return ERROR;
-        job.check();
+        return new JSONObject().put("status", "complete").put("cues", cues).put("sourceSHA256", sha)
+            .put("windows", job.input.windows).put("computedWindows", job.windows).put("cached", cached)
+            .put("modelSHA256", ScnetInput.MODEL_SHA256)
+            .put("elapsedMs", SystemClock.elapsedRealtime() - start).put("inferenceMs", inferenceMs).toString();
+    }
+
+    private static JSONObject validated(ScnetInput input, String value) throws org.json.JSONException {
+        if (value == null || value.length() > 512 * 1024) return null;
         JSONObject cues = new JSONObject(value);
+        org.json.JSONArray rows = cues.getJSONArray("events");
         if (!PROVIDER.equals(cues.getString("provider")) || cues.getInt("lanes") != 226
                 || cues.getInt("version") != 1 || cues.getInt("rate") != 44100
-                || cues.getLong("frames") != job.input.frames || cues.getJSONArray("events").length() > 8192)
-            return ERROR;
-        return new JSONObject().put("status", "complete").put("cues", cues).put("sourceSHA256", sha)
-            .put("windows", job.windows).put("modelSHA256", ScnetInput.MODEL_SHA256)
-            .put("elapsedMs", SystemClock.elapsedRealtime() - start).put("inferenceMs", inferenceMs).toString();
+                || cues.getLong("frames") != input.frames || rows.length() > 8192) return null;
+        int frame = -1, lane = -1;
+        for (int i = 0; i < rows.length(); i++) {
+            org.json.JSONArray row = rows.getJSONArray(i);
+            if (row.length() != 4) return null;
+            for (int j = 0; j < 4; j++) {
+                Object v = row.get(j);
+                if (!(v instanceof Integer) && (!(v instanceof Long) || (Long) v < Integer.MIN_VALUE
+                        || (Long) v > Integer.MAX_VALUE)) return null;
+            }
+            int f = row.getInt(0), l = row.getInt(1), strength = row.getInt(2), pan = row.getInt(3);
+            if (f < 0 || f >= input.frames || f < frame || (frame == f && lane >= l)
+                    || (l != 1 && l != 5 && l != 6 && l != 7)
+                    || strength < 0 || strength > 1000 || pan < -1000 || pan > 1000) return null;
+            frame = f;
+            lane = l;
+        }
+        return cues;
     }
 
     private void finish(Job job, String result) {

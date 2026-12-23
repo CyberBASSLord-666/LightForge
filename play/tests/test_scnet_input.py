@@ -20,7 +20,7 @@ class ScnetInputTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'JDK required')
     def test_file_identity_window_limits_and_verified_model(self):
         with tempfile.TemporaryDirectory() as temporary:
-            subprocess.run(['javac', '--release', '8', '-d', temporary, SOURCE,
+            subprocess.run(['javac', '--release', '8', '-d', temporary, SOURCE, SOURCE.with_name('ScnetEventCache.java'),
                             ROOT / 'play/tests/native/ScnetInputTest.java'], check=True, timeout=45)
             graph = next((path for path in (ROOT / 'play/build').glob('staged-*/assets/providers/scnet.int8.onnx')
                           if path.is_file()), None)

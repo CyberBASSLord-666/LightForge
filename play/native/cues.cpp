@@ -93,8 +93,14 @@ public:
 
 class Timeline final : public Output {
     std::array<Detector, 8> lanes{};
-    // Only the original mix gets a second envelope. A quiet high-frequency
-    // attack can be hidden by a sustained lower note in the broad band.
+    // A quiet, bright attack can be hidden under a sustained lower note.
+    // In SCNet QA, apply the same independent envelope to the separated
+    // drum stream only. Do not label treble as a specific piece of the kit.
+#if defined(LF_SCNET_DRUM_TREBLE) && LF_SCNET_DRUM_TREBLE
+    const Lane trebleLane;
+#else
+    static constexpr Lane trebleLane = Lane::mix;
+#endif
     Detector treble;
     Stereo prior{}, older{};
 
@@ -104,13 +110,13 @@ class Timeline final : public Output {
             high[c] = .25f * (pair[c] - 2.f * prior[c] + older[c]);
         older = prior;
         prior = pair;
-        treble.add(high, unsigned(Lane::mix), spacing);
+        treble.add(high, unsigned(trebleLane), spacing);
     }
 
     void mergeTreble(std::vector<Event>& ordered, const std::vector<Event>& broadband) {
-        treble.flush(unsigned(Lane::mix), spacing);
-        // Keep all broadband decisions. Fill only unclaimed time, never
-        // reclassify an attack as a drum or raise its priority over a stem.
+        treble.flush(unsigned(trebleLane), spacing);
+        // Fill only unclaimed time in this lane. Keep all broadband hits
+        // in place and limit the strength of treble-only additions.
         auto next = broadband.begin();
         for (auto hit : treble.events) {
             if (hit.weight < 480) continue;
@@ -135,8 +141,11 @@ class Timeline final : public Output {
 public:
     Frame fed = 0;
     Timeline(Frame size, unsigned bits, const Cancel& stop)
-        : cancel(stop), total(size), declared(bits),
-          spacing(spacingFor(size, bits)) {}
+        :
+#if defined(LF_SCNET_DRUM_TREBLE) && LF_SCNET_DRUM_TREBLE
+          trebleLane((bits & mask(Lane::mix)) ? Lane::mix : Lane::drums),
+#endif
+          cancel(stop), total(size), declared(bits), spacing(spacingFor(size, bits)) {}
     bool cancelled() const override { return cancel && cancel(); }
     void write(Lane lane, Frame first, std::span<const Stereo> frames) override {
         const auto index = static_cast<unsigned>(lane);
@@ -146,7 +155,7 @@ public:
         for (auto frame : frames) {
             if (!(state.cursor % 4096) && cancelled()) throw std::runtime_error("Cancelled");
             state.add(frame, index, spacing);
-            if (lane == Lane::mix) addTreble(frame);
+            if (lane == trebleLane) addTreble(frame);
         }
     }
     std::string finish(const std::string& engine) {
@@ -157,7 +166,7 @@ public:
             auto& lane = lanes[i];
             check(lane.cursor == total);
             lane.flush(i, spacing);
-            if (i == unsigned(Lane::mix)) mergeTreble(ordered, lane.events);
+            if (i == unsigned(trebleLane)) mergeTreble(ordered, lane.events);
             ordered.insert(ordered.end(), lane.events.begin(), lane.events.end());
         }
         std::sort(ordered.begin(), ordered.end(), [](auto a, auto b) {

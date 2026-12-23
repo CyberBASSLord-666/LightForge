@@ -49,11 +49,39 @@ public final class ScnetInputTest {
             source.check();
         }
         ScnetInput before = new ScnetInput(root, "song");
+        ScnetEventCache cache = new ScnetEventCache(before, "track", "provider", 1);
+        if (cache.read() != null) throw new AssertionError("Unexpected cache hit");
+        String events = "{\"events\":[]}";
+        cache.store(events);
+        if (!events.equals(cache.read())) throw new AssertionError("Read failed");
+        for (ScnetEventCache stale : new ScnetEventCache[]{
+                new ScnetEventCache(before, "other", "provider", 1),
+                new ScnetEventCache(before, "track", "stale", 1),
+                new ScnetEventCache(before, "track", "provider", 2)})
+            if (stale.read() != null) throw new AssertionError("Stale features");
+        Path record = song.resolve(".scnet-events");
+        byte[] corrupt = Files.readAllBytes(record);
+        corrupt[corrupt.length-1] ^= 1;
+        Files.write(record, corrupt);
+        if (cache.read() != null) throw new AssertionError("Corrupt features");
+        Files.write(record, new byte[7]);
+        if (cache.read() != null) throw new AssertionError("Partial record");
+        Files.write(song.resolve(".scnet-events.writing"), new byte[5]);
+        cache.store(events);
+        reject(() -> cache.store(new String(new char[512 * 1024 + 1])));
+        if (!events.equals(cache.read())) throw new AssertionError("Lost committed features");
+        Files.delete(record);
+        Files.createSymbolicLink(record, wav);
+        reject(() -> cache.store(events));
+        if (cache.read() != null) throw new AssertionError("Linked cache");
+        Files.delete(record);
         FileTime modified = Files.getLastModifiedTime(wav);
         Files.move(wav, song.resolve("previous.wav"));
         resize(wav, before.frames);
         Files.setLastModifiedTime(wav, modified);
         reject(before::check);
+        reject(cache::read);
+        reject(() -> cache.store(events));
         ScnetInput now = new ScnetInput(root, "song");
         Files.delete(wav);
         reject(now::check);

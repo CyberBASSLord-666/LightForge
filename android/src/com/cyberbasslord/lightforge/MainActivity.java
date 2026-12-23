@@ -762,9 +762,18 @@ public final class MainActivity extends Activity {
                 && ownsCurrentCompletedRestoreBridge();
         }
         @JavascriptInterface public String startScnet(String projectId){
+            return requestScnet(projectId,false);
+        }
+        @JavascriptInterface public String startScnetFresh(String projectId){
+            return requestScnet(projectId,true);
+        }
+        @JavascriptInterface public int scnetCompletedWindows(String token){
+            return active()?ScnetService.completedWindows(owner,token):-1;
+        }
+        private String requestScnet(String projectId,boolean fresh){
             if(!active()||!foreground||importing||exporting)return "";
             String token=ScnetService.start(MainActivity.this,owner,projects,projectId,
-                fixtureId!=null&&fixtureId.equals(projectId)?fixtureSHA:null);
+                fixtureId!=null&&fixtureId.equals(projectId)?fixtureSHA:null,fresh);
             if(!active()){ScnetService.retire(owner);return "";}
             return token;
         }

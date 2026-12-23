@@ -10,9 +10,9 @@
     "onnxruntime_float16.h": "88b242845d25981633a0bbd1c148e273cf8bfb016ea3f57c4af41a06530f72b0"
   },
   "sha256": {
-    "arm64-v8a": "098edb96e6e7b16be575968abfdce9347a9a2aff92aea07951cfe9569590ea27",
-    "armeabi-v7a": "edfb4962a5cad2ea0ffaa3b9c5f4143ebcd26979f9fa9cc30be8c70f9cb1505c",
-    "x86": "b4578fb7300e3bd3e9504aec7eb832ca7efb9bf2ef4684ef98925e666ba484f2",
-    "x86_64": "94767530ee67cd9ad33fcd8870f935a45d6fccb462104ef0978e4138f72f9acb"
+    "arm64-v8a": "e504044f6b51b1aa45e3fac6129cf88d544ef9dab96bed5a8cab165d06d4c417",
+    "armeabi-v7a": "95e147f772dc83e4bdaab4d431c01c1e8f7ace9d40dbde06009e7a3e594792f6",
+    "x86": "e7b87da5b6cf7d56d13b3e79b0900ede2ec0de01e4ce71b7f999df4354dcb380",
+    "x86_64": "d6e32e160d791ae1912b2e51ed95259263e550dd58f83311ccb121ae89eec0c3"
   }
 }

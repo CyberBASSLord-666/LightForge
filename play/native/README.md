@@ -29,7 +29,17 @@ python3 -m unittest play/tests/test_scnet_native.py
 bash play/tests/run-scnet.sh
 ```
 
-The integration test loads the production NativeScnet class and a test double for its Android service. It compares the first 11 seconds of the demo byte for byte between the direct CPU provider and JNI. It exercises cancellation before entry, during processing and from the progress callback, overlapping owners, stale tokens, callback failure, malformed inputs, restart and an extra sample after a full silent window. It does not measure device memory, thermals, music recognition accuracy or the Android service lifecycle.
+The test checks the paired stereo transform against independent Fourier sums and verifies the inverse on stereo, opposite-polarity and one-sided inputs. It exercises the tensor allocator under fragmentation, slot exhaustion and page release. The JNI integration test loads the production NativeScnet class and a test double for its Android service. It compares the first 11 seconds of the demo byte for byte between the direct CPU provider and JNI. It exercises cancellation before entry, during processing and from the progress callback, overlapping owners, stale tokens, callback failure, malformed inputs, restart and an extra sample after a full silent window. It does not measure device memory, thermals, music recognition accuracy or the Android service lifecycle.
+
+### How SCNet uses memory
+
+Each 4,096-sample frame uses one complex FFT for both real channels. The provider reconstructs the model's original four planes from conjugate bins. Synthesis combines both channels in one inverse transform per stem. DC and Nyquist ignore imaginary residuals to prevent leakage between channels. The PCM clock, per-window normalization and overlap stay unchanged.
+
+On Arm SME devices, [ONNX Runtime 1.25.1's KleidiAI convolution](https://github.com/microsoft/onnxruntime/blob/v1.25.1/onnxruntime/core/mlas/lib/kleidiai/convolve_kleidiai.cpp#L489-L523) caches input offset tables in thread-local storage. Its key includes a hash of the input data. A different song window can retain another set of tables until thread exit. The provider runs each non-silent inference on a short-lived native thread and joins it before reading the outputs. The same session and internal worker pool serve the whole song. Java progress callbacks and cancellation polling stay on the calling thread. Recheck the need for this workaround when upgrading the runtime.
+
+The session opts into a [CPU tensor workspace](scnet_workspace.hpp) for large temporary allocations. On 64-bit builds it reserves 1,152 MiB of virtual address space, committing physical pages on demand. As the recurrent layers release memory the workspace discards unused pages before later convolutions request scratch buffers. Session teardown releases the mapping. A failed mapping, a 32-bit process or a request that does not fit falls back to aligned heap allocation. The workspace size is **not a process memory limit**. Other memory includes the model, inference kernels, PCM, Java and the editor. Only one SCNet owner may register the allocator at a time.
+
+The Android QA adapter and JNI test build with `-DLF_SCNET_DRUM_TREBLE=1`. That flag enables additional high-frequency attacks on the isolated drum lane and adds `-treble-v2` to the provider ID. Omit the flag to reproduce the original broadband detector controls. Keep it consistent for both `cues.cpp` and `evaluation/scnet.cpp`.
 
 ### SCNet job lifecycle
 

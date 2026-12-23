@@ -45,7 +45,9 @@ write('silent.wav', bytes(window * 4))
 write('tail.wav', bytes((window + 1) * 4))
 PY
 
-cpp=(g++ -std=c++20 -O3 -ffp-contract=off -Wall -Wextra -Werror -fPIC -isystem "$tmp/headers")
+cpp=(g++ -std=c++20 -O3 -pthread -DLF_SCNET_DRUM_TREBLE=1 -ffp-contract=off -Wall -Wextra -Werror -fPIC -isystem "$tmp/headers")
+"${cpp[@]}" play/tests/native/scnet_dsp_test.cpp -L"$tmp" '-Wl,-rpath,$ORIGIN' -lonnxruntime -o "$tmp/scnet-dsp-test"
+"$tmp/scnet-dsp-test"
 "${cpp[@]}" -c play/native/cues.cpp -o "$tmp/cues.o"
 "${cpp[@]}" -c play/native/evaluation/scnet.cpp -o "$tmp/scnet.o"
 link=("$tmp/cues.o" "$tmp/scnet.o" -L"$tmp" '-Wl,-rpath,$ORIGIN' -lonnxruntime)
@@ -139,6 +141,8 @@ from pathlib import Path
 cues = json.loads(Path('jni.json').read_text())
 if (cues['version'], cues['rate'], cues['frames'], cues['lanes']) != (1, 44100, 485100, 226):
     raise ValueError('Unexpected SCNet timeline')
+if cues['provider'] != 'scnet-982289314941-ort1251-w485100-s363825-v1-treble-v2':
+    raise ValueError('Unexpected SCNet provider')
 events = cues['events']
 if not events or any(e[1] not in (1, 5, 6, 7) or not 0 <= e[0] < cues['frames'] for e in events):
     raise ValueError('Unexpected SCNet events')
