@@ -1,11 +1,22 @@
 name: Verify offline Play candidate
 on:
   workflow_dispatch:
+    inputs:
+      historical_full:
+        description: Also verify legacy restricted weights in a separate development bundle
+        type: boolean
+        default: false
   pull_request:
     paths:
       - 'play/**'
       - 'store/**'
       - 'tools/*play*'
+      - 'tools/evaluate_events.py'
+      - 'tools/prepare_deux.py'
+      - 'tests/test_deux_config.py'
+      - 'web/index.html'
+      - 'web/licenses/**'
+      - 'android/native-runtime.json'
       - 'tests/quick-mix-browser.cjs'
       - 'tests/quick-only.test.cjs'
       - 'tests/quick-window.test.cjs'
@@ -39,6 +50,8 @@ jobs:
           node-version: '22'
       - name: Check pack and listing contracts
         run: |
+          python3 -m pip install PyYAML==6.0.3
+          python3 -m unittest tests.test_deux_config
           python3 -m unittest discover -s play/tests
           python3 -m unittest discover -s store/tests
           npm ci --ignore-scripts --no-audit --no-fund
@@ -68,14 +81,34 @@ jobs:
           "$RUNNER_TEMP/measure" web/demo/glass-castle.wav > "$LF_TEST_CUES_JSON"
           node tests/quick-mix-browser.cjs --native-cues
           cat build/play/native-cues/verified.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify unified install inventory and isolated arm64 QA payload
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          bash tools/build_play.sh --qa
+          export LF_TEST_CUES_JSON="$RUNNER_TEMP/cues.json"
+          node tests/quick-mix-browser.cjs --native-cues play/build/staged-unified/assets
+          node play/tests/cached-host.cjs > build/play/cached-host.json
+          cat build/play/unified/verified.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain source-bound receipts without binaries or keys
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: compact-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            build/play/*/verified.json
+            build/play/cached-host.json
       - name: Recover only the pinned model graphs
+        if: github.event_name == 'workflow_dispatch' && inputs.historical_full
         run: |
           curl -fsSL --max-time 600 --retry 2 https://github.com/CyberBASSLord-666/LightForge/releases/download/v2.4.6/LightForge-2.4.6.apk -o "$RUNNER_TEMP/old.apk"
           python3 tools/restore_play_models.py "$RUNNER_TEMP/old.apk"
           rm "$RUNNER_TEMP/old.apk"
-      - name: Validate release bundle without signing credentials
+      - name: Validate historical development bundle without signing credentials
+        if: github.event_name == 'workflow_dispatch' && inputs.historical_full
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          bash tools/build_play.sh
+          bash tools/build_play.sh --full-development
           cat build/play/verified.json >> "$GITHUB_STEP_SUMMARY"

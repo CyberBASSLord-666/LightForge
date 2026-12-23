@@ -100,12 +100,18 @@ Local builds still require the full publication checks.
 
 The 2.4.6 consumer uses [the reviewed replay policy](tools/inference_replay_policy.json)
 and `tools/replay_inference_proof.py`. It preserves the original 2.4.2 producer,
-request, registration, proof, verifier and QA protocol. Only release metadata
-and the explicitly pinned current verification workflow may differ from the
-original 27-file execution closure; the other 25 files, model/runtime inputs
-and freshly rebuilt Java class inventory must match exactly. A separate
-historical source view supplies the two original metadata files without
-overwriting the current checkout.
+request, registration, proof, verifier and QA protocol. Of the original 27 source files, 24 must match
+byte for byte. The policy tracks version metadata and the pinned verification
+workflow separately from the development-only Deux exporter revision.
+
+The exporter pins the complete upstream config before loading plain YAML.
+It restores the one reviewed window-size tuple after checking the model
+schema. Replay checks the exporter and model manifest against the reviewed
+digests, retrieves the original files from the producer commit into a
+temporary source view and allows only the converter digest to differ in the
+manifest. The original verifier checks every generated graph against its
+historical binding. Runtime inputs and freshly rebuilt Java classes must
+also match exactly. No original measurement or checkout file is rewritten.
 
 This is reuse of the original measured result, with a fresh current
 commit/tree/session admission. It does not allocate another timing campaign or

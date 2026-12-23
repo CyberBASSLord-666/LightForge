@@ -2,6 +2,24 @@
 
 This is an unsigned test build of `com.cyberbasslord.lightforge` for Android 8 and up. It targets API 36. The [Play version](version.json) sets code 20500 in the bundle, manifest and packaged web runtime. The root version files still identify the 2.4.6 GitHub release line. Existing release evidence applies only to the exact payload it measured. Do not publish a modified APK under the old version or reuse 20500 after it has been uploaded.
 
+## Current build choices
+
+Run from a clean checkout with the SDK, JDK and NDK described below. The default `bash tools/build_play.sh` builds Quick Mix with native stereo accents. Compiling the historical Full edition now requires an explicit `--full-development`. The on-device app never downloads a graph.
+
+| Option | Installed analysis inputs | Use |
+| --- | --- | --- |
+| `--quick-only` | Two Beat This! graphs | Small baseline |
+| `--native-cues` | Quick Mix and C++20 stereo attacks | Default |
+| `--unified` | Native Quick Mix plus compact SCNet and its MIT notice | Packaging qualification |
+| `--qa` | Same unified inputs in a separate ARM64 test app | Device checks |
+| `--full-development` | Legacy model packs including restricted graphs | Development only |
+
+The unified variant preserves the private AnalysisService and MovieRenderService. The Quick Mix flag still prevents legacy jobs, voice controls and Advanced selection. SCNet lives outside the Quick cache inventory. Its install-time presence does not qualify playback, separation, cancellation or the Android memory budget. [SCNet pins](scnet.json) bind the conversion, grant, size and notice. Recheck the [rights review](../store/RIGHTS.md) before distribution.
+
+`bash tools/build_play.sh --qa` verifies the unified bundle, then builds a disposable, locally signed `com.cyberbasslord.lightforge.qa` app. It checks the actual package and target SDK, signing, alignment, all installed assets, dex and ARM64 libraries against the bundle. A fresh test key is created per run. The test app cannot update the production package or share its project storage. Avoid storing anything irreplaceable in the test app. Use the corresponding `build/play/qa/verified.json` for badging, identity, model hashes and the APK digest. The old 1.6.0 badging record is archived with that version.
+
+Read [qualification](QUALIFICATION.md) for usage, scope, remaining device checks and the [independent evaluation protocol](EVALUATION.md) for recording splits and timing.
+
 ## Optional C++20 processing
 
 Run `bash tools/build_play.sh --native-cues` with the pinned NDK to add stereo attack detection and the provider interface. See the [Android build and migration guide](native/README.md) and the [host-only four-stem comparison](native/evaluation/README.md). This variant ships neither SCNet nor a paid SDK.
@@ -14,14 +32,14 @@ Only Beat This! Small and its mel frontend are packaged. A filtered manifest bin
 
 This build shares its package ID and version code with the full candidate. Choose one for a Play upload. Never upload both with the same version code. Before selecting this edition, review the [remaining distribution rights](../store/RIGHTS.md), [edition-specific listing](../store/en-US/full-description-quick-only.txt) and [service declarations](../store/DECLARATIONS.md). Test an interrupted upgrade from a full build, a fresh offline installation, restore and undo, ZIP export and video rendering on physical hardware.
 
-## Reproduce the full build
+## Reproduce the legacy Full development build
 
 On Linux use Java 17, Python 3.12, an Android SDK at `ANDROID_HOME` with platform 36 and build tools 35.0.0, curl, flock and ample scratch space. The Gradle wrapper pins Gradle 8.13. If the converted models are missing, recover them from the official APK before building. The recovery tool checks both the entire APK and the individual ONNX graphs.
 
 ```sh
 curl -fL --retry 2 https://github.com/CyberBASSLord-666/LightForge/releases/download/v2.4.6/LightForge-2.4.6.apk -o /tmp/LightForge-2.4.6.apk
 python3 tools/restore_play_models.py /tmp/LightForge-2.4.6.apk
-bash tools/build_play.sh
+bash tools/build_play.sh --full-development
 ```
 
 The output is `play/app/build/outputs/bundle/release/app-release.aab`. The build writes `build/play/verified.json` only after validation succeeds. To reuse a downloaded bundletool 1.18.2, set `BUNDLETOOL_JAR` to its absolute path. The build checks its SHA-256 either way.

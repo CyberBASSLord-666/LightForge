@@ -5,10 +5,14 @@ plugins { id 'com.android.application' }
 def candidate = new JsonSlurper().parse(rootProject.file('version.json'))
 def quickOnly = providers.gradleProperty('lightforgeQuickOnly').orElse('false').get().toBoolean()
 def cues = providers.gradleProperty('lightforgeNativeCues').orElse('false').get().toBoolean()
+def unified = providers.gradleProperty('lightforgeUnified').orElse('false').get().toBoolean()
+def qa = providers.gradleProperty('lightforgeQa').orElse('false').get().toBoolean()
+if (qa && !unified) throw new GradleException('QA requires the unified pipeline')
+if (unified && !cues) throw new GradleException('Unified builds require native cues')
 if (cues && !quickOnly) throw new GradleException('Native cues require Quick Mix')
-def staged = rootProject.file(cues ? 'build/staged-native-cues' : quickOnly ? 'build/staged-quick-only' : 'build/staged')
+def staged = rootProject.file(qa ? 'build/staged-qa' : unified ? 'build/staged-unified' : cues ? 'build/staged-native-cues' : quickOnly ? 'build/staged-quick-only' : 'build/staged')
 if (quickOnly) {
-    layout.buildDirectory.set(file(cues ? 'build/native-cues' : 'build/quick-only'))
+    layout.buildDirectory.set(file(qa ? 'build/qa' : unified ? 'build/unified' : cues ? 'build/native-cues' : 'build/quick-only'))
 }
 
 android {
@@ -16,6 +20,10 @@ android {
     compileSdk 36
     defaultConfig {
         applicationId 'com.cyberbasslord.lightforge'
+        if (qa) {
+            applicationIdSuffix '.qa'
+            ndk { abiFilters 'arm64-v8a' }
+        }
         minSdk 26
         targetSdk 36
         versionCode candidate.code

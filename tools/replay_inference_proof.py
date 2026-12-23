@@ -32,16 +32,24 @@ HELPER_SHA = 'dc0dbe2168831b1d741f0197bdeb6adf8c33a5158202bd22dc8925259817419b'
 OLD_POLICY_SHA = 'af4ac4c7706fde42abd99a92c583565206a1e07b2d80810a1e5db01bf7a60af1'
 REGISTRATION_SHA = '42049411c3014dca6072a0dc2e983cd2987b7dbac0fa0244b52e9d2872187131'
 METADATA_PATHS = frozenset({'version.json', '.github/workflows/verify-v2.yml'})
+# The development-only loader is a source change, never a metadata wildcard.
+# The frozen registration pins the old exporter. Pin the reviewed replacement
+# and its manifest independently, then compare both manifests before replay.
+EXPORTER = 'tools/prepare_deux.py'
+MODEL_MANIFEST = 'web/analysis/models/deux/manifest.json'
+REVIEWED_EXPORT = {
+    'converterSha256': 'b6f7b35a73482de6bdfcd20cf80e5594d951046882adbe52b5e33086c14821fd',
+    'manifestSha256': '06b460c1f56c2a470b4abce41768b87a8ad1c72d13e9eef026fae66a059fd435',
+}
 TARGET = {'name': '2.4.6', 'code': 20406}
 GRAPH_FILES = {'front.onnx', 'head-0.onnx', 'head-1.onnx'} | {
     'block-%02d-%s.onnx' % (index, axis) for index in range(12) for axis in ('time', 'frequency')}
 PREREQUISITE = 'research/inference-current/production-parallel-qualification.json'
 PREREQUISITE_SCHEMA = 'lightforge.replayed-inference-prerequisite.v1'
-SCOPE = ('Immutable 2.4.2 bounded-host timing replay for the byte-identical Deux '
-         'numerical source/model/runtime/class set in 2.4.6. Within the original '
-         '27-file closure, only release metadata and the reviewed verification '
-         'entrypoint differ. Not a new measurement, Android or whole-analysis '
-         'speedup, or a substitute for fresh app/Android/signing gates.')
+SCOPE = ('Replay of the 2.4.2 host measurement for the same Deux graphs, runtime '
+         'and Java classes in 2.4.6. Changes are limited to release metadata, the '
+         'verification entrypoint and the pinned YAML loader revision. All current '
+         'app, Android and signing gates still apply. No new timing was measured.')
 
 
 def require(condition, message):
@@ -94,8 +102,9 @@ def policy_and_closure(root):
     value = helper.strict_loads(read(root, POLICY))
     helper.keys(value, ('schema', 'baselineCampaignId', 'baselineSourceCommit',
                        'baselinePolicySha256', 'targetRelease', 'permittedMetadataChanges',
-                       'currentWorkflowSha256', 'scope'), 'cross-release replay policy')
-    require(value['schema'] == 'lightforge.inference-replay-policy.v1' and
+                       'currentWorkflowSha256', 'reviewedDeuxExport', 'scope'), 'cross-release replay policy')
+    require(value['schema'] == 'lightforge.inference-replay-policy.v2' and
+            value['reviewedDeuxExport'] == REVIEWED_EXPORT and
             value['baselineCampaignId'] == CAMPAIGN and value['baselineSourceCommit'] == BASE_COMMIT and
             value['baselinePolicySha256'] == OLD_POLICY_SHA and value['targetRelease'] == TARGET and
             value['permittedMetadataChanges'] == sorted(METADATA_PATHS) and value['scope'] == SCOPE,
@@ -116,14 +125,18 @@ def current_projection(root):
     """Metadata exceptions cannot authorize changed numerical or replay code."""
     helper, policy, closure = policy_and_closure(root)
     current = {name: sha(read(root, name)) for name in closure}
-    unchanged = {name: checksum for name, checksum in closure.items() if name not in METADATA_PATHS}
+    unchanged = {name: checksum for name, checksum in closure.items() if name not in METADATA_PATHS and name != EXPORTER}
     require(all(current[name] == checksum for name, checksum in unchanged.items()),
             'Current numerical/execution closure differs from the original proof')
+    require(current[EXPORTER] == REVIEWED_EXPORT['converterSha256'] and
+            sha(read(root, MODEL_MANIFEST)) == REVIEWED_EXPORT['manifestSha256'],
+            'Unreviewed Deux exporter or model manifest')
     require(helper.strict_loads(read(root, 'version.json')) == TARGET, 'Wrong target release identity')
     require(current['.github/workflows/verify-v2.yml'] == policy['currentWorkflowSha256'],
             'Verification workflow differs from the reviewed replay policy')
     return dict(scope=SCOPE, targetRelease=TARGET, baselineSourceCommit=BASE_COMMIT,
                 replayPolicySha256=sha(read(root, POLICY)), unchangedExecutionSources=unchanged,
+                exporterRevision=dict(path=EXPORTER, originalSha256=closure[EXPORTER], **REVIEWED_EXPORT),
                 declaredMetadataChanges={name: {'originalSha256': closure[name], 'currentSha256': current[name]}
                                          for name in sorted(METADATA_PATHS)})
 
@@ -155,21 +168,30 @@ def original_source(root, api, *, include_models=False):
     with tempfile.TemporaryDirectory(prefix='.lightforge-original-proof-', dir=root.parent) as temporary:
         original = Path(temporary)
         for name, checksum in closure.items():
-            if name in METADATA_PATHS:
+            if name in METADATA_PATHS or name == EXPORTER:
                 raw, _ = helper.remote_file(api, name, BASE_COMMIT)
             else:
                 raw = read(root, name)
-            require(sha(raw) == checksum, 'Original committed closure bytes differ: ' + name)
+            require(sha(raw) == checksum, 'Original committed source bytes differ: ' + name)
             target = original / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(raw)
         if include_models:
-            manifest_path = 'web/analysis/models/deux/manifest.json'
-            manifest_raw = read(root, manifest_path)
+            # Only the converterSHA256 field may change. Use the actual
+            # historical bytes for the historical verifier. It still hashes
+            # every graph installed by the new exporter against the proof.
+            manifest_raw, _ = helper.remote_file(api, MODEL_MANIFEST, BASE_COMMIT)
             manifest = helper.strict_loads(manifest_raw)
+            current_raw = read(root, MODEL_MANIFEST)
+            require(sha(current_raw) == REVIEWED_EXPORT['manifestSha256'] and
+                    manifest.get('converterSHA256') == closure[EXPORTER] and
+                    manifest_raw.count(closure[EXPORTER].encode()) == 1 and
+                    current_raw == manifest_raw.replace(closure[EXPORTER].encode(),
+                                                       REVIEWED_EXPORT['converterSha256'].encode()),
+                    'Deux manifests differ beyond the reviewed exporter revision')
             require(type(manifest.get('files')) is dict and set(manifest['files']) == GRAPH_FILES,
                     'Original graph file inventory differs')
-            target = original / manifest_path
+            target = original / MODEL_MANIFEST
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(manifest_raw)
             material = ['web/demo/glass-castle.wav'] + [

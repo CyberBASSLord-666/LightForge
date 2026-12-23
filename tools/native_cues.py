@@ -36,6 +36,7 @@ def build(destination):
         dest = destination / abi / LIBRARY
         dest.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run([binaries / (prefix + '26-clang++'), '-std=c++20', '-O3', '-Wall',
+                        '-ffunction-sections', '-fdata-sections', '-flto', '-Wl,--gc-sections,--icf=safe',
                         '-Wextra', '-Werror', '-fvisibility=hidden', '-ffp-contract=off',
                         '-ffile-prefix-map=' + str(ndk) + '=/ndk', '-fPIC', '-shared',
                         '-static-libstdc++', '-Wl,--exclude-libs,ALL', '-Wl,-z,max-page-size=16384',

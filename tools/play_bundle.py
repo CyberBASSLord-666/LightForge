@@ -13,6 +13,8 @@ import zipfile
 import apk_archive
 import bootstrap_native_runtime
 import native_cues
+import play_runtime
+import play_qualification
 import verify_analysis_assets
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +22,9 @@ PLAY = ROOT / 'play'
 STAGED = PLAY / 'build/staged'
 QUICK_STAGED = PLAY / 'build/staged-quick-only'
 CUE_STAGED = PLAY / 'build/staged-native-cues'
+UNIFIED_STAGED = PLAY / 'build/staged-unified'
+SCNET = 'providers/' + play_runtime.SCNET
+UNIFIED_ABIS = frozenset({'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'})
 QUICK_MODELS = frozenset({'analysis/models/beat-this-small.onnx', 'analysis/models/beat-this-mel.onnx'})
 MODEL_REGISTRY = 'analysis/models/model-manifest.json'
 ASSET_MANIFEST = 'analysis/ASSET_MANIFEST.json'
@@ -111,7 +116,20 @@ def checked_assets(quick_only=False):
     return files
 
 
-def generated_assets(files, quick_only, cues=False):
+def provider_files():
+    card = json.loads(play_runtime.CARD.read_text())
+    graph = play_runtime.scnet()
+    license_file = PLAY / 'SCNet-LICENSE.txt'
+    require(not graph.is_symlink() and bootstrap_native_runtime.matches(graph, card)
+            and card['conversion_revision'] in card['url'] and card['release_qualified'] is False,
+            'Missing or unverified Advanced graph')
+    require(hashlib.sha256(license_file.read_bytes()).hexdigest() == card['license_sha256'],
+            'SCNet license changed')
+    # Outside the Quick Mix analysis registry. Staging a graph cannot enable a mode.
+    return {SCNET: graph, 'licenses/SCNet-LICENSE.txt': license_file, 'providers/scnet.json': play_runtime.CARD}
+
+
+def generated_assets(files, quick_only, cues=False, unified=False):
     generated = {'version.js': web_version(quick_only, cues)}
     if quick_only:
         if cues:
@@ -121,6 +139,10 @@ def generated_assets(files, quick_only, cues=False):
             generated['index.html'] = index.replace(hook,
                 b'<details class="notice-file" data-notice="licenses/native-cues.txt">'
                 b'<summary>Android NDK and C++ runtime</summary></details>' + hook)
+        if unified:
+            generated['index.html'] = generated['index.html'].replace(hook,
+                b'<details class="notice-file" data-notice="licenses/SCNet-LICENSE.txt">'
+                b'<summary>SCNet by starrytong, ONNX conversion by audiojs</summary></details>' + hook)
         # The analyzer hashes this manifest for cache identity. Describe only
         # packaged analysis files, including the exact trimmed registry bytes.
         def encode(value):
@@ -154,7 +176,7 @@ def stage_quick_assets(files, destination):
             'Quick Mix source inventory changed during staging')
 
 
-def checked_manifest(quick_only=False):
+def checked_manifest(quick_only=False, unified=False):
     manifest = ET.parse(ROOT / 'android/AndroidManifest.xml')
     root = manifest.getroot()
     require(root.attrib.pop('package') == PACKAGE, 'Application ID changed')
@@ -166,21 +188,26 @@ def checked_manifest(quick_only=False):
     require(app is not None and all(m.get(NS+'name') != QUICK_META for m in app.findall('meta-data')),
             'Quick Mix mode must be selected by the Play build')
     if quick_only:
+        keep = {'.MovieRenderService'}
+        if unified:
+            keep.add('.AnalysisService')
         for service in app.findall('service'):
-            if service.get(NS+'name') in {'.AnalysisService', '.StudioLookaheadService'}:
+            if service.get(NS+'name') in {'.AnalysisService', '.StudioLookaheadService'} - keep:
                 app.remove(service)
-        require([s.get(NS+'name') for s in app.findall('service')] == ['.MovieRenderService'],
+        require(sorted(s.get(NS+'name') for s in app.findall('service')) == sorted(keep),
                 'Unexpected Quick Mix service declarations')
         ET.SubElement(app, 'meta-data', {NS+'name': QUICK_META, NS+'value': 'true'})
     ET.register_namespace('android', NS[1:-1])
     return manifest
 
 
-def stage(quick_only=False, cues=False):
+def stage(quick_only=False, cues=False, unified=False, qa=False):
+    require(not unified or quick_only and cues, 'Unified build requires native Quick Mix')
     files = checked_assets(quick_only)
     bootstrap_native_runtime.prepare(check=True)
     version()
-    targets = {'base': CUE_STAGED if cues else QUICK_STAGED if quick_only else STAGED}
+    require(not qa or unified, 'QA must match the unified candidate')
+    targets = {'base': PLAY / 'build/staged-qa' if qa else UNIFIED_STAGED if unified else CUE_STAGED if cues else QUICK_STAGED if quick_only else STAGED}
     if not quick_only:
         for pack in PACKS.values():
             targets[pack] = PLAY / pack / 'src/main'
@@ -199,9 +226,16 @@ def stage(quick_only=False, cues=False):
             stage_quick_assets(files, staged)
         else:
             apk_archive.stage_assets(ROOT / 'web', staged)
-        for name, data in generated_assets(files, quick_only, cues).items():
+        if unified:
+            for name, provider in provider_files().items():
+                (staged / name).parent.mkdir(parents=True, exist_ok=True)
+                apk_archive.copy_asset(provider, staged / name)
+        for name, data in generated_assets(files, quick_only, cues, unified).items():
             (staged / name).write_bytes(data)
-        checked_manifest(quick_only).write(base / 'AndroidManifest.xml', encoding='utf-8', xml_declaration=True)
+        manifest = checked_manifest(quick_only, unified)
+        if qa:
+            manifest.find('application').set(NS+'label', 'LightForge QA')
+        manifest.write(base / 'AndroidManifest.xml', encoding='utf-8', xml_declaration=True)
         runtime = bootstrap_native_runtime.DEST
         shutil.copyfile(runtime / 'classes.jar', base / 'classes.jar')
         bootstrap_native_runtime.prepare(check=True, stage=base / 'jni')
@@ -222,10 +256,10 @@ def stage(quick_only=False, cues=False):
             if target.exists():
                 shutil.rmtree(target)
             (temp / key).rename(target)
-    print('Staged offline candidate', version()['name'], 'Quick Mix only' if quick_only else 'full')
+    print('Staged offline candidate', version()['name'], 'Unified qualification' if unified else 'Quick Mix only' if quick_only else 'full')
 
 
-def check_bundle_manifest(dump, quick_only=False):
+def check_bundle_manifest(dump, quick_only=False, unified=False):
     base = ET.fromstring(dump('base'))
     v = version()
     require(base.get('package') == PACKAGE and base.get(NS + 'versionCode') == str(v['code'])
@@ -241,9 +275,18 @@ def check_bundle_manifest(dump, quick_only=False):
     for name in ('INTERNET', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS', 'MANAGE_EXTERNAL_STORAGE'):
         require('android.permission.' + name not in permissions, 'Unexpected permission ' + name)
     if quick_only:
-        services = [s.get(NS+'name') for s in base.findall('application/service')]
-        require(len(services) == 1 and services[0] in {'.MovieRenderService', PACKAGE + '.MovieRenderService'},
-                'Quick Mix must declare only MovieRenderService')
+        services = base.findall('application/service')
+        expected_services = checked_manifest(True, unified).findall('application/service')
+        def identity(service):
+            name = service.get(NS+'name', '')
+            # bundletool renders Android's two symbolic flags as a numeric bitmask.
+            flags = service.get(NS+'foregroundServiceType', '')
+            if flags in ('dataSync|mediaProcessing', 'mediaProcessing|dataSync'):
+                flags = '0x00002001'
+            return (name.removeprefix(PACKAGE), service.get(NS+'exported'),
+                    service.get(NS+'process'), service.get(NS+'stopWithTask'), flags)
+        require(sorted(map(identity, services)) == sorted(map(identity, expected_services)),
+                'Unexpected services or attributes for MovieRenderService / AnalysisService')
         return
     for pack in PACKS.values():
         manifest = ET.fromstring(dump(pack))
@@ -254,12 +297,15 @@ def check_bundle_manifest(dump, quick_only=False):
                 'Missing install-time AI pack ' + pack)
 
 
-def validate_payload(path, quick_only=False, cues=False):
+def validate_payload(path, quick_only=False, cues=False, unified=False):
+    require(not unified or quick_only and cues, 'Unified build requires native Quick Mix')
     source = checked_assets(quick_only)
     if cues:
         source['licenses/native-cues.txt'] = native_cues.notice()
+    if unified:
+        source.update(provider_files())
     expected = {module(k) + '/assets/' + k: p for k, p in source.items()}
-    generated = {'base/assets/' + name: data for name, data in generated_assets(source, quick_only, cues).items()}
+    generated = {'base/assets/' + name: data for name, data in generated_assets(source, quick_only, cues, unified).items()}
     native = json.loads((ROOT / 'android/native-runtime.json').read_text())
     libraries = {'base/lib/' + k[4:]: v for k, v in native['files'].items() if k.startswith('jni/')}
     if cues:
@@ -277,10 +323,17 @@ def validate_payload(path, quick_only=False, cues=False):
                     and not any(k.split('/', 1)[0] in PACKS.values() for k in names),
                     'Quick Mix must contain only the base module')
             require({k for k in names if k.lower().endswith('.onnx')}
-                    == {'base/assets/' + k for k in QUICK_MODELS}, 'Unexpected Quick Mix model set')
+                    == {'base/assets/' + k for k in (QUICK_MODELS | ({SCNET} if unified else set()))},
+                    'Unexpected Quick Mix model set')
         assets = {k for k in names if '/assets/' in k}
         require(assets == set(expected), 'Unexpected asset layout: ' + str(sorted(assets ^ set(expected))[:8]))
         require({k for k in names if k.endswith('.so')} == set(libraries), 'Unexpected native libraries')
+        if unified:
+            require({name.split('/')[2] for name in libraries} == UNIFIED_ABIS, 'Unexpected unified ABI set')
+        model_bytes = sum(i.file_size for i in files if i.filename.lower().endswith('.onnx'))
+        cue_bytes = sum(i.file_size for i in files if i.filename.endswith('/' + native_cues.LIBRARY))
+        if quick_only:
+            play_qualification.check_sizes(path.stat().st_size, model_bytes, cue_bytes)
         for item in files:
             k = item.filename
             owner = k.split('/', 1)[0]
@@ -307,21 +360,26 @@ def validate_payload(path, quick_only=False, cues=False):
     require(sizes['base'] < BASE_LIMIT and all(size < PACK_LIMIT for key, size in sizes.items() if key != 'base')
             and sum(sizes.values()) < 4_000_000_000, 'Local size budget exceeded')
     report = {'uncompressed_module_bytes': sizes, 'assets': len(expected), 'native_libraries': len(libraries)}
+    report.update(onnx_bytes=model_bytes, native_cue_bytes=cue_bytes,
+                  abis=sorted({k.split('/')[2] for k in libraries}))
     if quick_only:
-        report.update(quick_only=True, models=sorted(QUICK_MODELS))
+        report.update(quick_only=not unified, models=sorted(QUICK_MODELS | ({SCNET} if unified else set())))
+    if unified:
+        report.update(unified=True, available_modes=['quick'], advanced_qualified=False)
     if cues:
         report.update(native_cues=True, ndk=native_cues.NDK)
     return report
 
 
-def verify(path, jar, quick_only=False, cues=False):
+def verify(path, jar, quick_only=False, cues=False, unified=False):
     def run(*args):
         return subprocess.check_output(['java', '-Xmx2g', '-jar', str(jar), *args,
                                         '--bundle=' + str(path)], text=True)
     run('validate')
-    check_bundle_manifest(lambda m: run('dump','manifest','--module='+m), quick_only)
+    check_bundle_manifest(lambda m: run('dump','manifest','--module='+m), quick_only, unified)
     require('PAGE_ALIGNMENT_16K' in run('dump','config'), 'Missing 16 KB page alignment')
-    report = validate_payload(path, quick_only, cues)
+    report = validate_payload(path, quick_only, cues, unified)
+    report.update(play_qualification.identity(path, ROOT))
     with path.open('rb') as f:
         report.update(sha256=hashlib.file_digest(f, 'sha256').hexdigest(), version=version(),
                       bytes=path.stat().st_size, target_sdk=36, bundletool='passed')
@@ -334,12 +392,15 @@ if __name__ == '__main__':
     stage_args = sub.add_parser('stage')
     args = sub.add_parser('verify')
     for action in (stage_args, args):
-        action.add_argument('--native-cues', action='store_true', help='Quick Mix with the optional C++20 attack detector')
-        action.add_argument('--quick-only', action='store_true', help='Quick Mix only, without optional analysis models or AI packs')
+        modes = action.add_mutually_exclusive_group()
+        modes.add_argument('--unified', action='store_true', help='Unified developer build with Quick Mix active')
+        modes.add_argument('--native-cues', action='store_true', help='Quick Mix with the optional C++20 attack detector')
+        modes.add_argument('--quick-only', action='store_true', help='Quick Mix only, without optional analysis models or AI packs')
     args.add_argument('bundle', type=Path)
     args.add_argument('--bundletool', type=Path, required=True)
     opts = parser.parse_args()
+    flags = (opts.quick_only or opts.native_cues or opts.unified, opts.native_cues or opts.unified, opts.unified)
     if opts.action == 'stage':
-        stage(opts.quick_only or opts.native_cues, opts.native_cues)
+        stage(*flags)
     else:
-        verify(opts.bundle, opts.bundletool, opts.quick_only or opts.native_cues, opts.native_cues)
+        verify(opts.bundle, opts.bundletool, *flags)
