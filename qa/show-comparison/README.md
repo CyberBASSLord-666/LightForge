@@ -1,0 +1,50 @@
+# Comparing a show with a published reference
+
+Use a local pair of authorized FSEQ files and the exact same soundtrack. Keep both the creator's files and the music outside the repository. This offline check measures exterior command patterns. It cannot decide who made the better show.
+
+Install NumPy in a Python 3.11+ environment. Decode once to stereo PCM16 WAV at 44.1 kHz, preserving time zero. Import that version into LightForge, use an unedited 20 ms show and export it. Keep the original reference on its own clock. Run from this folder.
+
+```sh
+python3 -B -m unittest -v
+OPENBLAS_NUM_THREADS=1 python3 compare_fseq.py track.wav original.fseq quick.fseq enhanced.fseq selected.fseq
+```
+
+The JSON reports the inputs in command-line order. Check time zero and the source before comparing. The script rejects a duration discrepancy greater than one frame. Matching durations alone cannot establish identical edits or compensate for MP3 delay. The check accepts uncompressed, non-sparse FSEQ v2 with 48 or 200 channels, an interval of at least 15 ms and audio from 1 through 600 seconds.
+
+## How to read the measurements
+
+- Count 20 available exterior outputs on the North American Highland profile. Collapse linked beam channels and the four marker channels. Omit unfitted fog lights and exclude cabin, display, port and movement commands. Values from 128 up count as an on command. Fade durations and physical lamp latency are unknown.
+- Find up to 1.5 prominent positive log-spectral changes per second of audio, with at least 120 ms between peaks. The detector uses 1,024-sample Hann windows on a 10 ms clock, independently of LightForge. Neither a note label nor a private reference timing track enters the generator.
+- A group contains every exterior rising edge on one frame. Count each group and each peak at most once per tolerance. Coverage divides matches by peaks. Aligned group share divides by groups. Interpret these with groups per second, because additional flashes can raise coverage by chance. The baseline subtracts mean coverage at 31 uniformly spaced circular time offsets. It is a diagnostic, not a significance test.
+- Contrast is the 90th minus 10th percentile of the average number of active outputs in complete one-second blocks. Dark time covers all frames without an exterior on command. A dark frame may still include a display, a fading light or a moving panel.
+- Compare four-second excerpts using eight spectral bands on a 50 ms grid. Normalize each band across the track, subtract its excerpt mean and reject low-variation windows. Search every 500 ms for the best match starting at least eight seconds later. Greedily keep non-overlapping pairs at cosine similarity of at least 0.80. Compare lamp vectors for the same aligned excerpts and their strict left/right mirror. Score zero for missing responses. A static hold can score well, so inspect the actual playback. Treat fewer than three matched pairs as anecdotal.
+- An editor may choose lyrics, a sustained note, or a visual joke over the strongest transient. A coordinated multi-car show needs its own category. Never pool one vehicle from such a show into the standalone result.
+
+## Listening review
+
+Have someone else randomize the order of two renders on the same preview, audio clock, angle and brightness. Rate which one supports the melody, which builds the stronger arrival, and which would merit a second viewing before revealing either identity. Repeat with held-out songs and multiple listeners. Preserve ties and report how the tracks and creators were chosen. Never tune on the songs reserved for a listening test.
+
+## December 23 Galaxy Lab development comparison
+
+[Recorded measurements](reference-results.json) include the original repository and commit, FSEQ checksums and per-track values. No third-party audio, musical-event timelines or show files are distributed. The sets were selected for public availability, provenance and a close timing match. None has been certified as representative of expert creators.
+
+The host replay used the project editor in Chromium 151 with Quick Mix, a 44.1 kHz stereo PCM16 import, the native stereo clock and unedited default settings. The original authors' material was read only by the comparison tool. The host performed compact SCNet inference once per song and passed the same four separated streams to both detector versions. The final four-take selection consumed only LightForge’s own analysis. No timing corrections were fitted. The Android phone runs on private songs are a separate experiment.
+
+| Show | Reference frame | Published starts/s | Selected starts/s | Reference peak matches | Selected peak matches | Preserved source gestures |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Major Tom | 25 ms | 1.03 | 3.51 | 108 / 436 | 429 / 436 | 157 / 157 |
+| Candlelight Reflections | 20 ms | 1.08 | 3.61 | 21 / 184 | 131 / 184 | 2 / 2 |
+| Saya Anak Malaysia | 50 ms | 1.33 | 4.42 | 144 / 306 | 299 / 306 | 120 / 120 |
+| Yeah | 50 ms | 1.03 | 3.68 | 18 / 96 | 92 / 96 | 58 / 58 |
+| Elevator Music | 20 ms | 1.45 | 4.76 | 22 / 67 | 61 / 67 | 51 / 51 |
+| Auld Lang Syne In The City | 20 ms | 3.59 | 4.55 | 97 / 173 | 158 / 173 | 74 / 74 |
+
+The selected arrangements matched 1,170 of 1,262 prominent audio peaks within 50 ms. The originals matched 410. LightForge also produced 3,338 distinct exterior starts against 1,246 in the originals. Measured in the opposite direction, 35.1% of the selected starts and 32.9% of the originals matched a peak. Quick Mix alone reached 1,171 peaks. The coverage result says very little about the value of separation. Listen for changes in which fixtures carry each musical role, how long they hold and how the next phrase answers.
+
+The automated selector previously erased all 185 source gestures in the initial four-song reproduction. The updated selector preserved 462 of 462 across these six tracks. Every selected arrangement regenerated from its saved settings with identical FSEQ bytes. The separate fleet check used car one of five in The Arrival and retained all 25 source gestures.
+
+### Where the references are stronger
+
+On eight pairs of repeated passages in Saya Anak Malaysia, the published arrangement reached 0.800 spatial cosine similarity against 0.557 for the selected take. The spread of one-second lamp counts was 11.14 against 3.03. Candlelight Reflections also reused motifs more consistently, 0.679 against 0.160 on four pairs. Major Tom favored the selected take on that measure, 0.478 against 0.203 across twelve pairs. Compare how the melody reappears and which smaller accents the arranger deliberately leaves unlit. Repeating an always-on gesture can inflate cosine similarity.
+
+Thunderstruck, Happier Than Ever and Hemlocks were excluded for soundtrack length mismatch. A short partially programmed example was excluded for incomplete coverage. Two other single-car projects lacked a rendered FSEQ. Do not combine the five-car example with the standalone totals.
