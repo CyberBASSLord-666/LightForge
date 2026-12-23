@@ -14,6 +14,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 cp "$src"/{NativeDeux,NativeDeuxTransform,NativeExecutionPolicy,NativePassagePolicy,NativeInferenceProfile}.java "$tmp/"
 patch --batch --forward --fuzz=0 "$tmp/NativeDeux.java" < "$here/rows.patch"
 patch --batch --forward --fuzz=0 -d "$tmp" -p1 < "$here/split.patch"
+patch --batch --forward --fuzz=0 "$tmp/NativeDeux.java" < "$here/reuse.patch"
 printf 'package com.cyberbasslord.lightforge; final class Arm { static final String NAME = "tuned"; }\n' > "$tmp/Arm.java"
 mkdir "$tmp/classes"
 "$jdk/bin/javac" --release 8 -cp "$android:$ort" -d "$tmp/classes" \

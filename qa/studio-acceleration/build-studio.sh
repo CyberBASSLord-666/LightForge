@@ -41,6 +41,9 @@ for arm in base tuned; do
         check "$here/split.patch" ef3e830c93d48eefc8aeb02d7bc945dc9afad69d4875b5e8f5d2ba3c53cbba88
         patch --batch --forward --fuzz=0 -d "$tmp" -p1 < "$here/split.patch"
         check "$tmp/NativeDeux.java" e210b6f04029b4f7f7aa012a4f7e92b79dc17993d430083133d7517454fdbc89
+        check "$here/reuse.patch" 7606e8b48c0f3329b9f766a5fdb52e1addfaa69f328f46dadcc9d4824fa9e96e
+        patch --batch --forward --fuzz=0 "$tmp/NativeDeux.java" < "$here/reuse.patch"
+        check "$tmp/NativeDeux.java" 5e021e8a07a6039cda3c71fcd75d25f95cf21f3535b2f4643062d284a6e96c3f
         check "$tmp/NativeExecutionPolicy.java" cfa2b265e34bd3d7680a0d5e0f93782b9f5ede3f41f0dedaf0421d2381be8f33
         check "$tmp/NativeInferenceProfile.java" 2ab362d4554676b1281427d0fbea922061ebc980ff99af132f6d2e3eb45f1e4c
     fi
@@ -52,7 +55,7 @@ for arm in base tuned; do
     if [[ "$arm" == base ]]; then
         check "$tmp/$arm/NativeDeux.java" 083ab22120d79afed452448398450c113b1f4a21e69cdae592e20c0fcf1cfa7b
     else
-        check "$tmp/$arm/NativeDeux.java" 5c6b86a2be4196cc40922c31648b80ca7cee90d7ab93f29a745af919d08d55ce
+        check "$tmp/$arm/NativeDeux.java" 4f281f1ac4bd27ea6fe07f9ff477046109990fa8ce3982ebdaa59943b23c8ed6
     fi
     printf 'package com.cyberbasslord.lightforge; final class Arm { static final String NAME = "%s"; }\n' \
         "$arm" > "$tmp/$arm/Arm.java"

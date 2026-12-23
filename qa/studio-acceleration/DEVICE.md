@@ -16,7 +16,7 @@ adb push "$work/cli/." "$device/"
 adb shell "cd '$device' && sh studio.sh stage"
 ```
 
-Keep the directory name for cleanup. The builder checks the released Java sources, applies `rows.patch` and `split.patch` only to a temporary copy and checks both variants before and after adding the same experimental session options. The launchers use the original file-backed `NativeDeux.predict` path. Staging checks the APK, its own release manifest, 27 graph hashes, demo and both native libraries before the smoke test. On a verification error, stop and check the dependency or APK version. Never substitute a different model.
+Keep the directory name for cleanup. The builder checks the released Java sources, applies `rows.patch`, `split.patch` and `reuse.patch` only to a temporary copy and checks both variants before and after adding the same experimental session options. The launchers use the original file-backed `NativeDeux.predict` path. Staging checks the APK, its own release manifest, 27 graph hashes, demo and both native libraries before the smoke test. On a verification error, stop and check the dependency or APK version. Never substitute a different model.
 
 ## Compare
 
@@ -36,6 +36,19 @@ Only the `tuned` arm exposes six workers or different pool sizes for the two gra
 For each `tuned` worker run, `temporalMs` and `frequencyMs` measure the elapsed time for each family over all twelve layers. They include worker setup, tensor packing, inference, scatter and teardown. They exclude model initialization, front and reconstruction, and are already part of overall time. The CLI validates worker settings on every layer and cross-checks the session counts in the inference profile. The host scheduling test checks all nine combinations without using a model. It cannot substitute for the on-device PCM and timing checks.
 
 The CLI reports elapsed time, process CPU time, process peak RSS in KiB and intermediate memory samples. The timed region includes graph cache verification, buffers, transforms, sessions, inference and file commit. It excludes staging, process startup, loading native libraries and result inspection. Sequential execution has 335 model calls and the worker pipelines have 1,727. Each completed run creates a unique local profile. Overlapping worker durations cannot be summed as elapsed time. This is one 13-second separation passage. It excludes the rest of the song, beat tracking, note analysis, lighting and export.
+
+## Retain sessions across passages
+
+The optional CPU-only sequence uses the same pinned runtime as the other public CPU tests. Run each arm in a fresh process after staging, with time for the device to cool between commands. The staging directory must be the one created above.
+
+```bash
+adb shell "cd '$device' && sh studio.sh resident arena"
+adb shell "cd '$device' && sh studio.sh resident direct"
+```
+
+These commands force the six-worker schedule on the tuned build for demo slots 1, 3 and 1. They require an appropriate test device with at least six cores. Retaining sessions can consume several GiB and displace other apps. Watch actual memory pressure and device temperature. Stop the probe if the system becomes distressed. The arena arm uses ONNX Runtime's CPU arena and the direct arm turns it off. Neither uses QNN. Each session is keyed by graph name only inside a single process with one model, schedule and provider. Never reuse this key across model or runtime changes.
+
+Require three successful `studio-result` records and the final `studio-sequence` summary. All PCM digests must match the independent pinned controls. The first passage opens 27 sessions. Each later passage runs all graphs, checks all layer counts, opens no sessions and verifies 27 distinct cache hits. The reported high water mark is cumulative. The final elapsed time also includes digest checks, profile writes, and closing the retained sessions.
 
 ## Clean up
 

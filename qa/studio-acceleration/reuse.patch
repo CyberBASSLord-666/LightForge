@@ -1,0 +1,44 @@
+--- a/NativeDeux.java
++++ b/NativeDeux.java
+@@ -412,3 +412,4 @@
+             OrtEnvironment environment=OrtEnvironment.getEnvironment();
+-            try(OrtSession session=open(environment,"front",check,profile)) {
++            try(Studio.Lease lease=new Studio.Lease(open(environment,"front",check,profile))) {
++                OrtSession session=lease.session;
+                 run(session,spectrum,new long[]{1,2050,FRAMES,2},values,new long[]{1,FRAMES,BANDS,FEATURES},check,profile);
+@@ -425,3 +426,4 @@
+                 if(profile!=null)profile.noteSchedulerConfiguration("temporal",temporal.id());
+-                try(OrtSession session=openConfigured(environment,blockName(block)+"-time",check,profile,temporal)) {
++                try(Studio.Lease lease=new Studio.Lease(openConfigured(environment,blockName(block)+"-time",check,profile,temporal))) {
++                    OrtSession session=lease.session;
+                     long startedAt = System.nanoTime();
+@@ -440,3 +442,4 @@
+                 if(profile!=null)profile.noteSchedulerConfiguration("frequency",frequency.id());
+-                try(OrtSession session=openConfigured(environment,blockName(block)+"-frequency",check,profile,frequency)) {
++                try(Studio.Lease lease=new Studio.Lease(openConfigured(environment,blockName(block)+"-frequency",check,profile,frequency))) {
++                    OrtSession session=lease.session;
+                     if(frequency.temporalWorkers>1) {
+@@ -462,3 +465,4 @@
+                 for(int head=0;head<2;head++) {
+-                    try(OrtSession session=open(environment,"head-"+head,check,profile)) {
++                    try(Studio.Lease lease=new Studio.Lease(open(environment,"head-"+head,check,profile))) {
++                        OrtSession session=lease.session;
+                         if(headFrames==FRAMES) {
+@@ -864,3 +868,6 @@
+             NativeInferenceProfile profile,NativeExecutionPolicy.Config config) throws Exception {
+-        check.check();NativeInferenceProfile.Timing modelStarted=profile==null?null:NativeInferenceProfile.started();
++        check.check();
++        OrtSession previous=Studio.reuse(name);
++        if(previous!=null){activeGraph=name;firstGraphRun=false;return previous;}
++        NativeInferenceProfile.Timing modelStarted=profile==null?null:NativeInferenceProfile.started();
+         File model;
+@@ -875,3 +882,3 @@
+             options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
+-            options.setCPUArenaAllocator(true);options.setMemoryPatternOptimization(true);
++            options.setCPUArenaAllocator(!Studio.noArena);options.setMemoryPatternOptimization(true);
+             options.addConfigEntry("session.intra_op.allow_spinning","0");
+@@ -881,3 +888,3 @@
+             activeGraph=name;firstGraphRun=true;phase("session-create-complete; graph="+name);
+-            try{check.check();return session;}catch(Exception e){session.close();throw e;}
++            try{check.check();Studio.retain(name,session);return session;}catch(Exception e){session.close();throw e;}
+         }finally{if(profile!=null&&!recorded)profile.addSessionInit(name,NativeInferenceProfile.elapsed(sessionStarted));}

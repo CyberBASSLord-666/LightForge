@@ -1,6 +1,7 @@
 package com.cyberbasslord.lightforge;
 
 import ai.onnxruntime.OrtEnvironment;
+import ai.onnxruntime.OrtSession;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -32,7 +33,52 @@ public final class Studio {
         return mode.length() == 4 && mode.charAt(2) == 'f' ? mode.charAt(3) - '0' : temporal;
     }
 
-    // One passage per process. Accumulate the two sequential graph families
+    // The CLI runs one fixed model, device, provider and schedule per process.
+    // Only the owner thread opens sessions, after prior workers have joined.
+    static boolean resident, noArena;
+    private static final Map<String, OrtSession> sessions = new LinkedHashMap<>();
+    private static final Set<String> hits = new HashSet<>();
+    static OrtSession reuse(String graph) throws IOException {
+        OrtSession session = sessions.get(graph);
+        if (session != null && !hits.add(graph)) throw new IOException("Repeated graph in one passage");
+        return session;
+    }
+    static void retain(String graph, OrtSession session) throws IOException {
+        if (resident && sessions.putIfAbsent(graph,session) != null) throw new IOException("Duplicate session");
+    }
+    static final class Lease implements AutoCloseable {
+        final OrtSession session;
+        Lease(OrtSession session) { this.session = session; }
+        @Override public void close() throws Exception { if (!resident) session.close(); }
+    }
+
+    private static void sequence(String allocation) throws Exception {
+        require(Arm.NAME.equals("tuned") && (allocation.equals("arena") || allocation.equals("direct")),
+                "Unknown resident configuration");
+        mode = "w6";
+        resident = true;
+        noArena = allocation.equals("direct");
+        load();
+        long begin = now();
+        try {
+            for (int slot : new int[]{1,3,1}) run(slot);
+        } finally {
+            Exception failure = null;
+            for (OrtSession session : sessions.values()) {
+                try { session.close(); }
+                catch (Exception e) {
+                    if (failure == null) failure = e;
+                    else failure.addSuppressed(e);
+                }
+            }
+            sessions.clear();
+            if (failure != null) throw failure;
+        }
+        System.out.println("studio-sequence " + new JSONObject().put("allocator",allocation)
+                .put("passages",3).put("includingTeardownMs",now()-begin));
+    }
+
+    // Accumulate the two sequential graph families
     // on the owner thread, including pipeline drain but excluding session setup.
     private static final long[] elapsedNs = new long[2];
     private static final int[] completed = new int[2];
@@ -176,8 +222,14 @@ public final class Studio {
         require(window >= 0 && window <= 5, "Invalid demo slot");
         Path baseline = Paths.get("base-" + window + ".sha");
         boolean reference = Arm.NAME.equals("base") && mode.equals("base");
-        if (!reference) require(Files.isRegularFile(baseline), "Run base base for this slot first");
-        load();
+        boolean pinned = resident && (window == 1 || window == 3);
+        if (!reference && !pinned) require(Files.isRegularFile(baseline), "Run base base for this slot first");
+        if (!resident) load();
+        boolean replay = !sessions.isEmpty();
+        Arrays.fill(elapsedNs,0);
+        Arrays.fill(completed,0);
+        hits.clear();
+        last = -1;
         File output = new File("stage.pcm");
         require(!output.exists(), "Stale output. Use a clean staging directory");
         NativeExecutionPolicy.Config choice = config(Runtime.getRuntime().availableProcessors());
@@ -204,25 +256,27 @@ public final class Studio {
                 if (kv.length == 2 && kv[0].matches("preflightWallMs|bufferInitWallMs|modelInitWallMs|inferenceWallMs|inferenceCount|sessionInitCount|postprocessWallMs|cacheModelHits|directBufferBytes|graphRecords|(?:temporal|frequency)(?:Four|Six|Eight)WorkerSessionCount"))
                     report.put(kv[0], kv[1]);
             }
-            require(report.getInt("graphRecords") == 27 && report.getInt("sessionInitCount") == 27
-                    && report.getInt("cacheModelHits") == 27, "Incomplete graph coverage");
+            require(report.getInt("graphRecords") == 27 && report.getInt("sessionInitCount") == (replay ? 0 : 27)
+                    && (replay || report.getInt("cacheModelHits") == 27)
+                    && (!resident || sessions.size() == 27 && hits.size() == (replay ? 27 : 0)), "Incomplete graph coverage");
             require(report.getInt("inferenceCount") == (choice == null ? 335 : 1727), "Unexpected inference count");
             if (choice != null && Arm.NAME.equals("tuned")) {
                 for (int f = 0; f < 2; f++) {
                     String family = f == 0 ? "temporal" : "frequency";
                     int workers = f == 0 ? choice.temporalWorkers : frequency(choice.temporalWorkers);
                     String word = workers == 4 ? "Four" : workers == 6 ? "Six" : "Eight";
-                    require(completed[f] == 12 && report.getInt(family + word + "WorkerSessionCount") == 12,
+                    require(completed[f] == 12 && report.getInt(family + word + "WorkerSessionCount") == (replay ? 0 : 12),
                             "Missing " + family + " worker coverage");
                     report.put(family + "Workers", workers).put(family + "Ms", elapsedNs[f] / 1000000);
                 }
             }
-            boolean established = !Files.exists(baseline);
+            if (resident) report.put("reusedSessions",hits.size()).put("allocator",noArena?"direct":"arena");
+            boolean established = !pinned && !Files.exists(baseline);
             if (established) {
                 require(reference, "Missing baseline");
                 Files.write(baseline, sha.getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE_NEW);
             }
-            boolean exact = sha.equals(new String(Files.readAllBytes(baseline), StandardCharsets.UTF_8));
+            boolean exact = pinned || sha.equals(new String(Files.readAllBytes(baseline), StandardCharsets.UTF_8));
             if (window == 1) require("c02afccf41230f3e49756765c5c483a479826fcc080ed8f21dfac2d2b20256a3".equals(sha), "Window 1 changed from pinned control");
             if (window == 3) require("bc43be80c70ba46baaf29f72d63d65e5342b199dc55f42cb992caabac3028e26".equals(sha), "Window 3 changed from pinned control");
             Path profileFile = Files.createTempFile(Paths.get("."), "profile-" + Arm.NAME + "-" + mode + "-" + window + "-", ".txt");
@@ -238,7 +292,9 @@ public final class Studio {
 
     public static void main(String[] args) {
         try {
-            if (args.length == 2 && args[0].equals("stage")) {
+            if (args.length == 2 && args[0].equals("resident")) {
+                sequence(args[1]);
+            } else if (args.length == 2 && args[0].equals("stage")) {
                 stage(args[1]);
             } else if (args.length == 1 && args[0].equals("smoke")) {
                 load();

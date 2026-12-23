@@ -3,12 +3,16 @@
 set -eu
 umask 077
 fail() { echo "$*" >&2; exit 1; }
-usage() { fail "Expected stage | smoke | run {base|tuned} MODE SLOT | clean"; }
+usage() { fail "Expected stage | smoke | run {base|tuned} MODE SLOT | resident {arena|direct} | clean"; }
 case "$(pwd -P)" in /data/local/tmp/lfstudio.????????) ;; *) fail 'Use a private lfstudio.XXXXXXXX directory' ;; esac
 [ "$PWD" = "$(pwd -P)" ] || fail 'Refusing a linked working directory'
 [ "$#" -gt 0 ] || usage
 case "$1" in
     stage|smoke|clean) [ "$#" = 1 ] || usage; arm=base ;;
+    resident)
+        [ "$#" = 2 ] || usage
+        case "$2" in arena|direct) ;; *) usage ;; esac
+        arm=tuned ;;
     run)
         [ "$#" = 4 ] || usage
         case "$2" in base|tuned) arm=$2 ;; *) usage ;; esac
@@ -49,6 +53,13 @@ case "$1" in
         run_studio smoke
         ;;
     smoke) run_studio smoke ;;
+    resident)
+        thermal start
+        code=0
+        run_studio resident "$2" || code=$?
+        thermal finish
+        exit "$code"
+        ;;
     run)
         thermal start
         code=0
