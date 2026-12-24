@@ -770,6 +770,13 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public int scnetCompletedWindows(String token){
             return active()?ScnetService.completedWindows(owner,token):-1;
         }
+        // Benchmark-only snapshot. Never grants permission to start a service.
+        // The bridge checks again on the actual request, including after resume.
+        @JavascriptInterface public int scnetBenchmarkGate(){
+            if(!active()||!reportPending)return 3;
+            if(!foreground)return 1;
+            return importing||exporting?2:0;
+        }
         private String requestScnet(String projectId,boolean fresh){
             if(!active()||!foreground||importing||exporting)return "";
             String token=ScnetService.start(MainActivity.this,owner,projects,projectId,

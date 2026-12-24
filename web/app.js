@@ -812,7 +812,7 @@ async function generate(request){
  analysisFallback=previous.show&&previous.showMusic===previous.music&&previous.renderedSettingsKey===JSON.stringify(previous.settings)?{music:previous.music,settingsKey:previous.renderedSettingsKey}:null;
  try{
   await setAudition('mix',{internal:true,resume:false});if(job!==state.job)return;
-  let music=state.music,settings=clone(state.settings);
+  let music=state.music,settings=clone(state.settings),analyzed=false;
   if(freshQuick||!music||state.needAnalysis||(music.analysisVersion||1)<5||quick!==(music.engine?.quality==='quick')){
    if(quickOnly)settings=forAnalysis(settings);
    const project=state.project,signal=state.abort.signal;
@@ -825,6 +825,7 @@ async function generate(request){
    state.analysisExecutionMode='resume';
    // Fresh mix analysis has no prior source identity or onset lanes.
    delete settings.sourceAccents;
+   analyzed=true;
    music=await MusicAnalyzer.analyze(project.audioUrl,{...binding,sensitivity:settings.sensitivity,bpmOverride:settings.bpmOverride||undefined,analysisQuality:settings.analysisQuality,vocalSemanticEnrichment:!quickOnly&&settings.vocalSemanticEnrichment===true,recurrenceAnalysis:settings.recurrenceAnalysis===true,...(settings.instrumentDetail===true?{instrumentDetail:true}:{}),projectId:project.id,analysisUrl:project.analysisUrl||undefined},p=>{if(job===state.job)setProgress({...p,progress:.96*Math.max(0,Math.min(1,Number(p.progress)||0))});},signal);
   }
   if(job!==state.job)return;
@@ -839,7 +840,7 @@ async function generate(request){
    }
   }
   if(job!==state.job)return;setProgress({progress:.96,stage:'generate',detail:'Composing phrases and preparing movements for musical arrivals.'});
-  music=alignedMusic(music);
+  music=alignedMusic(music,analyzed?settings:null);
   const result=await ShowCompiler.generate(music,settings,p=>{if(job===state.job)setProgress({...p,progress:.96+.04*Math.max(0,Math.min(1,Number(p.progress)||0))});},state.abort.signal);
   if(job!==state.job)return;
   if(previous.music){state.history.push(previous);trimHistory(state.history);state.future=[];}
@@ -848,7 +849,24 @@ async function generate(request){
   const saved=await saveProject();if(job!==state.job)return;endBusy();await refreshAuditionAvailability({force:true});if(job!==state.job)return;if(saved)toast('Your show is ready. Press play and make it yours.');$('previewBadge').focus?.();
  }catch(e){diagnostics?.log(e.name==='AbortError'?'info':'error','analysis',e);if(job!==state.job)return;restoreAnalysisFallback();endBusy();await refreshAuditionAvailability({force:true});if(job!==state.job)return;if(e.name!=='AbortError')toast('Could not create this show. '+(e.message||'Please try again.'),true);}updateButtons();
 }
-function alignedMusic(music){const duration=Number(state.project?.duration);if(!Number.isFinite(duration)||duration<=0||duration===music.duration)return music;const sections=music.sections?.map(s=>({...s}));if(sections?.length)sections[sections.length-1].end=duration;return {...music,duration,sections};}
+function roundedQuickMix(music){
+ const frames=Math.round(music.duration*44100);
+ return music.engine?.quality==='quick'&&frames%2===1&&frames/44100===music.duration&&
+  music.semanticTimeline?.duration===Math.ceil(frames/2)/22050;
+}
+function alignedMusic(music,analysisSettings=null){
+ const duration=Number(state.project?.duration);
+ if(!Number.isFinite(duration)||duration<=0||duration===music.duration)return music;
+ const sections=music.sections?.map(s=>({...s}));
+ if(sections?.length)sections[sections.length-1].end=duration;
+ const aligned={...music,duration,sections};
+ // The last section must match the playback boundary for motif routing.
+ // Rebind only new analysis here. Opening a saved show keeps its original input.
+ if(analysisSettings?.recurrenceAnalysis===true&&music.recurrenceAnalysis?.enabled&&
+    music.semanticTimeline?.duration===music.duration&&roundedQuickMix(aligned))
+  return enrichCompletedMusicalEvidence(aligned,analysisSettings)||aligned;
+ return aligned;
+}
 function presentShow(){
  const show=state.show;if(!show)return;const music=state.music||{},rhythm=show.choreography?.rhythm;
  $('results').hidden=false;$('noShowOverlay').hidden=true;const bpm=Number(rhythm?.bpm??music.bpm);text($('bpmStat'),Number.isFinite(bpm)&&bpm>0?bpm.toFixed(1):'—');text($('beatStat'),bpm>0?Math.round(60000/bpm)+' ms':'—');text($('sectionStat'),show.sections?.length||music.sections?.length||0);text($('frameStat'),show.stepMs);text($('previewBadge'),music.engine?.neural?'NEURAL BEATS · LIVE':'LIVE PREVIEW');renderSections();renderValidation();renderFrame(audio.currentTime||0);drawWave();updateButtons();
@@ -1167,7 +1185,21 @@ function enrichCompletedMusicalEvidence(music,settings){
    if(!recurrenceApi)throw Error('Recurrence module unavailable');
    const savedEvidence=music.recurrenceEvidence,savedSidecar=music.recurrenceSidecar;
    const current=recurrenceApi.validateEvidence(savedEvidence,timeline)?.valid===true&&recurrenceApi.validate(savedSidecar,timeline,savedEvidence)?.valid===true;
-   const evidence=current?savedEvidence:recurrenceApi.captureEvidence(next,timeline);
+   let input=next;
+   // A 22.05 kHz analysis rounds an odd 44.1 kHz playback frame count up.
+   // Reverse only that last-sample alignment and verify the original events,
+   // section metadata and energy before carrying its pitch classes forward.
+   if(!current&&roundedQuickMix(music)&&Array.isArray(savedEvidence?.chroma)&&
+      Array.isArray(music.sections)&&music.sections.at(-1)?.end===music.duration){
+    const duration=music.semanticTimeline.duration,sections=music.sections.slice();
+    sections[sections.length-1]={...sections[sections.length-1],end:duration};
+    const tones={chroma:savedEvidence.chroma,chromaStep:savedEvidence.chromaStep};
+    const original={...music,duration,sections,...tones},sourceTimeline=timelineApi.build(original);
+    if(recurrenceApi.validate(savedSidecar,sourceTimeline,savedEvidence)?.valid===true&&
+       recurrenceApi.evidenceFingerprint(recurrenceApi.captureEvidence(original,sourceTimeline))===savedSidecar.evidenceFingerprint)
+     input={...next,...tones};
+   }
+   const evidence=current?savedEvidence:recurrenceApi.captureEvidence(input,timeline);
    if(recurrenceApi.validateEvidence(evidence,timeline)?.valid!==true)throw Error('Recurrence evidence unavailable');
    const sidecar=current?savedSidecar:recurrenceApi.build(timeline,evidence);if(recurrenceApi.validate(sidecar,timeline,evidence)?.valid!==true)throw Error('Recurrence sidecar unavailable');
    next.recurrenceEvidence=evidence;next.recurrenceSidecar=sidecar;next.recurrenceAnalysis={schemaVersion:1,enabled:true,cacheDomain:'recurrence',engineVersion:recurrenceApi.version,sidecarSchemaVersion:sidecar.schemaVersion,clock:sidecar.clock,duration:sidecar.duration,timelineFingerprint:sidecar.timelineFingerprint,evidenceFingerprint:sidecar.evidenceFingerprint};

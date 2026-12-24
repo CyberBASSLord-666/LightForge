@@ -12,7 +12,7 @@ const onsets=Array.from({length:duration*5},(_,i)=>({time:i/5,band:'mid',strengt
 
 // Use the real rhythm and recurrence workers across a structured-clone
 // boundary. Supply known pitch classes independently of any ONNX session.
-async function stage(stage,value={},options={}){
+async function stage(stage,value={},options={},shared){
   const written={},messages=[];
   class FeatureExtractor{
     at=0;
@@ -28,7 +28,9 @@ async function stage(stage,value={},options={}){
   const context=vm.createContext({URL,Float32Array,location:{href:'https://example.invalid/analysis/worker.js'},
     importScripts(){},postMessage:m=>messages.push(structuredClone(m)),ort:{env:{wasm:{}}},
     fetch:async name=>({json:async()=>name.endsWith('model-manifest.json')?models:{}}),
-    LightForgeAnalysisStore:{open:async()=>({read:async()=>null,write:async(k,v)=>{written[k]=structuredClone(v);}})},
+    LightForgeAnalysisStore:{contentAddress:async()=>'d'.repeat(64),
+      open:async()=>({read:async()=>null,write:async(k,v)=>{written[k]=structuredClone(v);}})},
+    LightForgeFeatureStore:shared&&{open:async()=>shared},
     LightForgeWavReader:class{async open(){this.duration=duration;} async mono22050(){return new Float32Array(0);}},
     LightForgeDSP:{FeatureExtractor,summarize:()=>({duration,onsets,beats:[],downbeats:[],waveform:[.8],
       sections:[{start:0,end:duration,energy:.5}],energyStep:.02,
@@ -62,6 +64,32 @@ test('fresh Quick Mix forwards chroma only to recurrence for the same job and cl
     assert.equal(unlinked.quickTones,undefined);
   }
   assert.equal((await stage('rhythm',{}, {recurrenceAnalysis:false})).music.quickTones,undefined);
+});
+
+test('Quick Mix keeps pitch classes when shared features cannot be written or disappear between workers',async()=>{
+  const options={analysisIdentity:'b'.repeat(64),analysisAssetFingerprint:'c'.repeat(64)};
+  let hit=null,writes=0,reads=0;
+  const shared={
+    async readFloat32(){reads++;return hit;},
+    async writeFloat32(_name,arrays,metadata){
+      writes++;
+      if(writes===1)throw Error('Shared cache full');
+      hit=structuredClone({arrays,metadata});
+    }
+  };
+  for(const pass of ['write failure','cache publication','cache hit']){
+    const {music,written}=await stage('rhythm',{},options,shared);
+    assert.equal(written.rhythm.quickTones,undefined);
+    if(pass==='cache hit')hit=null;
+    const next=(await stage('recurrence',music,options,shared)).music;
+    assert.equal(next.recurrenceEvidence.chroma?.length,chroma.length,pass);
+    assert.deepEqual(next.recurrenceEvidence.chroma,chroma);
+    assert(R.validate(next.recurrenceSidecar,next.semanticTimeline,next.recurrenceEvidence).valid);
+    assert.equal(next.quickTones,undefined);
+    assert.equal(music.quickTones.chroma.buffer.byteLength,chroma.length*4);
+  }
+  assert.equal(writes,2);
+  assert.equal(reads,3,'each rhythm stage reads once, with no second read for recurrence');
 });
 
 test('phase consensus recovers competing references only at valid eight-second offsets',()=>{

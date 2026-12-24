@@ -174,9 +174,34 @@
   cancel.onclick=stop;
   dialog.oncancel=e=>{e.preventDefault();stop();};
   const assertActive=signal=>{if(signal.aborted)throw new DOMException('Canceled','AbortError');};
-  async function analyze(project,signal,report,fresh=false){
+  // Quick Mix can finish after onPause. Only wait for a resumed Activity,
+  // never retry a rejected service start or a failed native job.
+  async function benchmarkReady(report,signal){
+    const start=performance.now();
+    let gate=android.scnetBenchmarkGate();
+    if(gate===1){
+      const previous=status.textContent;
+      status.textContent='Return to Motif Lab to continue the benchmark.';
+      do{
+        await delay(250);
+        assertActive(signal);
+        report.foregroundWaitMs=elapsed(start);
+        if(report.foregroundWaitMs>=90000)break;
+        gate=android.scnetBenchmarkGate();
+      }while(gate===1);
+      status.textContent=previous;
+    }
+    if(gate!==0){report.blocked=gate;check(false);}
+  }
+  async function analyze(project,signal,report,fresh=false,owns=null){
+    if(owns){
+      await benchmarkReady(report,signal);
+      assertActive(signal);
+      check(owns());
+    }
     const total=1+Math.ceil(Math.max(0,Math.round(project.duration*44100)-485100)/363825);
     const start=performance.now(),token=fresh?android.startScnetFresh(project.id):android.startScnet(project.id);
+    if(!token)report.startRejected=true;
     check(token);
     const cancelNative=()=>android.cancelScnet(token);
     signal.addEventListener('abort',cancelNative,{once:true});
@@ -185,9 +210,15 @@
         assertActive(signal);
         const raw=android.pollScnet(token);
         if(raw){
-          const result=JSON.parse(raw);
-          check(result.status==='complete'&&(!fresh||(!result.cached&&result.computedWindows===result.windows)));
-          if(result.cached)check(result.computedWindows===0&&result.inferenceMs===0);
+          let result;
+          try{result=JSON.parse(raw);}
+          catch(error){report.invalidResult=true;throw error;}
+          if(result?.status==='error'){report.nativeFailed=true;check(false);}
+          if(result?.status!=='complete'||
+            (fresh&&(result.cached||!Number.isInteger(result.windows)||result.windows<1||result.computedWindows!==result.windows))||
+            (result.cached&&(result.computedWindows!==0||result.inferenceMs!==0))){
+            report.invalidResult=true;check(false);
+          }
           Object.assign(report,{pollMs:elapsed(start),nativeMs:result.elapsedMs,
             inferenceMs:result.inferenceMs,cached:result.cached===true,computedWindows:result.computedWindows,
             windows:result.windows,sourceSHA256:result.sourceSHA256,modelSHA256:result.modelSHA256});
@@ -198,8 +229,9 @@
           ' windows complete · '+Math.floor(elapsed(start)/1000)+' s';
         await delay(250);
       }
+      report.analysisTimedOut=true;
       throw Error('Analysis timed out.');
-    }catch(e){cancelNative();throw e;}
+    }catch(e){report.pollMs=elapsed(start);cancelNative();throw e;}
     finally{signal.removeEventListener('abort',cancelNative);}
   }
   async function change(report={},benchmark=false,phrase=false){
@@ -217,7 +249,7 @@
       cancel.disabled=false;status.textContent='Preparing the soundtrack…';dialog.showModal();
       document.getElementById('audio').pause();
       report.phase=4;
-      const result=previous?null:await analyze(project,signal,report,benchmark);
+      const result=previous?null:await analyze(project,signal,report,benchmark,benchmark?owns:null);
       assertActive(signal);check(owns());
       report.phase=5;
       const enriched=previous?quick(snap.music):enrich(snap.music,result,project.sourceSHA256,root.LightPlanner);
@@ -285,11 +317,14 @@
         // Reopen the verified, per-project feature record via a separate job.
         // This is never counted toward the fresh-job timing or repeat pass.
         const reuse={};
-        const saved=await analyze(project,signal,reuse);
-        check(saved.cached&&saved.sourceSHA256===result.sourceSHA256&&saved.modelSHA256===MODEL&&
-          saved.windows===result.windows&&JSON.stringify(saved.cues)===JSON.stringify(result.cues));
+        try{
+          const saved=await analyze(project,signal,reuse,false,owns);
+          check(saved.cached&&saved.sourceSHA256===result.sourceSHA256&&saved.modelSHA256===MODEL&&
+            saved.windows===result.windows&&JSON.stringify(saved.cues)===JSON.stringify(result.cues));
+        }catch(error){report.cacheFailure=reuse;throw error;}
         report.cacheMs=reuse.nativeMs;
         report.cachePollMs=reuse.pollMs;
+        if(reuse.foregroundWaitMs)report.cacheForegroundWaitMs=reuse.foregroundWaitMs;
         report.cacheWindows=reuse.computedWindows;
         report.cacheMatches=true;
         // Exercise the same worker and saved settings as Find best take.

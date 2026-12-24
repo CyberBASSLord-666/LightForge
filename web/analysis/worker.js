@@ -732,11 +732,15 @@ self.onmessage=async e=>{
   const hierarchy=ensureRhythmHierarchy(result,options);
   telemetry.end(hierarchyPhase,{restored:false,attached:hierarchy.attached,reused:hierarchy.reused,beatCount:hierarchy.hierarchy.beats.length,barCount:hierarchy.hierarchy.bars.length});
  }
- // Fresh Quick Mix has a unique job ID but no reusable source identity.
- // Hand off just the existing 5 Hz pitch classes to its next worker. Keep
- // them out of the rhythm checkpoint and drop the copy after recurrence.
- const quickTones=quick&&recurrenceAnalysisEnabled(options)&&!featureStore?
-  {workId:options.workId,duration:data.duration,chroma:data.chroma,chromaStep:data.chromaStep}:null;
+ // Quick Mix runs recurrence immediately after rhythm. A shared cache may
+ // fail to write or be evicted in between, so pass the measured 5 Hz bins
+ // directly. On a hit, copy only this view, never the entire packed buffer.
+ let quickTones=null;
+ if(quick&&recurrenceAnalysisEnabled(options)){
+  const chroma=featureHit?data.chroma.slice():data.chroma;
+  if(featureHit){telemetry.allocation?.(chroma.byteLength,1);telemetry.copy?.(chroma.byteLength,1);}
+  quickTones={workId:options.workId,duration:data.duration,chroma,chromaStep:data.chromaStep};
+ }
  data=null;
 
   await store.write(stage,result);

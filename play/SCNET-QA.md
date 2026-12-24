@@ -24,10 +24,12 @@ Fresh Quick Mix passes the current job’s five pitch-class frames per second to
 
 Find best take verifies the current arrangement, ranks the original four candidates before these hold changes and regenerates the winner with the profile applied. The score describes the arrangement before this adjustment. The worker verifies the resulting frames before saving. The project stores the versioned profile on its own SCNet record, so earlier projects retain their exact input digest and standard rendering when the switch stays off. An unmarked Android benchmark keeps this option off to maintain the existing baseline. The phrase marker below enables the comparison.
 
+Quick Mix forwards the current pitch classes even if shared storage fills up or the cache entry disappears before recurrence starts. For a track with an odd number of stereo sample frames, the 22,050 Hz analysis can finish one 44,100 Hz sample after playback. New Quick Mix shows align the final section to playback. Reopening a saved show leaves the original timing intact. If you turn Musical expression back on, the editor checks the original section, attack and energy data before carrying those pitch classes across the one-sample adjustment.
+
 Run the staged worker and reference checks from the repository root with Node.js and Python 3 available.
 
 ```sh
-node --test tests/scnet-dynamics.test.cjs tests/scnet-harmonics.test.cjs tests/scnet-phrase-benchmark.test.cjs tests/melody-gestures.test.cjs qa/show-comparison/backing-dynamics.test.cjs
+node --test tests/musical-expression.test.cjs tests/scnet-dynamics.test.cjs tests/scnet-harmonics.test.cjs tests/scnet-phrase-benchmark.test.cjs tests/melody-gestures.test.cjs qa/show-comparison/backing-dynamics.test.cjs
 ```
 
 ## Source gestures
@@ -86,6 +88,22 @@ am start -W -n "$activity"
 With the phrase marker, the test reuses the same separated notes and settings for the original planner (`legacy`), first paired planner (`prior`), second paired planner (`baseline`) and the second paired planner with phrase dynamics. All three controls omit phrase dynamics. Only the last is saved. The `phrase` object measures release changes separately. Its numeric diagnostics distinguish missing pitch-class frames, incompatible playback clocks, rejected recurrence data, matched seconds and successful exchanges. A matched passage may have no eligible backing lamps. These comparisons add work to total time. The source timestamps and native analysis do not change between controls. Omit the phrase marker for an unprofiled run. Keep the phone unlocked until the app is in the foreground.
 
 After the test completes, collect `$dir/benchmark-result.json` and remove the temporary fixture. The imported QA project remains available. Do not interrupt a user's active editing session. Use only approved audio and keep private file names, audio and personal digests out of public test fixtures.
+
+### If SCNet cannot start
+
+Quick Mix can finish while Android has paused the editor. Before fresh inference or the cache check, a marked benchmark waits up to 90 seconds for the original editor to resume. It rechecks ownership before requesting the service. It never retries a rejected start or a failed separation. The Android foreground requirement remains in force. A wait counts toward `totalMs` and appears as `foregroundWaitMs` or `cacheForegroundWaitMs`, separately from polling and inference time. Exclude interrupted runs from speed comparisons.
+
+Phase 4 covers the first analysis attempt. For a failed cache attempt, read these fields inside `cacheFailure`. A repeat run uses `warm`. The report omits Android error text, paths and service tokens.
+
+| Field | Meaning |
+| --- | --- |
+| `blocked` | 1 for a foreground timeout, 2 for an active file operation, 3 for an inactive benchmark bridge |
+| `startRejected` | Android returned no job token. Check service availability and foreground state. |
+| `nativeFailed` | The service or bridge reported an error after launch. |
+| `invalidResult` | The service response could not be parsed or failed the fresh or cached job checks. |
+| `analysisTimedOut` | No terminal response arrived within the polling limit. |
+
+### Interpreting a completed run
 
 The report covers WAV import, Quick Mix, native inference, resynthesis of lighting cues, validation, in-memory FSEQ serialization, a second compilation, byte equality and saving. Each benchmark forces fresh inference first. The separate cache check then starts a new job, verifies identical events and requires zero inferred windows. Compare nativeMs for fresh analysis, cacheMs for reuse and totalMs for the entire benchmark including replay, cache checking and save. Source-edge timing is measured from the chosen detector timestamp plus the requested offset to the first on frame. It excludes model error and physical lamp latency. Phase 8 is the normal completion point. With the repeat marker, phase 10 additionally requires a matching waveform digest and an identical FSEQ after a fresh separation in the same app process. Compare elapsed time, sample PSS and RSS of the main process and its renderer, check thermal status and verify cancellation independently. The report does not measure the Android document picker, ZIP writing to USB, real lamp latency or the accuracy of the inferred sources. Follow the [qualification protocol](QUALIFICATION.md) before promoting this option.
 

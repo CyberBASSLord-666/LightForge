@@ -26,7 +26,7 @@ test('returns require distinct onsets and complete pulses on the same lamp and m
 
 // Simulate only the bridge, DOM and native model. Run the real gesture,
 // frame, profile, validation, FSEQ and four-take selection code.
-function editor({phrase=false,repeat=false,storage=new Map()}={}){
+function editor({phrase=false,repeat=false,storage=new Map(),bridge={}}={}){
   const duration=24,beats=Array.from({length:48},(_,i)=>i*.5),times=beats.map(t=>t+.12);
   const song={duration,engine:{quality:'quick'},beats,downbeats:beats.filter((_,i)=>i%4===0),beatConfidence:.95,bpm:120,
     waveform:[.8],energyStep:.02,energy:Array.from({length:1200},(_,i)=>i<600?.4:.85),
@@ -36,7 +36,7 @@ function editor({phrase=false,repeat=false,storage=new Map()}={}){
   const state={settings:{dance:'off',stepMs:20,motifEvolution:true},music:song,project:{id:'first'}};
   const quick=()=>{state.show=E.generate(state.music,state.settings);};
   quick();
-  let launch,update,report,fresh=0;
+  let launch,update,report,fresh=0,now=0,generations=0;
   const checkbox={},opt={querySelector:key=>key==='input'?checkbox:{}};
   const element=()=>({querySelector:()=>({}),setAttribute(){},append(){},showModal(){},close(){},after(){},pause(){}});
   const sourceSHA256='a'.repeat(64);
@@ -45,7 +45,7 @@ function editor({phrase=false,repeat=false,storage=new Map()}={}){
     startScnetFresh(){fresh++;return 'fresh';},startScnet:()=>'cached',cancelScnet(){},
     pollScnet:token=>JSON.stringify({status:'complete',modelSHA256:Q.MODEL,sourceSHA256,cues,elapsedMs:40,
       windows:3,cached:token==='cached',computedWindows:token==='cached'?0:3,inferenceMs:token==='cached'?0:39}),
-    scnetBenchmarkReport:json=>{report=JSON.parse(json);return true;}};
+    scnetBenchmarkGate:()=>0,scnetBenchmarkReport:json=>{report=JSON.parse(json);return true;},...bridge};
   function result(show,music){
     D.apply(show,music);
     return {show,compiled:{sha256:createHash('sha256').update(show.frames).digest('hex')}};
@@ -55,15 +55,15 @@ function editor({phrase=false,repeat=false,storage=new Map()}={}){
       const chosen=T.select(D.configure(music,false),settings);
       return {...result(chosen.show,music),settings:chosen.settings};
     }};
-  const app={state,currentShowMatches:()=>true,captureSnapshot:()=>({...state}),generate:quick,
+  const app={state,currentShowMatches:()=>true,captureSnapshot:()=>({...state}),generate(){generations++;quick();},
     saveProject:()=>true,restoreSnapshot:snap=>Object.assign(state,snap)};
   vm.runInNewContext(code,{Android:android,LightForgeApp:app,ShowCompiler:compiler,ShowEngine:E,
-    VehicleProfile:V,LightPlanner:P,ScnetDynamics:D,AbortController,performance,crypto:webcrypto,
-    setInterval:fn=>{update=fn;},setTimeout:(fn,n)=>{if(n===1300)launch=fn;else fn();},
+    VehicleProfile:V,LightPlanner:P,ScnetDynamics:D,AbortController,performance:{now:()=>now},crypto:webcrypto,
+    setInterval:fn=>{update=fn;},setTimeout:(fn,n)=>{if(n===1300)launch=fn;else{now+=n;fn();}},
     localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
     document:{createElement:key=>key==='label'?opt:element(),body:element(),querySelector:element,
       getElementById:element,addEventListener(){}}});
-  return {state,checkbox,update,run:async()=>{await launch();return {report,fresh};}};
+  return {state,checkbox,update,run:async()=>{await launch();return {report,fresh,generations};}};
 }
 
 test('new eligible shows default on, opting out survives reopen and existing projects retain their setting',()=>{
@@ -89,6 +89,73 @@ test('unmarked benchmark stays unprofiled despite the new enhancement preference
   assert.equal(report.phase,8);
   assert.equal(report.phrase,undefined);
   assert.equal(e.state.music.scnet.backingProfile,undefined);
+});
+
+test('paused benchmark waits for resume at both SCNet starts without rerunning Quick Mix',async()=>{
+  const gate=[1,1,0,1,0];
+  const {report,fresh,generations}=await editor({bridge:{scnetBenchmarkGate:()=>gate.shift()}}).run();
+  assert.equal(report.passed,true,JSON.stringify(report));
+  assert.equal(generations,1);
+  assert.equal(fresh,1);
+  assert.equal(report.foregroundWaitMs,500);
+  assert.equal(report.cacheForegroundWaitMs,250);
+  assert.equal(report.pollMs,0);
+  assert.equal(report.cachePollMs,0);
+  assert.equal(gate.length,0);
+});
+
+test('foreground wait expires and other bridge blockers fail immediately without starting SCNet',async()=>{
+  for(const blocked of [1,2,3]){
+    const {report,fresh}=await editor({bridge:{scnetBenchmarkGate:()=>blocked}}).run();
+    assert.equal(report.phase,4);
+    assert.equal(report.passed,false);
+    assert.equal(report.blocked,blocked);
+    assert.equal(report.foregroundWaitMs,blocked===1?90000:undefined);
+    assert.equal(fresh,0);
+  }
+});
+
+test('resuming after a project switch does not start a stale native job',async()=>{
+  let paused=true;
+  const e=editor({bridge:{scnetBenchmarkGate(){
+    if(paused){paused=false;return 1;}
+    e.state.project={id:'other'};
+    return 0;
+  }}});
+  const {report,fresh}=await e.run();
+  assert.equal(fresh,0);
+  assert.equal(report.passed,false);
+  assert.equal(report.foregroundWaitMs,250);
+  assert.equal(e.state.project.id,'other');
+});
+
+test('SCNet failures distinguish start, native and protocol errors without copying private details',async()=>{
+  let attempts=0;
+  for(const [field,bridge] of [
+    ['startRejected',{startScnetFresh:()=>{attempts++;return '';}}],
+    ['nativeFailed',{pollScnet:()=>JSON.stringify({status:'error',message:'private path'})}],
+    ['invalidResult',{pollScnet:()=>'private path'}],
+    ['invalidResult',{pollScnet:()=>JSON.stringify({status:'complete',cached:true})}],
+    ['analysisTimedOut',{pollScnet:()=>''}]
+  ]){
+    const {report}=await editor({bridge}).run();
+    assert.equal(report.phase,4);
+    assert.equal(report.passed,false);
+    assert.equal(report[field],true,JSON.stringify(report));
+    assert(!JSON.stringify(report).includes('private path'));
+  }
+  assert.equal(attempts,1);
+});
+
+test('cache-start failure keeps fresh inference evidence and the original show',async()=>{
+  const e=editor({bridge:{startScnet:()=>''}});
+  const {report,fresh}=await e.run();
+  assert.equal(fresh,1);
+  assert.equal(report.phase,6);
+  assert.equal(report.passed,false);
+  assert.equal(report.computedWindows,3);
+  assert.equal(report.cacheFailure.startRejected,true);
+  assert.equal(e.state.music.scnet,undefined);
 });
 
 test('the phrase marker compares all three controls on each fresh separation and saves only the profiled show',async()=>{
