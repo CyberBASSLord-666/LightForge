@@ -14,7 +14,7 @@ function fixture(){
     impacts:[{time:20,strength:.97},{time:34,strength:.95}],
     onsets:beats.flatMap(time=>[{time,band:'bass',strength:.97},
       {time:time+.1,band:'mid',strength:.72},{time:time+.3,band:'high',strength:.76}]),
-    scnet:{provider:Q.PROVIDER,motifRouting:'paired-v3',arrangement:'arc-v1'},
+    scnet:{provider:Q.PROVIDER,motifRouting:'paired-v3',arrangement:'arc-v2'},
     nativeCues:{version:1,rate:44100,frames:44100*duration,lanes:226,provider:Q.PROVIDER,
       events:[[4410,1,700,0]],melody:times.filter((_,i)=>i%7===0).map((t,i)=>[Math.round(t*44100),7,820,52+i%5*3,600])}};
 }
@@ -85,4 +85,33 @@ test('section locks and overrides keep ownership and a disabled lamp never relig
     assert.deepEqual(show.frames.subarray(0,200000),before.frames.subarray(0,200000));
     for(let f=0;f<show.frameCount;f++)assert.equal(show.frames[f*200+20],0);
   }
+});
+
+test('the backing pass can spend only the exact time recovered by arc-v2, including linked outputs',()=>{
+  const music=D.configure(fixture(),true),show=render(music),before=structuredClone(show);
+  D.apply(show,music);
+  const count=buffer=>buffer.reduce((total,byte,i)=>total+Number(i%200<30&&byte>=128),0);
+  const remaining=count(before.frames)-count(show.frames);
+  assert(remaining>=0);
+  assert.equal(remaining,show.choreography.lighting.backingDynamics.saved);
+  verify(before,show);
+  const legacy={...music,scnet:{...music.scnet,arrangement:'arc-v1'}};
+  const old=render(legacy);D.apply(old,legacy);
+  assert.equal(D.allowance(old),0);
+  assert.equal(old.choreography.lighting.arrangement.profile,'arc-v1');
+  assert.throws(()=>D.verify(show.frames,show.frames,[],-1));
+});
+
+test('when a measured beat has several copies the exact rhythm identity survives on the same frame',()=>{
+  const music=fixture(),show=render(music);
+  for(const c of show.lightEvents)if(Number.isFinite(c.rhythmAnchorTime)){
+    c.semanticRhythmAttack=true;
+    c.semanticTier='primary';
+  }
+  const keys=s=>new Set(s.lightEvents.filter(c=>c.semanticRhythmAttack).map(c=>c.rhythmAnchorTime+'/'+c.a));
+  const before=keys(show);
+  assert(before.size>20);
+  D.apply(show,music);
+  assert.deepEqual(keys(show),before);
+  assert(show.choreography.lighting.arrangement.narrowed>0);
 });

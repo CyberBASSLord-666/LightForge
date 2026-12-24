@@ -123,7 +123,7 @@ test('staged arc persists through selection and restore, and source-bound automa
   const folder=fs.mkdtempSync(path.join(os.tmpdir(),'lightforge-arc-'));
   t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
   const dir=stage(folder),music=fixture();
-  music.scnet={...music.scnet,motifRouting:'paired-v3',arrangement:'arc-v1'};
+  music.scnet={...music.scnet,motifRouting:'paired-v3',arrangement:'arc-v2'};
   music.impacts=[{time:12,strength:.94}];
   const settings={nativeAccents:true,sourceAccents:true,motifEvolution:true,dance:'off',stepMs:20,mainBeamAccents:true};
   const input={action:'generate',music:D.configure(music,true),settings};

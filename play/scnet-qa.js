@@ -98,8 +98,8 @@
     const value=show.choreography.lighting.arrangement;
     if(!value)return null;
     const {profile,...counts}=value;
-    check(profile==='arc-v1'&&Object.values(counts).every(Number.isFinite));
-    return {version:1,...counts};
+    check(profile==='arc-v2'&&Object.values(counts).every(Number.isFinite));
+    return {version:2,...counts};
   }
 
   function verifyGestures(metrics){
@@ -269,7 +269,7 @@
       report.phase=5;
       const enriched=previous?quick(snap.music):enrich(snap.music,result,project.sourceSHA256,root.LightPlanner);
       const music=optIn?dynamics.configure(enriched,true):enriched;
-      if(optIn)music.scnet.arrangement='arc-v1';
+      if(optIn)music.scnet.arrangement='arc-v2';
       const settings={...snap.settings};
       if(previous){
         delete settings.sourceAccents;
@@ -326,7 +326,8 @@
               check(stats?.profile===dynamics.PROFILE&&music.scnet.motifRouting==='paired-v3');
               const delta=differences(control.show,next.show);
               check(!delta.outsideExterior&&delta.beforeTransitions===delta.afterTransitions&&
-                dynamics.verify(control.show.frames,next.show.frames,control.show.lightEvents)===stats.saved);
+                dynamics.verify(control.show.frames,next.show.frames,control.show.lightEvents,
+                  dynamics.allowance(control.show))===stats.saved);
               report.phrase={enabled:true,diagnostics:stats.diagnostics||{},shorter:stats.shorter,longer:stats.longer,saved:stats.saved,
                 matchedSeconds:stats.returns?.matchedSeconds||0,exchanges:stats.returns?.exchanges||0,
                 transferred:stats.returns?.transferred||0,changedFrames:delta.changedFrames,
@@ -410,7 +411,7 @@
     }
     const music=changeProfile?dynamics.configure(snap.music,profile):snap.music;
     if(changeProfile&&music.scnet.motifRouting==='paired-v3'){
-      if(profile)music.scnet.arrangement='arc-v1';
+      if(profile)music.scnet.arrangement='arc-v2';
       else delete music.scnet.arrangement;
     }
     if(!changeProfile){

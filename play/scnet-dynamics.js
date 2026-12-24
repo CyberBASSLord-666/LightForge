@@ -210,6 +210,13 @@ function lampTimes(frames){
   return totals;
 }
 
+// The earlier planner saved channel-frames on the same work buffer.
+// Only this measured saving may augment the hold adjustment's own credit.
+function allowance(show){
+  const stats=show.choreography?.lighting?.arrangement;
+  return stats?.profile===arc.profile?stats.saved:0;
+}
+
 function shape(show,music,{matchReturns=false}={}){
   const s=show.settings,provider=show.choreography.lighting.sourceAccents?.provider;
   const ctx=P.context(music);
@@ -272,7 +279,7 @@ function shape(show,music,{matchReturns=false}={}){
       }
       // Spend only lamp-frames saved from quieter passages.
       // Keep full dark frames dark, including before a drop.
-      let shorter=0,longer=0,credit=0;
+      let shorter=0,longer=0,credit=allowance(show);
       for(const plan of plans.sort((x,y)=>(x.stop>x.b)-(y.stop>y.b)||y.power-x.power)){
         const {b,group,channels}=plan;
         let stop=plan.stop;
@@ -322,14 +329,15 @@ function shape(show,music,{matchReturns=false}={}){
       return changes;
     }
   }
-  return {shorter:0,longer:0,saved:0};
+  return {shorter:0,longer:0,saved:allowance(show)};
 }
 
 // Inspect the actual command table. Counting starts alone misses an onset
 // traded for another one later or a change to an unrelated exterior lamp.
-function verify(before,after,events){
+function verify(before,after,events,credit=0){
   check(before.length===after.length);
-  let saved=0;
+  check(Number.isSafeInteger(credit)&&credit>=0);
+  let saved=credit;
   for(let i=0;i<before.length;i++){
     const old=before[i]>=128&&(i<200||before[i-200]<128);
     const next=after[i]>=128&&(i<200||after[i-200]<128);
@@ -368,7 +376,7 @@ function configure(music,enabled){
 // A failed guard rejects this compilation and leaves the saved show intact.
 function apply(show,music){
   if(music.scnet?.arrangement!==undefined){
-    check(music.scnet.arrangement===arc.profile&&music.scnet.motifRouting==='paired-v3'&&
+    check([arc.profile,arc.legacy].includes(music.scnet.arrangement)&&music.scnet.motifRouting==='paired-v3'&&
       music.scnet.provider===PROVIDER&&music.nativeCues?.provider===PROVIDER,'Unsupported arrangement profile.');
     if(show.settings.sourceAccents&&show.settings.nativeAccents)arc.arrange(show,music,P.context(music));
   }
@@ -378,7 +386,7 @@ function apply(show,music){
   if(!show.settings.sourceAccents||!show.settings.nativeAccents)return;
   const before=Uint8Array.from(show.frames);
   const changes=shape(show,music,{matchReturns:true});
-  check(verify(before,show.frames,show.lightEvents)===changes.saved);
+  check(verify(before,show.frames,show.lightEvents,allowance(show))===changes.saved);
   show.choreography.lighting.backingDynamics={profile:music.scnet.backingProfile,...changes};
 }
 
@@ -393,14 +401,14 @@ function select(music,settings,options){
   const chosen=root.TakeSelection.select(baseline,settings,{...options,original:undefined});
   const show=root.ShowEngine.generate(music,chosen.settings,options.timing);
   check(show.validation.valid);
-  verify(chosen.show.frames,show.frames,chosen.show.lightEvents);
+  verify(chosen.show.frames,show.frames,chosen.show.lightEvents,allowance(chosen.show));
   const report={...chosen.report,scoreScope:'before-phrase-dynamics',
     reason:chosen.report.reason+' Scored before phrase dynamics.'};
   show.choreography.takeSelection=report;
   return {show,settings:chosen.settings,report};
 }
 
-const api={PROVIDER,PROFILE,LEGACY_PROFILE,configure,apply,select,shape,verify,phraseReturns,matchReleases,lampTimes};
+const api={PROVIDER,PROFILE,LEGACY_PROFILE,configure,apply,select,shape,verify,allowance,phraseReturns,matchReleases,lampTimes};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 else root.ScnetDynamics=api;
 })(globalThis);
