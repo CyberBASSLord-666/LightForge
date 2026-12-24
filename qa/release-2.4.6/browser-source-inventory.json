@@ -28,6 +28,7 @@
     "web/engine/movement-planner.js",
     "web/engine/music-cues.js",
     "web/engine/perceptual-validation.js",
+    "web/engine/phrase-arrangement.js",
     "web/engine/section-takes.js",
     "web/engine/semantic-choreography.js",
     "web/engine/show-engine.js",

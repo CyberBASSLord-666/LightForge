@@ -335,7 +335,7 @@ function drawHeatGradient(colors){
 function syncRouting(s){
  $('mainBeamAccents').checked=s.mainBeamAccents===true;
  if($('phraseSpacing')){
-  const available=state.music?.arrangementProfile==='phrases-v1'&&!state.music.scnet&&
+  const available=['phrases-v1','phrases-v2'].includes(state.music?.arrangementProfile)&&!state.music.scnet&&
     state.music.duration>=8&&state.music.duration<=600&&s.stepMs===20&&!s.offsetMs&&
     !s.vehicleTimingCalibration?.enabled&&!s.manualCues?.length&&!s.musicCues?.length&&!s.vocalRegions?.length;
   $('phraseSpacingControl').hidden=!available;
@@ -849,7 +849,7 @@ async function generate(request){
   if(job!==state.job)return;setProgress({progress:.96,stage:'generate',detail:'Composing phrases and preparing movements for musical arrivals.'});
   music=alignedMusic(music,analyzed?settings:null);
   if(analyzed&&quick&&music.engine?.quality==='quick'&&!music.scnet)
-    music={...music,arrangementProfile:'phrases-v1'};
+    music={...music,arrangementProfile:'phrases-v2'};
   const result=await ShowCompiler.generate(music,settings,p=>{if(job===state.job)setProgress({...p,progress:.96+.04*Math.max(0,Math.min(1,Number(p.progress)||0))});},state.abort.signal);
   if(job!==state.job)return;
   if(previous.music){state.history.push(previous);trimHistory(state.history);state.future=[];}

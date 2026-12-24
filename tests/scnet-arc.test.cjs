@@ -182,15 +182,16 @@ test('arc-v3 keeps contrast and paired headlight hits at 180 BPM in 4/4 without 
   assert(Number.isFinite(b.arrivalLift)&&b.arrivalLift>=a.arrivalLift,JSON.stringify({a,b}));
 });
 
-test('fresh Quick Mix shapes the actual saved frames and opting out reproduces unprofiled shows',()=>{
+for(const profile of ['phrases-v1','phrases-v2'])
+test(profile+' shapes the actual saved frames and opting out reproduces unprofiled shows',()=>{
   const song=fixture();
   delete song.scnet;
   delete song.nativeCues;
   const options={...settings,nativeAccents:false,sourceAccents:false};
   const before=E.generate(song,options);
-  const current={...song,arrangementProfile:'phrases-v1'};
+  const current={...song,arrangementProfile:profile};
   const after=E.generate(current,options);
-  assert.equal(after.choreography.lighting.arrangement.profile,'phrases-v1');
+  assert.equal(after.choreography.lighting.arrangement.profile,profile);
   assert(!before.choreography.lighting.arrangement);
   assert(before.validation.valid&&after.validation.valid);
   verify(before,after);
@@ -202,7 +203,7 @@ test('fresh Quick Mix shapes the actual saved frames and opting out reproduces u
   assert.deepEqual(E.fseq(E.generate(structuredClone(current),structuredClone(options))),E.fseq(after));
   const choice=require('../web/engine/take-selection.js').select(current,options,{original:after});
   assert(choice.show.validation.valid);
-  assert.equal(choice.show.choreography.lighting.arrangement.profile,'phrases-v1');
+  assert.equal(choice.show.choreography.lighting.arrangement.profile,profile);
   assert.deepEqual(E.fseq(E.generate(current,choice.settings)),E.fseq(choice.show));
   for(const changes of [{stepMs:15},{offsetMs:50},{sectionOverrides:{0:{seed:7}}},{sectionOverrides:{0:{style:'pulse'}}}]){
     const first=E.generate(song,{...options,...changes});
@@ -214,9 +215,9 @@ test('fresh Quick Mix shapes the actual saved frames and opting out reproduces u
 
 test('a profiled mix cannot apply the normal pass a second time over separated sources',()=>{
   const music=fixture();
-  for(const arrangement of ['arc-v1','arc-v2','arc-v3','arc-v4']){
+  for(const arrangement of ['arc-v1','arc-v2','arc-v3','arc-v4','arc-v5']){
     const old=D.configure({...music,scnet:{...music.scnet,arrangement}},true);
-    const current={...old,arrangementProfile:'phrases-v1'};
+    const current={...old,arrangementProfile:'phrases-v2'};
     const a=render(old),b=render(current);
     assert(!b.choreography.lighting.arrangement);
     D.apply(a,old);D.apply(b,current);
@@ -236,4 +237,41 @@ test('protect one audible response per strong peak, plus later cross-band peaks 
   const late=protectOnsets({duration:10,onsets},500,[hit(300),hit(400),hit(401)],20);
   assert.equal(late[400]+late[401],1);
   assert(!late[300]);
+});
+
+test('a softer second band can confirm a sharp attack after the onset quota fills',()=>{
+  const {protectOnsets}=require('../web/engine/phrase-arrangement.js');
+  const onsets=Array.from({length:16},(_,i)=>({time:.2*i,band:'mid',strength:1}));
+  for(const [time,band,strength] of [[5,'bass',.65],[6,'high',.75],[7.02,'bass',.7],[8,'bass',.64]]){
+    onsets.push({time:Math.floor(time),band:'high',strength:.92},{time,band,strength});
+  }
+  const hits=[250,300,350,400].map(a=>({a,id:'left-inner',kind:'detected high attack'}));
+  const mask=enabled=>protectOnsets({duration:10,onsets},500,hits,20,enabled);
+  assert(!mask(false).some(Boolean));
+  const recent=mask(true);
+  assert.deepEqual([...recent.keys()].filter(f=>recent[f]),[250]);
+});
+
+test('a strong offbeat gets space after a beat but respects the breath before an impact',()=>{
+  const {arrange}=require('../web/engine/phrase-arrangement.js');
+  function keep(profile,strength,frame=60,arrival=false){
+    const music={duration:10,beats:[0,.5,1,1.5,2],energy:[.2,.9],energyStep:5,arrangementProfile:profile};
+    const events=[{a:50,kind:'beat pulse',mainAccent:true},{a:frame,kind:'offbeat detail',strength}];
+    if(arrival)events.push({a:70,kind:'musical impact',mainAccent:true});
+    const frames=new Uint8Array(500*200);
+    const lightEvents=events.map(c=>{
+      for(let f=c.a;f<c.a+5;f++)frames[f*200+2]=255;
+      return {...c,id:'left-inner',sectionIndex:0,start:c.a/50,actualStart:c.a/50,b:c.a+5};
+    });
+    const show={frameCount:500,frames,lightEvents,stats:{},settings:{},stepMs:20,
+      sections:[{index:0,start:0,end:10,intensity:1}],
+      choreography:{lighting:{roles:{percussion:{},arrangement:{}}}}};
+    arrange(show,music,{active:()=>true,periodAt:()=>.5,energyAt:t=>t<5?.2:.9,meter:4,activeEnd:()=>10});
+    return frames[frame*200+2];
+  }
+  assert.equal(keep('phrases-v1',.95),0);
+  assert.equal(keep('phrases-v2',.95),255);
+  assert.equal(keep('phrases-v2',.8),0);
+  assert.equal(keep('phrases-v2',.95,58),0);
+  assert.equal(keep('phrases-v2',.95,60,true),0);
 });

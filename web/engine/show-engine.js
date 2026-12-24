@@ -670,7 +670,7 @@
       vocalPhraseCount:lighting.diagnostics.roles.vocals.eligibleEvents,bassNoteCount:lighting.diagnostics.roles.bass.eligibleEvents,vocalCues:lighting.diagnostics.roles.vocals.acceptedEvents,bassNoteCues:lighting.diagnostics.roles.bass.acceptedEvents,phraseCount:m.phrases.length,musicalImpactCount:m.impacts.length,movementTargets:movement.targets.length,lightQuantizationMaxMs:lighting.diagnostics.quantizationMaxMs};
     // The version travels with freshly analyzed music. Re-creating an old
     // project must not silently opt in or apply this pass twice in the lab.
-    if(!music.scnet&&music.engine?.quality==='quick'&&music.arrangementProfile==='phrases-v1'&&
+    if(!music.scnet&&music.engine?.quality==='quick'&&['phrases-v1','phrases-v2'].includes(music.arrangementProfile)&&
        settings?.phraseSpacing!==false&&!m.silent&&s.enabled.exterior!==false){
       if(!ARRANGEMENT)throw Error('The phrase arranger is unavailable. Reopen LightForge.');
       ARRANGEMENT.arrange(show,{...m,arrangementProfile:music.arrangementProfile},LIGHTS.context(m));

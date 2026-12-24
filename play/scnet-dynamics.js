@@ -214,7 +214,7 @@ function lampTimes(frames){
 // Only this measured saving may augment the hold adjustment's own credit.
 function allowance(show){
   const stats=show.choreography?.lighting?.arrangement;
-  return [arc.previous,arc.pickup,arc.profile].includes(stats?.profile)?stats.saved:0;
+  return [arc.previous,arc.pickup,arc.firstSpacing,arc.profile].includes(stats?.profile)?stats.saved:0;
 }
 
 function shape(show,music,{matchReturns=false}={}){
@@ -247,7 +247,7 @@ function shape(show,music,{matchReturns=false}={}){
       // Protect up to one maximum backing hold (16 frames) before a hit.
       // Keep all existing attacks and allow the usual earlier releases.
       let reserved;
-      if([arc.pickup,arc.profile].includes(show.choreography.lighting.arrangement?.profile)){
+      if([arc.pickup,arc.firstSpacing,arc.profile].includes(show.choreography.lighting.arrangement?.profile)){
         reserved=new Uint8Array(show.frameCount);
         for(const c of show.lightEvents)if(c.kind==='musical impact')
           reserved.fill(1,Math.max(0,c.a-16),c.a);
@@ -386,7 +386,7 @@ function configure(music,enabled){
 // A failed guard rejects this compilation and leaves the saved show intact.
 function apply(show,music){
   if(music.scnet?.arrangement!==undefined){
-    check([arc.profile,arc.pickup,arc.previous,arc.legacy].includes(music.scnet.arrangement)&&music.scnet.motifRouting==='paired-v3'&&
+    check([arc.firstSpacing,arc.profile,arc.pickup,arc.previous,arc.legacy].includes(music.scnet.arrangement)&&music.scnet.motifRouting==='paired-v3'&&
       music.scnet.provider===PROVIDER&&music.nativeCues?.provider===PROVIDER,'Unsupported arrangement profile.');
     if(show.settings.sourceAccents&&show.settings.nativeAccents)arc.arrange(show,music,P.context(music));
   }

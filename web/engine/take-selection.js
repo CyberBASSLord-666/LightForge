@@ -70,8 +70,8 @@
         // A saved automatic variation replays over the same SCNet layer.
         // Hand-directed and older takes keep their original behavior.
         if(provider)row.take.sourceProvider=provider;
-        else if(show.choreography.lighting.arrangement?.profile==='phrases-v1')
-          row.take.arrangementProfile='phrases-v1';
+        else if(['phrases-v1','phrases-v2'].includes(show.choreography.lighting.arrangement?.profile))
+          row.take.arrangementProfile=show.choreography.lighting.arrangement.profile;
         return row;
       };
       if(row.beats){

@@ -32,7 +32,7 @@ function editor({phrase=false,repeat=false,arranged=false,storage=new Map(),brid
   const song={duration,engine:{quality:'quick'},beats,downbeats:beats.filter((_,i)=>i%4===0),beatConfidence:.95,bpm:120,
     waveform:[.8],energyStep:.02,energy:Array.from({length:1200},(_,i)=>i<600?.4:.85),
     onsets:times.map(time=>({time,band:'mid',strength:.94})),sections:[{start:0,end:12,energy:.4},{start:12,end:24,energy:.85}]};
-  if(arranged)song.arrangementProfile='phrases-v1';
+  if(arranged)song.arrangementProfile='phrases-v2';
   const cues={version:1,rate:44100,frames:44100*duration,lanes:226,provider:Q.PROVIDER,events:[[4410,1,700,0]],
     melody:times.map((t,i)=>[Math.round(t*44100),7,810,52+i%6*3,660])};
   const state={settings:{dance:'off',stepMs:20,motifEvolution:true},music:song,project:{id:'first'}};
@@ -191,8 +191,8 @@ test('profiled Quick Mix compares exact controls once and keeps both fresh separ
   assert.equal(report.phase,10);
   assert.equal(fresh,2);
   assert.equal(report.sameOutput,true);
-  assert.deepEqual(quick.map(r=>r.profile),[undefined,'phrases-v1']);
-  assert.equal(e.state.music.arrangementProfile,'phrases-v1');
+  assert.deepEqual(quick.map(r=>r.profile),[undefined,'phrases-v2']);
+  assert.equal(e.state.music.arrangementProfile,'phrases-v2');
   assert.equal(prior.length,2);
   const q=report.quickArrangement;
   assert(q.valid&&q.deterministic&&q.darkEnd&&!q.outsideExterior);
@@ -217,10 +217,10 @@ test('profiled Quick Mix compares exact controls once and keeps both fresh separ
     assert(r.takeReplays&&r.takes===4);
   }
   assert.equal(e.state.music.scnet.motifRouting,'paired-v3');
-  assert.equal(e.state.music.scnet.arrangement,'arc-v4');
+  assert.equal(e.state.music.scnet.arrangement,'arc-v5');
   assert(report.arrangement.sourceTimesPreserved);
-  assert.equal(report.arrangement.changes.version,4);
-  assert.equal(report.arrangement.selectedChanges.version,4);
+  assert.equal(report.arrangement.changes.version,5);
+  assert.equal(report.arrangement.selectedChanges.version,5);
   // ScnetQaFiles rejects non-digest strings at any nesting depth.
   JSON.stringify(report,function(key,value){
     if(Array.isArray(this)){assert(Number.isFinite(value));return value;}
@@ -244,7 +244,7 @@ test('a stale control, invalid replay or different Quick Mix FSEQ blocks inferen
     assert.equal(report.phase,3);
     assert.equal(fresh,0);
     assert.equal(e.state.music.scnet,undefined);
-    assert.equal(e.state.music.arrangementProfile,'phrases-v1');
+    assert.equal(e.state.music.arrangementProfile,'phrases-v2');
     if(fault==='changed')assert.equal(report.quickArrangement.deterministic,false);
   }
 });

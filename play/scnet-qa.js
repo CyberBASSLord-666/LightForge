@@ -98,8 +98,8 @@
     const value=show.choreography.lighting.arrangement;
     if(!value)return null;
     const {profile,...counts}=value;
-    check(profile==='arc-v4'&&Object.values(counts).every(Number.isFinite));
-    return {version:4,...counts};
+    check(profile==='arc-v5'&&Object.values(counts).every(Number.isFinite));
+    return {version:5,...counts};
   }
 
   function verifyGestures(metrics){
@@ -252,8 +252,8 @@
   // SCNet replaces detail in the unshaped arrangement. The editor may be
   // displaying a thinner Quick Mix, which is not its transition allowance.
   // Never mutate the saved analysis or install this control in the editor.
-  const profiledQuick=snap=>snap.music.arrangementProfile==='phrases-v1'&&
-    snap.show?.choreography?.lighting?.arrangement?.profile==='phrases-v1';
+  const profiledQuick=snap=>['phrases-v1','phrases-v2'].includes(snap.music.arrangementProfile)&&
+    snap.show?.choreography?.lighting?.arrangement?.profile===snap.music.arrangementProfile;
   async function originalQuick(snap,signal,owns){
     if(!profiledQuick(snap))return snap.show;
     const {arrangementProfile,...music}=snap.music;
@@ -303,7 +303,7 @@
       report.phase=5;
       const enriched=previous?quick(snap.music):enrich(snap.music,result,project.sourceSHA256,root.LightPlanner);
       const music=optIn?dynamics.configure(enriched,true):enriched;
-      if(optIn)music.scnet.arrangement='arc-v4';
+      if(optIn)music.scnet.arrangement='arc-v5';
       const settings={...snap.settings};
       if(previous){
         delete settings.sourceAccents;
@@ -454,7 +454,7 @@
     const music=changeProfile?dynamics.configure(snap.music,profile):snap.music;
     if(changeProfile&&music.scnet.motifRouting==='paired-v3'){
       if(profile){
-        music.scnet.arrangement=music.scnet.pausedArrangement??'arc-v4';
+        music.scnet.arrangement=music.scnet.pausedArrangement??'arc-v5';
         delete music.scnet.pausedArrangement;
       }else{
         if(music.scnet.arrangement)music.scnet.pausedArrangement=music.scnet.arrangement;

@@ -5,14 +5,14 @@
 const vehicle=root.VehicleProfile||(typeof require==='function'&&require('./vehicle-profile.js'));
 const outputs=new Map(vehicle.outputs.filter(o=>o.available&&o.kind==='light').map(o=>[o.id,o.channels]));
 const channels=[...outputs.values()].flat();
-const quickProfile='phrases-v1',profile='arc-v4',pickup='arc-v3',previous='arc-v2',legacy='arc-v1';
+const quickProfile='phrases-v2',firstQuick='phrases-v1',profile='arc-v5',firstSpacing='arc-v4',pickup='arc-v3',previous='arc-v2',legacy='arc-v1';
 const accents=new Set(['offbeat detail','detected high attack','detected mid attack','detected bass attack']);
 const backing=new Set([...accents,'phrase motif','beat pulse','bar marker','bar response','bar entrance','phrase turnaround','quiet downbeat']);
 const clamp=x=>Math.min(1,Math.max(0,x));
 
 // Classify starts, never individual lamps. The caller still owns edit,
 // section, recovery, spacing and whole-pair checks on the actual commands.
-function protectOnsets(music,n,events,stepMs){
+function protectOnsets(music,n,events,stepMs,protectPickups=true){
   const keep=new Uint8Array(n),starts=new Uint8Array(n);
   const detail=accents;
   for(const c of events){
@@ -59,6 +59,21 @@ function protectOnsets(music,n,events,stepMs){
   // The analyzer clips each band at 1. Ties can fill the global quota
   // early. Also protect locally prominent attacks corroborated by at least
   // two distinct bands throughout the song. Same-band copies count once.
+  if(protectPickups){
+    // A hard simultaneous strike can have a clear attack in one band
+    // and a softer partner in a second. Preserve that pickup even before
+    // the main beat. Require the same 20 ms frame.
+    const attacks=new Uint8Array(n);
+    for(const o of peaks){
+      if(o.strength<.65)break;
+      const f=Math.round(o.time*1000/stepMs);
+      if(f>=n)continue;
+      const band=o.band==='bass'?1:o.band==='mid'?2:o.band==='high'?4:0;
+      if(band&&o.strength>=.9)attacks[f]|=8;
+      attacks[f]|=band;
+    }
+    for(let f=0;f<n;f++)if((attacks[f]&8)&&[3,5,6,7].includes(attacks[f]&7))reserve(f*stepMs);
+  }
   const bass=new Float32Array(n),mid=new Float32Array(n),high=new Float32Array(n);
   for(const o of peaks){
     if(o.strength<.82)break;
@@ -84,9 +99,10 @@ function protectOnsets(music,n,events,stepMs){
 
 function arrange(show,music,ctx){
   const s=show.settings,L=show.choreography.lighting,frames=show.frames,n=show.frameCount;
-  const quick=!music.scnet&&music.arrangementProfile===quickProfile;
-  const version=quick?quickProfile:music.scnet?.arrangement;
-  const provider=music.scnet?.provider,refined=version!==legacy,spaced=quick||version===profile;
+  const quick=!music.scnet&&[firstQuick,quickProfile].includes(music.arrangementProfile);
+  const version=quick?music.arrangementProfile:music.scnet?.arrangement;
+  const provider=music.scnet?.provider,refined=version!==legacy,spaced=quick||version===profile||version===firstSpacing;
+  const pickups=version===quickProfile||version===profile;
   if(!quick&&(!provider||L.sourceAccents?.provider!==provider))return;
   if(s.offsetMs||s.manualCues?.length||s.musicCues?.length||s.vocalRegions?.length||
      s.vehicleTimingCalibration?.enabled||show.stepMs!==20||n<400||n>30000||
@@ -148,7 +164,7 @@ function arrange(show,music,ctx){
   }
   // Retain the strongest measured attacks even if they have no lead role.
   // Weaker detail competes for space with nearby, already realized accents.
-  const strong=spaced?protectOnsets(music,n,show.lightEvents,show.stepMs):new Uint8Array(n);
+  const strong=spaced?protectOnsets(music,n,show.lightEvents,show.stepMs,pickups):new Uint8Array(n);
   if(!spaced)for(const o of music.onsets||[])if(o.strength>=.82){
     const f=Math.round(o.time*50);
     if(f>=0&&f<n)strong.fill(1,Math.max(0,f-2),f+3);
@@ -174,7 +190,7 @@ function arrange(show,music,ctx){
     // A user variation, an edited section or a stale binding still wins.
     const override=s.sectionOverrides?.[scene?.index],take=override?.take;
     if(override&&(!take||Object.keys(override).length!==1||
-        (quick?take.arrangementProfile!==quickProfile:take.sourceProvider!==provider)||
+        (quick?take.arrangementProfile!==version:take.sourceProvider!==provider)||
         take.start!==scene?.start||take.end!==scene?.end))continue;
     if(spaced&&kind==='offbeat detail'&&s.beatDivision==='eighth')continue;
     if(!scene||scene.locked||scene.intensity<.12||
@@ -240,7 +256,9 @@ function arrange(show,music,ctx){
       const beat=Math.max(13,Math.min(44,period*50));
       const space=Math.round(beat*(.27+.43*(1-density)));
       const crowded=nearby<space&&f-last<Math.min(36,beat*1.2);
-      skip=!fixed&&soft&&!strong[f]&&(rest||crowded&&(!full||building));
+      const offbeat=pickups&&!rest&&f-last>=.35*beat&&items.some(({group})=>
+        group[0].kind==='offbeat detail'&&group[0].strength>=.9);
+      skip=!fixed&&soft&&!strong[f]&&!offbeat&&(rest||crowded&&(!full||building));
       if(full&&!building&&!skip){last=f;continue;}
     }else{
       if(full&&!building){last=f;continue;}
@@ -307,7 +325,7 @@ function arrange(show,music,ctx){
   show.stats.lightQuantizationMaxMs=L.quantizationMaxMs=errors.at(-1)||0;
   L.quantizationMedianMs=errors[errors.length>>1]||0;
 }
-const api={arrange,protectOnsets,quickProfile,profile,pickup,previous,legacy};
+const api={arrange,protectOnsets,quickProfile,firstQuick,profile,firstSpacing,pickup,previous,legacy};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 else root.PhraseArrangement=api;
 })(globalThis);
