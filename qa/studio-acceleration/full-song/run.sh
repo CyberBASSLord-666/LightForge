@@ -3,7 +3,7 @@
 set -eu
 umask 077
 fail() { echo "$*" >&2; exit 1; }
-usage() { fail 'Expected run {demo|track} {htp|cpu} | compare {demo|track} [INDEX ...] | replay {demo|track} {export|verify} | clean'; }
+usage() { fail 'Expected run {demo|track} {htp|cpu} | compare {demo|track} [--prefix N | INDEX ...] | replay {demo|track} {export|verify} | clean'; }
 case "$(pwd -P)" in /data/local/tmp/lfstudio.????????) ;; *) fail 'Use a private lfstudio.XXXXXXXX directory' ;; esac
 [ "$PWD" = "$(pwd -P)" ] && [ -d qnn ] && [ ! -L qnn ] && [ ! -L deux ] || fail 'Unexpected link or stage'
 for dir in qnn/cache qnn/full-*-* qnn/replay-*-*; do
@@ -42,7 +42,7 @@ if [ "$action" = clean ]; then
     fi
     rm -f -- qnn/libQnnHtp.so qnn/libQnnHtpPrepare.so qnn/libQnnHtpV81Skel.so qnn/libQnnHtpV81Stub.so qnn/libQnnSystem.so
     rm -f -- qnn/libonnxruntime.so qnn/libonnxruntime4j_jni.so qnn/epassign.so qnn/spot-*.pcm
-    rm -f -- qnn/full.jar qnn/full.sum qnn/track.pin track.wav qnn/run.sh
+    rm -f -- qnn/full.jar qnn/full.sum qnn/track.pin track.wav qnn/monitor.sh qnn/run.sh
     rmdir qnn
     exit 0
 fi
@@ -62,19 +62,9 @@ if [ "$action" = run ] && [ "$2" = htp ]; then
     check libQnnHtpV81Stub.so 2428bc53fe0c1108ab2a0aef784c294755d69caaccbf4f15a7ecedd585a3f62e
     mkdir -p qnn/cache
 fi
-thermal() {
-    status=$(dumpsys thermalservice 2>/dev/null | awk '/Thermal Status: [0-9]/ {print $NF; exit}')
-    battery=$(dumpsys battery 2>/dev/null | awk '/temperature: / {print $NF; exit}')
-    echo "thermal=$1 status=${status:-NA} batteryTenthsC=${battery:-NA}"
-}
-thermal start
-code=0
-(
-    export CLASSPATH="$PWD/qnn/full.jar"
-    export LD_LIBRARY_PATH="$PWD/qnn"
-    export ADSP_LIBRARY_PATH="$PWD/qnn"
-    export DSP_LIBRARY_PATH="$PWD/qnn"
-    exec app_process64 -Xmx768m -Djava.library.path="$PWD/qnn" /system/bin "com.cyberbasslord.lightforge.$entry" "$@"
-) || code=$?
-thermal finish
-exit "$code"
+[ -f qnn/monitor.sh ] && [ ! -L qnn/monitor.sh ] || fail 'Missing resource monitor'
+. ./qnn/monitor.sh
+trap 'stop_child; rmdir .busy' EXIT
+guard_trial env CLASSPATH="$PWD/qnn/full.jar" LD_LIBRARY_PATH="$PWD/qnn" \
+    ADSP_LIBRARY_PATH="$PWD/qnn" DSP_LIBRARY_PATH="$PWD/qnn" \
+    app_process64 -Xmx768m -Djava.library.path="$PWD/qnn" /system/bin "com.cyberbasslord.lightforge.$entry" "$@"

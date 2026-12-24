@@ -44,6 +44,22 @@ Check the exit status and final `full-result` or `check-result` record. Each pas
 
 `passageMs` sums the timed predictions including setup. `thisProcessMs` also covers checkpoint handling, mixing, checks and session teardown. It excludes staging, initial source checks, native library loading, later musical analysis and lighting. For a fresh trial require `restored=0`. Repeating an interrupted command resumes intact passages. After a restart, `thisProcessMs` covers only the new process, while `passageMs` includes the saved timings. Use a new staging directory for independent trials, and alternate order with cooling between arms.
 
+### Interrupted trials
+
+The launcher samples Android thermal status, battery temperature, available memory and, when readable, the 10-second memory pressure average. These limits apply to the experiment only. A trial can start at status 0 or 1 with a temperature of at most 38 °C and at least 1 GiB available. For long runs, start at status 0 on a cool device. The monitor checks every five seconds and stops its own child on status 3 or higher, battery temperature of 42 °C or higher, less than 512 MiB available, a full memory stall average of 10% or more, or missing required measurements. The Android thermal controls remain unchanged.
+
+Exit 75 means the resource check halted or refused the trial. A signal can also interrupt the launcher. Check that the child has exited. If an abrupt termination left the empty `.busy` directory, follow the [stale lock procedure](../DEVICE.md). After recovery, repeating the original full run checks the sealed passages and replaces any incomplete passage. Keep the original stage intact. A new build has a different checkpoint identity.
+
+In a resumed run, `calls` and `htpRequestedCalls` cover all completed passages. The fields `thisProcessCalls` and `thisProcessHtpRequestedCalls` cover fresh passages only. A fully restored run must report zero fresh calls.
+
+If both arms have finished at least two passages, this example compares only their first two verified pairs without starting inference.
+
+```bash
+adb shell "cd '$device' && sh qnn/run.sh compare track --prefix 2"
+```
+
+Use `count`, `trackPassages` and `allCheckpoints` together. A short prefix includes startup costs and overlapping source time. It cannot establish whole-song speed or quality. A missing or damaged pair fails the comparison. No automatic prediction fills a gap.
+
 ## Optional private fixture and replay
 
 The built-in demo needs no private audio. For another input, stage one authorized canonical 44,100 Hz PCM16 stereo file with a 44-byte WAVE header as `track.wav` in the device working directory. Pin it there once, before running the benchmark. Never reuse that directory for a different input.

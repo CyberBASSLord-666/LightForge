@@ -122,3 +122,26 @@ adb shell "cd '$device' && chmod 500 stitched && ./stitched \$(( (\$(stat -c %s 
 ```
 
 The comparator uses the same raised-cosine crossfade and checks every emitted sample, including the final partial frame. Each stream independently ranks positive changes of RMS between full 882-sample frames, selects up to 12 per 500 frames across the song (rounded up), and excludes five neighbouring frames either side. A CPU pick can have at most one HTP match within one frame. A match measures timing agreement between renders. It does not establish recognition accuracy.
+
+## Full Galaxy songs with paired-v2 and returns-v2
+
+The [two foreground runs](motif-returns-v2.json) used the installed Motif Lab build. Each ran fresh SCNet separation once, then used those notes to compare the original planner, paired-v1, paired-v2 and paired-v2 with Phrase dynamics. The last two produced identical placement counts. All four produced 7,446 transitions on A and 10,936 on B.
+
+| Track | Quick Mix | SCNet | Whole test | Same-lamp positions, v1 → v2 | Repeated sequences, v1 → v2 | Matched seconds | Release exchanges |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A, 208.051 s | 19.477 s | 70.124 s | 98.445 s | 5 → 9 | 0 → 2 | 52 | 7 |
+| B, 303.680 s | 35.365 s | 123.647 s | 173.779 s | 11 → 20 | 3 → 7 | 28 | 3 |
+
+The detector delivered 1,041 and 1,519 pitch-class frames. Timed exchanges moved supporting releases inside matched passages. All 717 source groups survived selection among four takes. Both winners replayed exactly, with zero fresh windows for the cache checks. The profiled outputs ended dark, had zero edge errors and stayed within 10 ms of the planned source times. That comparison tests digital timing. Vehicle response, instrument recognition accuracy and viewer preference need separate measurements.
+
+Two earlier attempts stopped at phase 4 immediately after Quick Mix. The old reports cannot distinguish a foreground change from another service refusal. The successful trials stayed in the foreground throughout, with a maximum sampled thermal status of 1. They predate the additional cache recovery, one-sample alignment and benchmark diagnostics in 002a424 and 0c79ad2. Test those changes separately on a rebuilt APK.
+
+## Full-song hybrid result on Track A
+
+The [private Studio trial](full-song/galaxy-a.json) completed all 41 passages on the Galaxy. It ran all 12 temporal layers with HTP work and CPU fallback. The frequency layers, front and both output heads used the CPU. Of 70,807 session calls, 29,520 targeted hybrid sessions. This was a separate Deux runner. The SCNet editor above still runs on CPU.
+
+Android reached thermal status 3 after 33 completed passages. The restart restored all 33 and completed the last eight. Timed prediction summed to 883.416 s for 208.051 s of audio, or 4.25 times the track duration. This includes 50.583 s of QNN setup and excludes cooldown, staging, subsequent analysis and show generation. Peak process RSS reached 3.29 GiB. A fresh local replay check verified all 36,700,160 bytes of each stitched stem without new inference.
+
+The six-worker CPU control reached thermal status 3 after two passages. The monitor stopped it and preserved both completed pairs. The private stage used an earlier checkpoint format. A read-only adapter verified each file and ran the same per-head metrics as [Compare.java](full-song/Compare.java). Each stream agreed on all 24 raw peak positions across these overlapping windows. The [independent reconstruction](stitched.cpp) treated the pair as a 15-second clip. All 18 peaks in each stream matched at the same 20 ms frame, with relative L2 errors of 0.208% for vocals and 0.189% for accompaniment. The last five seconds of this clip use the second window alone. The longer song would blend in the next passage.
+
+Cold setup made the first two passages slower overall on hybrid, 88.419 s versus 68.691 s. The second passage alone took 18.571 s hybrid versus 36.323 s CPU. The difference changes direction with setup and the control is incomplete. A whole-song acceleration claim requires both complete runs. Keep this provider experimental.

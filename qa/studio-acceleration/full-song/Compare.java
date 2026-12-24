@@ -86,29 +86,40 @@ public final class Compare {
         }
     }
 
-    public static void main(String[] args) throws Exception {
-        String tag = args[0];
-        File audio = load(tag);
-        int frames = frames(audio.toPath()), count = passages(frames);
-        Path htpDir = Paths.get("qnn/full-" + tag + "-htp"), cpuDir = Paths.get("qnn/full-" + tag + "-cpu");
-        boolean all = args.length == 1;
-        int[] indices = new int[all ? count : args.length - 1];
+    static int[] selection(String[] args, int count) throws IOException {
+        boolean prefix = args.length > 1 && "--prefix".equals(args[1]);
+        require(!prefix || args.length == 3, "Expected one prefix length");
+        int size = prefix ? Integer.parseInt(args[2]) : args.length == 1 ? count : args.length - 1;
+        require(size > 0 && size <= count, "Invalid comparison length");
+        int[] indices = new int[size];
         for (int k = 0; k < indices.length; k++) {
-            int i = all ? k : Integer.parseInt(args[1 + k]);
+            int i = prefix || args.length == 1 ? k : Integer.parseInt(args[1 + k]);
             indices[k] = i;
             require(i >= 0 && i < count && (k == 0 || i > indices[k - 1]), "Bad index");
+        }
+        return indices;
+    }
+
+    public static void main(String[] args) throws Exception {
+        String tag = args[0];
+        boolean saved = args.length == 1 || "--prefix".equals(args[1]);
+        File audio = saved ? canonical(tag) : load(tag);
+        int frames = frames(audio.toPath()), count = passages(frames);
+        Path htpDir = Paths.get("qnn/full-" + tag + "-htp"), cpuDir = Paths.get("qnn/full-" + tag + "-cpu");
+        int[] indices = selection(args, count);
+        for (int i : indices) {
             record(htpDir, i, 12);
-            if (all) record(cpuDir, i, 0);
+            if (saved) record(cpuDir, i, 0);
         }
         Head[] totals = {new Head(), new Head()};
         long cpuTotal = 0, htpTotal = 0;
-        try (NativeDeux runner = all ? null : new NativeDeux(new File("deux"), config(), null)) {
+        try (NativeDeux runner = saved ? null : new NativeDeux(new File("deux"), config(), null)) {
             for (int i : indices) {
                 JSONObject rec = record(htpDir, i, 12);
-                Path target = all ? cpuDir.resolve(i + ".pcm")
+                Path target = saved ? cpuDir.resolve(i + ".pcm")
                         : Files.createTempFile(Paths.get("qnn"), "spot-", ".pcm");
                 try {
-                    JSONObject control = all ? record(cpuDir, i, 0) : predict(runner, audio, i, target);
+                    JSONObject control = saved ? record(cpuDir, i, 0) : predict(runner, audio, i, target);
                     long cpuMs = control.getLong("ms"), htpMs = rec.getLong("ms");
                     JSONObject out = new JSONObject().put("index", i).put("cpuMs", cpuMs)
                             .put("htpMs", htpMs).put("cpuSetupMs", control.getLong("cpuSetupMs"))
@@ -124,13 +135,15 @@ public final class Compare {
                     System.out.println("spot " + out);
                     System.out.flush();
                 } finally {
-                    if (!all) Files.deleteIfExists(target);
+                    if (!saved) Files.deleteIfExists(target);
                 }
             }
         } finally {
             release();
         }
-        System.out.println("check-result " + new JSONObject().put("tag", tag).put("allCheckpoints", all)
+        System.out.println("check-result " + new JSONObject().put("tag", tag)
+                .put("allCheckpoints", saved && indices.length == count).put("trackPassages", count)
+                .put("thisProcessCalls", saved ? 0 : CALLS * indices.length)
                 .put("count", indices.length).put("cpuPassageMs", cpuTotal).put("htpPassageMs", htpTotal)
                 .put("head0", totals[0].report()).put("head1", totals[1].report())
                 .put("processPeakKiB", rss("VmHWM")));

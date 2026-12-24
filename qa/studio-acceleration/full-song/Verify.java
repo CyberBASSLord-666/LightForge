@@ -46,6 +46,16 @@ public final class Verify {
         }
         require(passages(44100 * 64) == 12 && passages(44100 * 208) == 41
                 && passages(44100 * 303) == 60, "Passage count");
+        require(java.util.Arrays.equals(Compare.selection(new String[]{"track", "--prefix", "2"}, 41),
+                new int[]{0, 1}), "Prefix must cover only completed passages");
+        require(Compare.selection(new String[]{"track"}, 41).length == 41, "Incomplete default control");
+        require(java.util.Arrays.equals(Compare.selection(new String[]{"demo", "2", "6", "10"}, 12),
+                new int[]{2, 6, 10}), "Selected controls");
+        reject(() -> Compare.selection(new String[]{"track", "--prefix"}, 41));
+        reject(() -> Compare.selection(new String[]{"track", "--prefix", "0"}, 41));
+        reject(() -> Compare.selection(new String[]{"track", "--prefix", "42"}, 41));
+        reject(() -> Compare.selection(new String[]{"track", "--prefix", "2", "6"}, 41));
+        reject(() -> Compare.selection(new String[]{"track", "1", "1"}, 41));
         Path first = dir.resolve("first.pcm");
         Files.copy(p, first);
         Mix m = new Mix();

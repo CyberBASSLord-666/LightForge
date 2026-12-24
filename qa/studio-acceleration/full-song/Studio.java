@@ -314,6 +314,8 @@ public final class Studio {
         JSONObject done = new JSONObject().put("tag", tag).put("backend", backend).put("frames", frames)
                 .put("passages", total).put("restored", restored).put("fresh", total - restored)
                 .put("calls", CALLS * total).put("htpRequestedCalls", 60 * depth * total)
+                .put("thisProcessCalls", CALLS * (total - restored))
+                .put("thisProcessHtpRequestedCalls", 60 * depth * (total - restored))
                 .put("passageMs", wall).put("cpuMs", cpu).put("timeMs", time).put("freqMs", freq)
                 .put("htpMs", hybrid).put("qnnSetupMs", setup).put("peakKiB", peak)
                 .put("thisProcessMs", now() - started).put("emittedPerStream", mix.emitted)

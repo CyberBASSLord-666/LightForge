@@ -20,6 +20,7 @@ out=$1
 [[ "$out" == test || ( ! -e "$out" && ! -L "$out" ) ]] || { echo 'Choose a new output directory' >&2; exit 2; }
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/lf-full.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
+sh "$here/test-monitor.sh"
 "$jdk/bin/javac" -version | grep -E '^javac 17[.]'
 check() {
     local got
@@ -57,8 +58,8 @@ clang="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-cl
     -Wall -Wextra -Werror "$here/assignment.cpp" -L"$tmp/outputs" -lonnxruntime -o "$tmp/outputs/epassign.so"
 "$d8" --lib "$android" --min-api 28 --release --output "$tmp/outputs/full.jar" \
     "$tmp/classes/com/cyberbasslord/lightforge/"*.class "$ort"
-cp "$here/run.sh" "$tmp/outputs/"
-(cd "$tmp/outputs" && sha256sum full.jar *.so run.sh >full.sum)
+cp "$here/run.sh" "$here/monitor.sh" "$tmp/outputs/"
+(cd "$tmp/outputs" && sha256sum full.jar *.so run.sh monitor.sh >full.sum)
 mkdir -- "$out"
 cp "$tmp/outputs/"* "$out/"
 (cd "$out" && sha256sum --check full.sum)

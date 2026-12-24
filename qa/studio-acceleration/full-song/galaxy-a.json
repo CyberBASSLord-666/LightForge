@@ -1,0 +1,111 @@
+{
+  "device": "Galaxy S26 Ultra, Android API 37, arm64-v8a",
+  "scope": "Separate private Studio CLI using Deux from 2.4.6, ONNX Runtime 1.25.1, QNN 2.42, 12 temporal layers requested on HTP with CPU fallback. CPU control uses the same private runtime and six workers. Benchmarks predate the source-only launcher changes in this directory. Numbers exclude editor and lighting. No audio, private fingerprints or compiled model contexts.",
+  "input": {
+    "tag": "A",
+    "sampleRate": 44100,
+    "stereoFrames": 9175040
+  },
+  "hybrid": {
+    "passages": 41,
+    "restoredOnResume": 33,
+    "freshOnResume": 8,
+    "calls": 70807,
+    "htpRequestedCalls": 29520,
+    "passageMs": 883416,
+    "cpuMs": 2057558,
+    "timeMs": 409072,
+    "freqMs": 264592,
+    "htpMs": 409072,
+    "qnnSetupMs": 50583,
+    "peakKiB": 3452400,
+    "resumedProcessMs": 170624,
+    "streams": 2,
+    "emittedPerStream": 9175040,
+    "finiteAndNonSilent": true,
+    "maxThermalStatus": 3
+  },
+  "replay": {
+    "mode": "verify",
+    "passages": 41,
+    "streams": 2,
+    "framesPerStream": 9175040,
+    "bytesPerStream": 36700160,
+    "rate": 44100,
+    "calls": 0,
+    "verifiedBytes": true,
+    "processMs": 751
+  },
+  "cpuControl": {
+    "completedPassages": 2,
+    "plannedPassages": 41,
+    "exitCode": 75,
+    "statusAtStart": 0,
+    "statusAtStop": 3,
+    "batteryTenthsCAtStart": 372,
+    "batteryTenthsCAtStop": 415
+  },
+  "windows": [
+    {
+      "index": 0,
+      "cpuMs": 32368,
+      "hybridMs": 69848,
+      "hybridSetupMs": 50041
+    },
+    {
+      "index": 1,
+      "cpuMs": 36323,
+      "hybridMs": 18571,
+      "hybridSetupMs": 0
+    }
+  ],
+  "raw": {
+    "trackPassages": 41,
+    "count": 2,
+    "thisProcessCalls": 0,
+    "allCheckpoints": false,
+    "cpuPassageMs": 68691,
+    "htpPassageMs": 88419,
+    "head0": {
+      "windows": 2,
+      "cpuPeaks": 24,
+      "htpPeaks": 24,
+      "exactPeaks": 24,
+      "peaks20": 24,
+      "maxAbs": 0.001516386866569519,
+      "relativeL2": 0.0025393789188178956,
+      "cosine": 0.9999967942626539
+    },
+    "head1": {
+      "windows": 2,
+      "cpuPeaks": 24,
+      "htpPeaks": 24,
+      "exactPeaks": 24,
+      "peaks20": 24,
+      "maxAbs": 0.0016400739550590515,
+      "relativeL2": 0.0027518032538337224,
+      "cosine": 0.9999962693523817
+    }
+  },
+  "twoWindowReconstruction": {
+    "samplesPerStream": 661500,
+    "passages": 2,
+    "vocals": {
+      "relativeL2": 0.002078941775,
+      "cosine": 0.9999978495,
+      "cpuPeaks": 18,
+      "htpPeaks": 18,
+      "exact": 18,
+      "within20": 18
+    },
+    "accompaniment": {
+      "relativeL2": 0.001894140585,
+      "cosine": 0.9999982277,
+      "cpuPeaks": 18,
+      "htpPeaks": 18,
+      "exact": 18,
+      "within20": 18
+    }
+  },
+  "fullSongSpeedup": null
+}
