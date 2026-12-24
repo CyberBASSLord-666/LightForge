@@ -201,3 +201,51 @@ test('isolated matches, flat lines, incompatible pans and locked scenes cannot t
   assert(disabled.validation.valid);
   assert(notes(disabled).every(c=>!['left-tail','left-repeater'].includes(c.id)));
 });
+
+function sparseReturn(times=[1.22,2.61,4.22,5.61],firstPan=0){
+  const m=song(),beats=Array.from({length:32},(_,i)=>i*.5);
+  Object.assign(m,{duration:16,beats,downbeats:beats.filter((_,i)=>i%4===0),
+    sections:[{start:0,end:16,energy:.9}],scnet:{provider:Q.PROVIDER,motifRouting:'paired-v3'}});
+  const attacks=times.concat(times.map(t=>t+8));
+  m.nativeCues.frames=16*44100;
+  m.nativeCues.melody=attacks.map((t,i)=>[
+    Math.round((t+.017)*44100),7,810,[52,56,54,59][i%4]+(i<4?0:5),i<4?firstPan:-820]);
+  m.onsets=attacks.map(time=>({time,band:'mid',strength:.94}));
+  return m;
+}
+test('a sparse transposed return reuses a three-lamp path without another attack',()=>{
+  const m=sparseReturn(),before=render({...m,scnet:{...m.scnet,motifRouting:'paired-v2'}});
+  const after=render(m),audit=Q.differences(before,after);
+  assert.equal(before.choreography.lighting.sourceAccents.repeatSequences,0);
+  assert.equal(audit.repeatTriples,1);
+  assert.equal(audit.verifiedReturningSlots,3);
+  assert.equal(audit.afterTransitions,audit.beforeTransitions);
+  assert.equal(audit.edgeErrors+audit.outsideExterior,0);
+  assert.ok(after.validation.valid&&audit.darkEnd&&audit.minHoldMs>=100);
+  const path=notes(after).filter(c=>c.melodicMotif).map(c=>c.id);
+  assert.deepEqual(path.slice(0,3),path.slice(3));
+  assert.equal(new Set(path).size,3);
+  const spans=show=>notes(show).map(c=>[c.sourceEventTime,c.a,c.b,c.midi]);
+  assert.deepEqual(spans(after),spans(before));
+  assert.deepEqual(E.fseq(after),E.fseq(render(structuredClone(m))));
+});
+
+test('long lines preserve short routes and reject disconnected or competing gestures',()=>{
+  const original=ornamentedPhrase();
+  assert.deepEqual(E.fseq(render(original)),E.fseq(render({...original,scnet:{...original.scnet,motifRouting:'paired-v3'}})));
+  const different=sparseReturn();
+  different.nativeCues.melody[6][3]+=3;
+  const singleClass=sparseReturn();
+  singleClass.nativeCues.melody.forEach((row,i)=>{row[3]=52+12*(i%2);});
+  const rest=sparseReturn();
+  rest.activityRanges=[{start:0,end:3},{start:4,end:16}];
+  for(const m of [different,singleClass,rest,sparseReturn(undefined,820),sparseReturn([1.22,1.49,5.75,6.10])]){
+    const after=render(m);
+    assert.equal(after.choreography.lighting.sourceAccents.repeatSequences,0);
+    assert.deepEqual(E.fseq(after),E.fseq(render({...m,scnet:{...m.scnet,motifRouting:'paired-v2'}})));
+  }
+  const m=sparseReturn();
+  assert.equal(notes(render(m,{sectionOverrides:{0:{seed:3}}})).length,0);
+  assert.equal(render(m,{outputEnabled:{'left-tail':false,'left-repeater':false}})
+    .choreography.lighting.sourceAccents.repeatSequences,0);
+});

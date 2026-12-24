@@ -95,17 +95,24 @@
   // start with pairs of already-rendered notes and look for the same interval
   // over a similar span. Verify a single transposition against the intervening
   // and adjacent attacks. Octave errors can change register but not pitch class.
-  function returningLines(anchors,canJoin){
+  function returningLines(anchors,canJoin,claimed=null){
     const candidates=[];
+    // A second search can follow a sparser melodic line across a longer
+    // phrase. Keep every placed short route, including its lamp choices.
+    // Its notes may corroborate the phrase but cannot be routed twice.
+    const wide=claimed!==null,available=x=>x.gesture&&(!wide||!claimed.has(x));
     const order=(a,b)=>b.lit.length-a.lit.length||b.score-a.score;
     for(const lane of [6,7]){
       const notes=anchors.filter(x=>x.note.lane===lane).sort((a,b)=>a.time-b.time||b.weight-a.weight);
-      const played=notes.filter(x=>x.gesture),index=new Map();
+      const played=notes.filter(available),index=new Map();
       const pitch=x=>x.note.midi;
+      // Each line needs two disjoint occurrences and two distinct lit
+      // pitch classes. Avoid repeated searches through a one-tone ostinato.
+      if(played.length<4||!played.some(x=>(pitch(x)-pitch(played[0]))%12!==0))continue;
       function match(a,b,c,d,choices){
         const span=b.time-a.time,drift=d.time-c.time-span,gap=c.time-b.time;
-        if(gap<.45||Math.abs(drift)>.045+.04*span)return;
-        const margin=Math.min(1.25,(gap-.1)/2),transpose=pitch(c)-pitch(a);
+        if(gap<.45||Math.abs(drift)>.045+.04*span||wide&&Math.abs(drift)>.20)return;
+        const margin=Math.min(wide?2.5:1.25,(gap-.1)/2),transpose=pitch(c)-pitch(a);
         const first=lower(notes,a.time-margin,'time'),last=lower(notes,b.time+margin,'time');
         let j=lower(notes,c.time-margin,'time'),error=0;
         const stop=lower(notes,d.time+margin,'time'),size=Math.max(last-first,stop-j);
@@ -133,8 +140,11 @@
         // pairs. Two-pitch figures need two extra supporting attacks.
         if(pairs.length<4||classes.size<2||classes.size===2&&pairs.length<6||
            pairs.length/coverage<.35||pairs.at(-1)[0].time-pairs[0][0].time<.5)return;
-        const lit=pairs.filter(([x,y])=>x.gesture&&y.gesture);
+        const lit=pairs.filter(([x,y])=>available(x)&&available(y));
         if(!lit.some(([x,y])=>x===a&&y===c)||!lit.some(([x,y])=>x===b&&y===d))return;
+        // For a long answer require supporting evidence inside the line,
+        // so two nearby flurries cannot bridge an unrelated middle.
+        if(wide&&span>3.2&&!pairs.some(([x])=>x.time>a.time+.2*span&&x.time<b.time-.2*span))return;
         // An ostinato can produce thousands of near-identical matches.
         // Retain four distinct alternatives per start, not every alignment.
         const line={lit,score:pairs.length+pairs.length/coverage-error};
@@ -150,7 +160,7 @@
         const c=played[i],choices=[];
         for(let j=i+1;j<played.length;j++){
           const d=played[j],span=d.time-c.time;
-          if(span>3.2)break;
+          if(span>(wide?6.4:3.2))break;
           if(c.scene!==d.scene||!canJoin(c,d))continue;
           // Bound work for a long ostinato even on a dense 10-minute song.
           const interval=(pitch(d)-pitch(c)+72)%12,bin=Math.floor(span/.2);
@@ -1315,7 +1325,8 @@
         const protectedStarts=new Set(times.filter(c=>c.sourceAccent||c.manual||c.role||
           c.kind==='movement arrival'||c.semanticTargetAttack||c.semanticRhythmAttack).map(c=>c.a));
         const realized=new Map();
-        const extended=m.motifRouting==='paired-v2',paired=extended||m.motifRouting==='paired-v1';
+        const longLines=m.motifRouting==='paired-v3';
+        const extended=longLines||m.motifRouting==='paired-v2',paired=extended||m.motifRouting==='paired-v1';
         const routes=new Map(),blocked=new Map(),echoes=new Set(),rendered=new Set();
         const reject=(anchor,reason)=>{
           if(paired&&anchor.motif)blocked.set(anchor,reason);
@@ -1523,7 +1534,13 @@
             !guides.some(g=>g.start<Math.max(a.time,b.time)&&g.end>Math.min(a.time,b.time));
           const shared=new Set();
           sourceAccents.extendedMotifs=0;
-          for(const {lit} of returningLines(anchors,canJoin)){
+          // Run the original pass to completion before looking at the
+          // remaining lamps. Never trade a placed return for a longer guess.
+          function* lines(){
+            yield* returningLines(anchors,canJoin);
+            if(longLines)yield* returningLines(anchors,canJoin,shared);
+          }
+          for(const {lit} of lines()){
             const matched=[],originals=[],used=new Set();
             for(const [x,y] of lit){
               if(shared.has(x)||shared.has(y))continue;

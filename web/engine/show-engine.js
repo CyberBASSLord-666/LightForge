@@ -539,7 +539,7 @@
         m.nativeHits=nativeHits;
         m.nativeProvider=music.nativeCues.provider;
         m.nativeMelody=LIGHTS.nativeMelody?.(music.nativeCues);
-        if(music.scnet?.provider===m.nativeProvider&&['paired-v1','paired-v2'].includes(music.scnet.motifRouting))m.motifRouting=music.scnet.motifRouting;
+        if(music.scnet?.provider===m.nativeProvider&&['paired-v1','paired-v2','paired-v3'].includes(music.scnet.motifRouting))m.motifRouting=music.scnet.motifRouting;
       }
     }
     if(m.silent&&s.manualCues.length){const i=warnings.findIndex(w=>w.includes('This audio is silent.'));if(i>=0)warnings[i]='This audio is silent. Automatic choreography is disabled; your manual cues still play.';}
