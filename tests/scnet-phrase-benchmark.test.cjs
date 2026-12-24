@@ -4,6 +4,7 @@ const vm=require('node:vm'),fs=require('node:fs'),{webcrypto,createHash}=require
 const E=require('../web/engine/show-engine.js'),P=require('../web/engine/light-planner.js');
 const V=require('../web/engine/vehicle-profile.js'),T=require('../web/engine/take-selection.js');
 const Q=require('../play/scnet-qa.js'),D=require('../play/scnet-dynamics.js');
+const {arrangementMetrics}=require('../qa/show-comparison/arrangement-metrics.cjs');
 const code=fs.readFileSync(require.resolve('../play/scnet-qa.js'),'utf8');
 
 test('returns require distinct onsets and complete pulses on the same lamp and motif position',()=>{
@@ -57,7 +58,7 @@ function editor({phrase=false,repeat=false,storage=new Map(),bridge={}}={}){
     }};
   const app={state,currentShowMatches:()=>true,captureSnapshot:()=>({...state}),generate(){generations++;quick();},
     saveProject:()=>true,restoreSnapshot:snap=>Object.assign(state,snap)};
-  vm.runInNewContext(code,{Android:android,LightForgeApp:app,ShowCompiler:compiler,ShowEngine:E,
+  vm.runInNewContext(code,{arrangementMetrics,Android:android,LightForgeApp:app,ShowCompiler:compiler,ShowEngine:E,
     VehicleProfile:V,LightPlanner:P,ScnetDynamics:D,AbortController,performance:{now:()=>now},crypto:webcrypto,
     setInterval:fn=>{update=fn;},setTimeout:(fn,n)=>{if(n===1300)launch=fn;else{now+=n;fn();}},
     localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
@@ -176,6 +177,27 @@ test('the phrase marker compares all three controls on each fresh separation and
     assert.equal(r.cacheWindows,0);
     assert(r.takeReplays&&r.takes===4);
   }
-  assert.equal(e.state.music.scnet.motifRouting,'paired-v2');
+  assert.equal(e.state.music.scnet.motifRouting,'paired-v3');
+  assert.equal(e.state.music.scnet.arrangement,'arc-v1');
+  assert(report.arrangement.sourceTimesPreserved);
+  assert.equal(report.arrangement.changes.version,1);
+  assert.equal(report.arrangement.selectedChanges.version,1);
+  // ScnetQaFiles rejects non-digest strings at any nesting depth.
+  JSON.stringify(report,function(key,value){
+    if(Array.isArray(this)){assert(Number.isFinite(value));return value;}
+    if(key)assert.match(key,/^[A-Za-z][A-Za-z0-9_]{0,47}$/);
+    if(typeof value==='string')assert.match(value,/^[a-fA-F0-9]{64}$/);
+    return value;
+  });
+  assert(report.arrangement.after.starts<=report.arrangement.before.starts);
   assert.equal(e.state.music.scnet.backingProfile,D.PROFILE);
+});
+
+test('earlier QA bridges retain native foreground enforcement without the optional status method',async()=>{
+  const old={scnetBenchmarkGate:undefined};
+  const {report}=await editor({bridge:old,phrase:true}).run();
+  assert.equal(report.passed,true);
+  const rejected=await editor({bridge:{...old,startScnetFresh:()=>''}}).run();
+  assert.equal(rejected.report.passed,false);
+  assert.equal(rejected.report.startRejected,true);
 });

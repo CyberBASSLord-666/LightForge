@@ -118,3 +118,30 @@ test('staged profile requires linked recurrence evidence before echoing a phrase
   assert.equal(stale.show.choreography.lighting.backingDynamics.returns,undefined);
   assert.deepEqual(D.lampTimes(trial.show.frames),D.lampTimes(stale.show.frames));
 });
+
+test('staged arc persists through selection and restore, and source-bound automatic takes retain restraint',async t=>{
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'lightforge-arc-'));
+  t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
+  const dir=stage(folder),music=fixture();
+  music.scnet={...music.scnet,motifRouting:'paired-v3',arrangement:'arc-v1'};
+  music.impacts=[{time:12,strength:.94}];
+  const settings={nativeAccents:true,sourceAccents:true,motifEvolution:true,dance:'off',stepMs:20,mainBeamAccents:true};
+  const input={action:'generate',music:D.configure(music,true),settings};
+  const trial=await worker(dir,input);
+  const selected=await worker(dir,{...input,action:'select',expectedHash:trial.compiled.sha256});
+  assert(selected.show.choreography.lighting.arrangement.removedCues>0);
+  const restored=await worker(dir,{...input,settings:selected.settings,action:'restore',compiled:selected.compiled});
+  assert.deepEqual(restored.show.frames,selected.show.frames);
+  const takes=require('../web/engine/section-takes.js');
+  const overrides={};
+  for(const scene of trial.show.sections){
+    const row=takes.settingsFor({},scene,'dramatic',2).sectionOverrides[scene.index];
+    row.take.sourceProvider=Q.PROVIDER;
+    overrides[scene.index]=row;
+  }
+  const direct=await worker(dir,{...input,settings:{...settings,sectionOverrides:overrides}});
+  assert(direct.show.choreography.lighting.arrangement.removedCues>0);
+  for(const row of Object.values(overrides))delete row.take.sourceProvider;
+  const manual=await worker(dir,{...input,settings:{...settings,sectionOverrides:overrides}});
+  assert.equal(manual.show.choreography.lighting.arrangement.removedCues,0);
+});

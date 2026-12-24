@@ -28,7 +28,7 @@ import org.json.JSONObject;
  * No partial state is persisted. An interrupted job requires a fresh explicit run.
  */
 public final class ScnetService extends Service {
-    static final String PACKAGE = "com.cyberbasslord.lightforge.scnetmotif";
+    static final String PACKAGE = "com.cyberbasslord.lightforge.scnetdrama";
     private static final String PROVIDER = "scnet-982289314941-ort1251-w485100-s363825-v1-treble-v2-melody-v1";
     private static final String CHANNEL = "advanced-qa";
     private static final int NOTICE = 5813;

@@ -9,6 +9,7 @@ VERSION=json.loads((ROOT/'version.json').read_text())['name']
 OUT=ROOT/('qa/release-'+VERSION)
 OUT.mkdir(parents=True,exist_ok=True)
 TESTS=['device-analysis-advice.test.cjs','privacy.test.cjs','quick-only.test.cjs','quick-window.test.cjs','native-cues.test.cjs','take-selection.test.cjs',
+       'scnet-arc.test.cjs','../qa/show-comparison/arrangement-metrics.test.cjs',
        'scnet-harmonics.test.cjs','scnet-dynamics.test.cjs','scnet-phrase-benchmark.test.cjs',
        'director-takes.test.cjs','take-scorecard.test.cjs','priority-contrast.test.cjs',
        'passage-estimate.test.cjs','section-takes.test.cjs','preview-cinematic.test.cjs',
@@ -97,7 +98,10 @@ REGRESSION_EXTRA_INPUTS=(
     'docs/privacy.html',
     'tools/inference_replay_policy.json',
     # The production job checks out the Android and web trees without play/.
-    # The isolated SCNet tests load both scripts and the staging policy.
+    # Restore the isolated Android planner and its comparison tools for Node.
+    'qa/show-comparison/arrangement-metrics.cjs',
+    'qa/show-comparison/arrangement-metrics.test.cjs',
+    'play/scnet-arc.js',
     'play/scnet-dynamics.js',
     'play/scnet-qa.js',
     'play/qualification.json',

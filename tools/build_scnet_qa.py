@@ -18,8 +18,8 @@ from play_qa import sha
 
 ROOT = b.ROOT
 STAGE = b.PLAY / 'build/staged-scnet-qa'
-APP = b.PACKAGE + '.scnetmotif'
-LABEL = 'LightForge Motif Lab'
+APP = b.PACKAGE + '.scnetdrama'
+LABEL = 'LightForge Drama Lab'
 OUT = ROOT / 'build/play/scnet-qa'
 ABI = 'arm64-v8a'
 NATIVE = 'liblightforge_scnet.so'
@@ -42,9 +42,11 @@ def inject(stage):
     b.require(html.count(tag) == 1, 'Expected one script insertion point')
     index.write_text(html.replace(tag, tag+'<script defer src="engine/scnet-dynamics.js"></script>'
                                   '<script defer src="scnet-qa.js"></script>'))
-    shutil.copyfile(b.PLAY/'scnet-qa.js', stage/'assets/scnet-qa.js')
+    metrics = ROOT/'qa/show-comparison/arrangement-metrics.cjs'
+    (stage/'assets/scnet-qa.js').write_bytes(metrics.read_bytes() + b'\n' + (b.PLAY/'scnet-qa.js').read_bytes())
     engine = stage/'assets/engine'
-    shutil.copyfile(b.PLAY/'scnet-dynamics.js', engine/'scnet-dynamics.js')
+    (engine/'scnet-dynamics.js').write_bytes((b.PLAY/'scnet-arc.js').read_bytes() + b'\n'
+                                             + (b.PLAY/'scnet-dynamics.js').read_bytes())
 
     # Bind only this QA copy. Refuse to silently miss or duplicate a hook
     # when the shared compiler changes. Production sources stay untouched.
@@ -56,7 +58,7 @@ def inject(stage):
 
     marker = "    show.synchronization=measured(timing,"
     replace_once('show-engine.js', marker,
-                 '    if(music.scnet?.backingProfile!==undefined)root.ScnetDynamics.apply(show,music);\n'+marker)
+                 '    if(music.scnet?.backingProfile!==undefined||music.scnet?.arrangement!==undefined)root.ScnetDynamics.apply(show,music);\n'+marker)
     marker = "'show-engine.js','take-selection.js');"
     replace_once('worker.js', marker, marker+"\nimportScripts('scnet-dynamics.js');")
     replace_once('worker.js', 'const chosen=TakeSelection.select(', 'const chosen=ScnetDynamics.select(')
@@ -155,7 +157,7 @@ def main():
         key = Path(scratch)/'test.p12'
         subprocess.run(['keytool','-genkeypair','-keystore',key,'-storepass:env','LF_QA_PASSWORD',
                         '-keyalg','RSA','-keysize','3072','-validity','365','-alias','qa',
-                        '-dname','CN=LightForge Motif Lab'], env=dict(os.environ,LF_QA_PASSWORD=password),check=True)
+                        '-dname','CN=LightForge Drama Lab'], env=dict(os.environ,LF_QA_PASSWORD=password),check=True)
         sign_and_verify(key,password,source)
 
 

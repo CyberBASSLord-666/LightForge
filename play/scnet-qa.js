@@ -22,7 +22,7 @@
     const nativeCues=join?{...c,lanes:227,events:c.events.concat(stereo.events)
       .sort((a,b)=>a[0]-b[0]||a[1]-b[1])}:c;
     check(planner.nativeEvents(nativeCues,music.duration));
-    return {...music,nativeCues,scnet:{provider:PROVIDER,motifRouting:'paired-v2',modelSHA256:MODEL,
+    return {...music,nativeCues,scnet:{provider:PROVIDER,motifRouting:'paired-v3',modelSHA256:MODEL,
       sourceSHA256:result.sourceSHA256,windows:result.windows,stereoProvider:stereo?.provider||null,
       separateMix:join?null:stereo,elapsedMs:result.elapsedMs,cached:result.cached===true}};
   }
@@ -92,6 +92,16 @@
       darkEnd:after.frames.subarray(-200).every(v=>v===0)};
   }
 
+  // The Android QA bridge accepts numeric measurements and digests only.
+  // Leave internal profile names in the editor, never in the report.
+  function arcStats(show){
+    const value=show.choreography.lighting.arrangement;
+    if(!value)return null;
+    const {profile,...counts}=value;
+    check(profile==='arc-v1'&&Object.values(counts).every(Number.isFinite));
+    return {version:1,...counts};
+  }
+
   function verifyGestures(metrics){
     check(!metrics.outsideExterior&&metrics.afterTransitions<=metrics.beforeTransitions&&
       !metrics.edgeErrors&&metrics.sourceEdges===metrics.groups&&
@@ -154,7 +164,8 @@
     const stats=state.show?.choreography?.lighting?.backingDynamics;
     const detail=!eligible()?'Use 20 ms timing, zero global offset and no manual cues, vocal edits or calibration.':
       current&&!active?'Preview source accents to compare phrase dynamics.':
-      shaped&&stats?(stats.shorter+stats.longer)+' backing holds adjusted · '+(stats.returns?.exchanges||0)+' changes for repeated phrases.':
+      shaped&&stats?(state.show.choreography.lighting.arrangement?.removedStarts??0)+' supporting flashes removed · '+
+        (stats.shorter+stats.longer)+' backing holds adjusted · '+(stats.returns?.exchanges||0)+' changes for repeated phrases.':
       'Give quiet passages space and echo returning phrases without adding flashes.';
     if(hint.textContent!==detail)hint.textContent=detail;
     const compareTitle=active?'Preview without source accents':'Preview source accents';
@@ -178,16 +189,20 @@
   // never retry a rejected service start or a failed native job.
   async function benchmarkReady(report,signal){
     const start=performance.now();
-    let gate=android.scnetBenchmarkGate();
+    // Earlier lab bridges enforce foreground ownership at start but lack
+    // the separate status method. Web visibility is only a wait hint.
+    const gateStatus=()=>typeof android.scnetBenchmarkGate==='function'?
+      android.scnetBenchmarkGate():document.hidden?1:0;
+    let gate=gateStatus();
     if(gate===1){
       const previous=status.textContent;
-      status.textContent='Return to Motif Lab to continue the benchmark.';
+      status.textContent='Return to LightForge to continue the benchmark.';
       do{
         await delay(250);
         assertActive(signal);
         report.foregroundWaitMs=elapsed(start);
         if(report.foregroundWaitMs>=90000)break;
-        gate=android.scnetBenchmarkGate();
+        gate=gateStatus();
       }while(gate===1);
       status.textContent=previous;
     }
@@ -254,6 +269,7 @@
       report.phase=5;
       const enriched=previous?quick(snap.music):enrich(snap.music,result,project.sourceSHA256,root.LightPlanner);
       const music=optIn?dynamics.configure(enriched,true):enriched;
+      if(optIn)music.scnet.arrangement='arc-v1';
       const settings={...snap.settings};
       if(previous){
         delete settings.sourceAccents;
@@ -283,8 +299,23 @@
           const comparisonStart=performance.now();
           const baseline=dynamics.configure(music,false);
           const legacy={...baseline,scnet:{...baseline.scnet}};
+          delete legacy.scnet.arrangement;
           delete legacy.scnet.motifRouting;
-          const prior={...baseline,scnet:{...baseline.scnet,motifRouting:'paired-v1'}};
+          const prior={...legacy,scnet:{...legacy.scnet,motifRouting:'paired-v1'}};
+          const v2=dynamics.configure({...legacy,scnet:{...legacy.scnet,motifRouting:'paired-v2'}},true);
+          const comparison=await root.ShowCompiler.generate(v2,settings,()=>{},signal);
+          assertActive(signal);check(owns()&&comparison.show.validation.valid);
+          const measure=show=>root.arrangementMetrics(show,music);
+          const compareSources=show=>show.lightEvents.filter(c=>c.sourceAccent)
+            .map(c=>JSON.stringify([c.a,c.b,c.sourceAccent,c.sourceEventTime])).sort();
+          report.arrangement={before:measure(comparison.show),after:measure(next.show),changes:arcStats(next.show),
+            previous:differences(snap.show,comparison.show),
+            sourceTimesPreserved:JSON.stringify(compareSources(comparison.show))===JSON.stringify(compareSources(next.show))};
+          const oldTake=await root.ShowCompiler.select(v2,settings,comparison.compiled.sha256,()=>{},signal);
+          assertActive(signal);check(owns()&&oldTake.show.validation.valid);
+          report.arrangement.previousSelected=measure(oldTake.show);
+          verifyGestures(report.arrangement.previous);
+          check(report.arrangement.sourceTimesPreserved&&report.arrangement.previous.outsideExterior===0);
           for(const [name,input] of [['legacy',legacy],['prior',prior],['baseline',baseline]]){
             const control=await root.ShowCompiler.generate(input,settings,()=>{},signal);
             assertActive(signal);check(owns()&&control.show.validation.valid);
@@ -292,7 +323,7 @@
             verifyGestures(report[name]);
             if(name==='baseline'){
               const stats=next.show.choreography?.lighting?.backingDynamics;
-              check(stats?.profile===dynamics.PROFILE&&music.scnet.motifRouting==='paired-v2');
+              check(stats?.profile===dynamics.PROFILE&&music.scnet.motifRouting==='paired-v3');
               const delta=differences(control.show,next.show);
               check(!delta.outsideExterior&&delta.beforeTransitions===delta.afterTransitions&&
                 dynamics.verify(control.show.frames,next.show.frames,control.show.lightEvents)===stats.saved);
@@ -341,6 +372,8 @@
         const review=differences(next.show,selected.show);
         report.selectedGroups=review.sourceEdges;
         if(phrase){
+          report.arrangement.selected=root.arrangementMetrics(selected.show,music);
+          report.arrangement.selectedChanges=arcStats(selected.show);
           report.selectedReturningSlots=review.verifiedReturningSlots;
           check(report.takes===4&&report.selectedReturningSlots===report.verifiedReturningSlots);
         }
@@ -376,6 +409,10 @@
       update();return;
     }
     const music=changeProfile?dynamics.configure(snap.music,profile):snap.music;
+    if(changeProfile&&music.scnet.motifRouting==='paired-v3'){
+      if(profile)music.scnet.arrangement='arc-v1';
+      else delete music.scnet.arrangement;
+    }
     if(!changeProfile){
       settings.sourceAccents=!active;
       settings.nativeAccents=active?snap.music.scnet.wasStereo===true:true;

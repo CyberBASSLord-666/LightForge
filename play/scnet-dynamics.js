@@ -2,6 +2,7 @@
 // Loaded only by the isolated app and Node tools, never by the release app.
 (function(root){
 'use strict';
+const arc=root.ScnetArc||(typeof require==='function'&&require('./scnet-arc.js'));
 const P=root.LightPlanner||(typeof require==='function'&&require('../web/engine/light-planner.js'));
 const R=root.LightForgeRecurrence||(typeof require==='function'&&require('../web/analysis/recurrence.js'));
 const vehicle=root.VehicleProfile||(typeof require==='function'&&require('../web/engine/vehicle-profile.js'));
@@ -366,6 +367,11 @@ function configure(music,enabled){
 // Run after take planning and before sync, quality, preview and frame storage.
 // A failed guard rejects this compilation and leaves the saved show intact.
 function apply(show,music){
+  if(music.scnet?.arrangement!==undefined){
+    check(music.scnet.arrangement===arc.profile&&music.scnet.motifRouting==='paired-v3'&&
+      music.scnet.provider===PROVIDER&&music.nativeCues?.provider===PROVIDER,'Unsupported arrangement profile.');
+    if(show.settings.sourceAccents&&show.settings.nativeAccents)arc.arrange(show,music,P.context(music));
+  }
   if(music.scnet?.backingProfile===undefined)return;
   check([PROFILE,LEGACY_PROFILE].includes(music.scnet.backingProfile)&&music.scnet.provider===PROVIDER&&
     music.nativeCues?.provider===PROVIDER,'Unsupported phrase dynamics profile.');
