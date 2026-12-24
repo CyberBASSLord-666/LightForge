@@ -24,7 +24,9 @@ Fresh Quick Mix passes the current job’s five pitch-class frames per second to
 
 Find best take verifies the current arrangement, ranks the original four candidates before these hold changes and regenerates the winner with the profile applied. The score describes the arrangement before this adjustment. The worker verifies the resulting frames before saving. The project stores the versioned profile on its own SCNet record, so earlier projects retain their exact input digest and standard rendering when the switch stays off. An unmarked Android benchmark keeps this option off to maintain the existing baseline. The phrase marker below enables the comparison.
 
-Quick Mix forwards the current pitch classes even if shared storage fills up or the cache entry disappears before recurrence starts. For a track with an odd number of stereo sample frames, the 22,050 Hz analysis can finish one 44,100 Hz sample after playback. New Quick Mix shows align the final section to playback. Reopening a saved show leaves the original timing intact. If you turn Musical expression back on, the editor checks the original section, attack and energy data before carrying those pitch classes across the one-sample adjustment.
+Quick Mix forwards the current pitch classes even if shared storage fills up or the cache entry disappears before recurrence starts. When Quick Mix resumes a saved rhythm after the shared features have been evicted, it can reuse the same job’s verified recurrence record. The original timing, sections, attack and energy data must agree. New measurements take precedence.
+
+For a track with an odd number of stereo sample frames, the 22,050 Hz analysis can finish one 44,100 Hz sample after playback. New Quick Mix shows align the final section to playback. Reopening a saved show leaves the original timing intact. If you turn Musical expression back on, the editor checks the original section, attack and energy data before carrying those pitch classes across the one-sample adjustment.
 
 Run the staged worker and reference checks from the repository root with Node.js and Python 3 available.
 

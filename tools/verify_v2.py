@@ -96,6 +96,11 @@ REGRESSION_EXTRA_INPUTS=(
     'docs/EXPERIMENTAL_HOST_QUALIFICATION.md',
     'docs/privacy.html',
     'tools/inference_replay_policy.json',
+    # The production job checks out the Android and web trees without play/.
+    # The isolated SCNet tests load both scripts and the staging policy.
+    'play/scnet-dynamics.js',
+    'play/scnet-qa.js',
+    'play/qualification.json',
 )
 
 def hashes():

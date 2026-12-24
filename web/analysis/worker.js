@@ -155,9 +155,19 @@ function recurrenceMarker(api,evidence,sidecar){
  return {schemaVersion:1,enabled:true,cacheDomain:'recurrence',engineVersion:api.version,sidecarSchemaVersion:sidecar.schemaVersion,
   clock:sidecar.clock,duration:sidecar.duration,timelineFingerprint:sidecar.timelineFingerprint,evidenceFingerprint:sidecar.evidenceFingerprint};
 }
-function recurrenceCacheValid(record,timeline,currentEvidence,api){
+function recurrenceCacheValid(record,timeline,currentEvidence,api,restoredQuick=null){
  try{
   if(!record||record.schemaVersion!==1||record.kind!=='recurrence-analysis-cache'||record.engineVersion!==api.version||typeof record.timelineFingerprint!=='string'||typeof record.evidenceFingerprint!=='string'||!record.evidence||!record.sidecar)return false;
+  // The rhythm checkpoint has no pitch bins. On a shared cache miss, compare
+  // the job's saved bins against the reconstructed timeline and current energy.
+  // These bins are only used for validation, never to build a new sidecar.
+  if(restoredQuick&&record.evidence.chroma!==null){
+   const {chroma,chromaStep}=record.evidence;
+   if(currentEvidence.chroma!==null||chromaStep!==.2||!Array.isArray(chroma)||
+      chroma.length!==Math.ceil(Math.ceil(restoredQuick.duration*50)/10)*12||
+      api.timelineFingerprint(self.LightForgeSemanticTimeline.build(restoredQuick))!==record.timelineFingerprint)return false;
+   currentEvidence={...currentEvidence,chroma,chromaStep};
+  }
   const currentEvidenceCheck=api.validateEvidence(currentEvidence,timeline);
   if(!currentEvidenceCheck?.valid)return false;
   const evidenceCheck=api.validateEvidence(record.evidence,timeline);
@@ -199,7 +209,10 @@ async function ensureRecurrenceAnalysis(result,options,store,telemetry,featureCo
  if(!evidenceCheck?.valid)throw Error('Recurrence evidence validation failed: '+(evidenceCheck?.errors||[]).join('; ').slice(0,512));
  let cached=null;
  try{cached=await store.read('recurrence');}catch(_){telemetry.cache('recurrence','corrupt');}
- if(cached&&recurrenceCacheValid(cached,timeline,evidence,api)){
+ const quick=options.analysisQuality==='quick';
+ const restoredQuick=quick&&typeof options.workId==='string'&&/^[a-f0-9]{64}$/.test(options.workId)&&
+  evidenceInput.quickRhythmWorkId===options.workId&&store.key===options.workId?result:null;
+ if(cached&&(!quick||cached.workId===options.workId)&&recurrenceCacheValid(cached,timeline,evidence,api,restoredQuick)){
   attachRecurrenceAnalysis(result,api,cached.evidence,cached.sidecar);
   telemetry.cache('recurrence','restore');
   return {enabled:true,restored:true,sidecar:cached.sidecar};
@@ -215,6 +228,7 @@ async function ensureRecurrenceAnalysis(result,options,store,telemetry,featureCo
  const sidecar=telemetry.measure('performance.structural_analysis',()=>api.build(timeline,evidence),{scope:'optional-recurrence-sidecar-construction'}),sidecarCheck=api.validate(sidecar,timeline,evidence);
  if(!sidecarCheck?.valid)throw Error('Recurrence sidecar validation failed: '+(sidecarCheck?.errors||[]).join('; ').slice(0,512));
  const record={schemaVersion:1,kind:'recurrence-analysis-cache',engineVersion:api.version,timelineFingerprint:sidecar.timelineFingerprint,evidenceFingerprint:sidecar.evidenceFingerprint,evidence,sidecar};
+ if(quick)record.workId=options.workId;
  await store.write('recurrence',record);
  attachRecurrenceAnalysis(result,api,evidence,sidecar);
  telemetry.cache('recurrence','write');
@@ -444,11 +458,14 @@ async function recurrenceEvidenceInput(result,options,config,telemetry){
  // version-bound shared record when it is available; no new decode, FFT, or
  // resample is permitted for recurrence analysis.
  const featureStore=config?await reusableRhythmFeatures(options,config,telemetry.resource,result?.duration):null;
- if(!featureStore)return input;
- let hit=null;
+ const missing=()=>current===undefined&&result?.quickRhythmWorkId?
+  {...input,quickRhythmWorkId:result.quickRhythmWorkId}:input;
+ if(!featureStore)return missing();
+ let hit;
  const phase=telemetry.begin('shared-feature.recurrence.read');
  try{hit=await featureStore.readFloat32(RHYTHM_FEATURE);}catch(_){telemetry.cache('shared-features','corrupt');}
  telemetry.end(phase,{hit:!!hit});
+ if(hit===null)return missing();
  const frames=Math.ceil(Number(result?.duration||0)*50);
  if(hit&&!validRhythmFeature(hit,frames,result.duration)){
   telemetry.cache('shared-features','corrupt');
@@ -556,6 +573,7 @@ self.onmessage=async e=>{
   const recurrencePhase=telemetry.begin('structure.recurrence');
   const recurrence=await ensureRecurrenceAnalysis(result,options,store,telemetry,featureConfig),sidecar=recurrence.sidecar;
   delete result.quickTones;
+  delete result.quickRhythmWorkId;
   telemetry.end(recurrencePhase,{enabled:recurrence.enabled,unavailable:recurrence.unavailable===true,reason:recurrence.reason||null,restored:recurrence.restored,motifCount:sidecar?.summary?.motifCount||0,repeatedSectionCount:sidecar?.summary?.repeatedSectionCount||0});
   if(recurrence.enabled)report(1,'Mapping recurring material','Validated generic repeated-section evidence saved',{checkpointSaved:true,analysisStage:stage});
   else report(1,'Mapping recurring material',recurrence.unavailable?'Base analysis complete; optional recurrence exceeds its evidence limit':'Opt-in recurrence analysis is disabled');
@@ -629,7 +647,10 @@ self.onmessage=async e=>{
     telemetry.end(hierarchyPhase,{restored:true,attached:hierarchy.attached,reused:hierarchy.reused,beatCount:hierarchy.hierarchy.beats.length,barCount:hierarchy.hierarchy.bars.length});
     if(hierarchy.attached)await store.write(stage,restored);
    }else if(Object.prototype.hasOwnProperty.call(restored,'rhythmHierarchy'))delete restored.rhythmHierarchy;
-   if(quick)finishQuickMix(restored,selected,models.frontend);
+   if(quick){
+    finishQuickMix(restored,selected,models.frontend);
+    if(recurrenceAnalysisEnabled(options))restored.quickRhythmWorkId=store.key;
+   }
   }
   // For shared voice inference, build the optional sidecar once in the
   // project-specific bass stage using the current project's reconciled clock.

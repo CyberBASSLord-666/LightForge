@@ -12,7 +12,7 @@ const onsets=Array.from({length:duration*5},(_,i)=>({time:i/5,band:'mid',strengt
 
 // Use the real rhythm and recurrence workers across a structured-clone
 // boundary. Supply known pitch classes independently of any ONNX session.
-async function stage(stage,value={},options={},shared){
+async function stage(stage,value={},options={},shared,records={}){
   const written={},messages=[];
   class FeatureExtractor{
     at=0;
@@ -29,7 +29,8 @@ async function stage(stage,value={},options={},shared){
     importScripts(){},postMessage:m=>messages.push(structuredClone(m)),ort:{env:{wasm:{}}},
     fetch:async name=>({json:async()=>name.endsWith('model-manifest.json')?models:{}}),
     LightForgeAnalysisStore:{contentAddress:async()=>'d'.repeat(64),
-      open:async()=>({read:async()=>null,write:async(k,v)=>{written[k]=structuredClone(v);}})},
+      open:async key=>({key,read:async k=>structuredClone(records[k]??null),
+        write:async(k,v)=>{written[k]=structuredClone(v);}})},
     LightForgeFeatureStore:shared&&{open:async()=>shared},
     LightForgeWavReader:class{async open(){this.duration=duration;} async mono22050(){return new Float32Array(0);}},
     LightForgeDSP:{FeatureExtractor,summarize:()=>({duration,onsets,beats:[],downbeats:[],waveform:[.8],
@@ -45,7 +46,7 @@ async function stage(stage,value={},options={},shared){
     options:{analysisQuality:'quick',workId,recurrenceAnalysis:true,...options}}});
   const result=messages.find(m=>m.type==='result');
   assert.ok(result,messages.find(m=>m.type==='error')?.message);
-  return {music:result.value,written};
+  return {music:result.value,written,restored:result.restored};
 }
 
 test('fresh Quick Mix forwards chroma only to recurrence for the same job and clock',async()=>{
@@ -90,6 +91,47 @@ test('Quick Mix keeps pitch classes when shared features cannot be written or di
   }
   assert.equal(writes,2);
   assert.equal(reads,3,'each rhythm stage reads once, with no second read for recurrence');
+});
+
+test('restored Quick Mix retains verified pitch classes after shared feature eviction only for the original job',async()=>{
+  const options={analysisIdentity:'b'.repeat(64),analysisAssetFingerprint:'c'.repeat(64)};
+  let features=null;
+  const shared={async readFloat32(){return structuredClone(features);},
+    async writeFloat32(_name,arrays,metadata){features=structuredClone({arrays,metadata});}};
+  const first=await stage('rhythm',{},options,shared);
+  const full=await stage('recurrence',first.music,options,shared);
+  const records={...first.written,...full.written},packed=features;
+  features=null;
+  const rhythm=await stage('rhythm',{},options,shared,records);
+  assert.equal(rhythm.restored,true);
+  assert.equal(rhythm.music.quickTones,undefined);
+  assert.equal(records.rhythm.quickRhythmWorkId,undefined);
+  const resume=(music=rhythm.music,cache=records,opts=options)=>stage('recurrence',music,opts,shared,cache);
+  const again=await resume();
+  assert.equal(again.restored,true);
+  assert.deepEqual(again.music,full.music);
+  assert.deepEqual(again.written,{});
+  for(const change of ['energy','onset','clock','chroma','receipt','workId','foreign record','invalid handoff','no restore']){
+    const cache=structuredClone(records),input=structuredClone(rhythm.music),opts={...options};
+    if(change==='energy')input.energy[0]=.4;
+    if(change==='onset')input.onsets[0].time=.01;
+    if(change==='clock')cache.recurrence.evidence.chromaStep=.1;
+    if(change==='chroma')cache.recurrence.evidence.chroma[0]=.2;
+    if(change==='receipt')cache.recurrence.sidecar.timelineFingerprint='ffffffff';
+    if(change==='workId')opts.workId='e'.repeat(64);
+    if(change==='foreign record')cache.recurrence.workId='e'.repeat(64);
+    if(change==='invalid handoff')input.quickTones={...first.music.quickTones,workId:'f'.repeat(64)};
+    if(change==='no restore')delete input.quickRhythmWorkId;
+    const rejected=await resume(input,cache,opts);
+    assert.equal(rejected.restored,false,change);
+    assert.equal(rejected.music.recurrenceEvidence.chroma,null,change);
+  }
+  features={...packed,metadata:{...packed.metadata,duration:30}};
+  assert.equal((await resume()).music.recurrenceEvidence.chroma,null,'malformed shared features are not an eviction');
+  features=packed;features.arrays[0][features.arrays[0].length-chroma.length]=.5;
+  const updated=await resume();
+  assert.equal(updated.restored,false);
+  assert.equal(updated.music.recurrenceEvidence.chroma[0],.5,'a current measurement takes priority');
 });
 
 test('phase consensus recovers competing references only at valid eight-second offsets',()=>{

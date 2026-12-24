@@ -109,13 +109,20 @@ async function main() {
         hits:music.percussionAnalysis.events.length,stems:music.stemRouting.stems.length,
         separated:music.roleAnalysis.sourceSeparated,notes:!!(music.bassNotes||music.vocals||music.leadAnalysis||music.stemCache||music.separation),
         valid:show.validation.valid,frames:show.frameCount,lit:show.frames.some(value=>value!==0),
-        digest:compiled.sha256,recurrence:music.recurrenceAnalysis?.enabled
+        digest:compiled.sha256,recurrence:music.recurrenceAnalysis?.enabled,
+        chromaFrames:music.recurrenceEvidence?.chroma?.length/12,
+        evidence:music.recurrenceAnalysis?.evidenceFingerprint,
+        temporaryTones:Object.hasOwn(music,'quickTones')
       };
     });
     assert.deepEqual([...models].sort(),['beat-this-mel.onnx','beat-this-small.onnx']);
     assert.equal(proof.analysis,'quick');
     assert.deepEqual(proof.stages,['rhythm','recurrence']);
     assert.ok(proof.beats>0 && proof.onsets>0 && proof.hits>0 && proof.recurrence);
+    // The enabled flag alone also passes for an energy-only result.
+    assert.equal(proof.chromaFrames,320);
+    assert.ok(proof.evidence);
+    assert.equal(proof.temporaryTones,false);
     assert.equal(proof.source,'mix-feature-estimate');
     assert.equal(proof.stems,0);
     assert.ok(!proof.separated && !proof.notes && proof.valid && proof.lit && proof.digest);
@@ -180,6 +187,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     await page.waitForFunction(() => LightForgeApp.state.show?.validation.valid && !LightForgeApp.state.loadingProject);
     assert.equal(await mode.inputValue(),'quick');
     assert.equal(await page.evaluate(()=>LightForgeApp.state.compiled.sha256),proof.digest);
+    assert.equal(await page.evaluate(()=>LightForgeApp.state.music.recurrenceAnalysis?.evidenceFingerprint),proof.evidence);
     if(cues)assert.deepEqual(await page.evaluate(()=>LightForgeApp.state.music.nativeCues),nativeInput);
     // A round trip through the quality selector invalidates the arrangement.
     // Quick Mix can still use its own verified rhythm cache after a reload.
@@ -195,9 +203,10 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       await page.waitForFunction(()=>!LightForgeApp.state.busy);
       const restored=await page.evaluate(()=>{
         const {music,compiled,needAnalysis}=LightForgeApp.state;
-        return {hit:music.engine.stages.rhythm.restored,valid:!needAnalysis,stems:music.stemRouting.stems.length,digest:compiled?.sha256};
+        return {hit:music.engine.stages.rhythm.restored,valid:!needAnalysis,stems:music.stemRouting.stems.length,digest:compiled?.sha256,
+          evidence:music.recurrenceAnalysis?.evidenceFingerprint,chromaFrames:music.recurrenceEvidence?.chroma?.length/12};
       });
-      assert.deepEqual(restored,{hit:true,valid:true,stems:0,digest:proof.digest});
+      assert.deepEqual(restored,{hit:true,valid:true,stems:0,digest:proof.digest,evidence:proof.evidence,chromaFrames:320});
     }
     // Compare the restored project through the production worker. A new
     // analysis pass or a model download here would break offline editing.
