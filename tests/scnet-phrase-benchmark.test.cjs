@@ -178,10 +178,10 @@ test('the phrase marker compares all three controls on each fresh separation and
     assert(r.takeReplays&&r.takes===4);
   }
   assert.equal(e.state.music.scnet.motifRouting,'paired-v3');
-  assert.equal(e.state.music.scnet.arrangement,'arc-v2');
+  assert.equal(e.state.music.scnet.arrangement,'arc-v3');
   assert(report.arrangement.sourceTimesPreserved);
-  assert.equal(report.arrangement.changes.version,2);
-  assert.equal(report.arrangement.selectedChanges.version,2);
+  assert.equal(report.arrangement.changes.version,3);
+  assert.equal(report.arrangement.selectedChanges.version,3);
   // ScnetQaFiles rejects non-digest strings at any nesting depth.
   JSON.stringify(report,function(key,value){
     if(Array.isArray(this)){assert(Number.isFinite(value));return value;}

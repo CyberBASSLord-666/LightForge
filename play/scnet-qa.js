@@ -98,8 +98,8 @@
     const value=show.choreography.lighting.arrangement;
     if(!value)return null;
     const {profile,...counts}=value;
-    check(profile==='arc-v2'&&Object.values(counts).every(Number.isFinite));
-    return {version:2,...counts};
+    check(profile==='arc-v3'&&Object.values(counts).every(Number.isFinite));
+    return {version:3,...counts};
   }
 
   function verifyGestures(metrics){
@@ -269,7 +269,7 @@
       report.phase=5;
       const enriched=previous?quick(snap.music):enrich(snap.music,result,project.sourceSHA256,root.LightPlanner);
       const music=optIn?dynamics.configure(enriched,true):enriched;
-      if(optIn)music.scnet.arrangement='arc-v2';
+      if(optIn)music.scnet.arrangement='arc-v3';
       const settings={...snap.settings};
       if(previous){
         delete settings.sourceAccents;
@@ -411,7 +411,7 @@
     }
     const music=changeProfile?dynamics.configure(snap.music,profile):snap.music;
     if(changeProfile&&music.scnet.motifRouting==='paired-v3'){
-      if(profile)music.scnet.arrangement='arc-v2';
+      if(profile)music.scnet.arrangement='arc-v3';
       else delete music.scnet.arrangement;
     }
     if(!changeProfile){

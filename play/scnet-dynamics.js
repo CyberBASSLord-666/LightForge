@@ -128,7 +128,7 @@ function phraseReturns(music,frameCount,diagnostics={}){
 
 // Exchange equal amounts of hold time within the same second. This keeps
 // both the dynamic lift and the music-driven contrast of the selected take.
-function matchReleases(show,ctx,cues,pairs){
+function matchReleases(show,ctx,cues,pairs,reserved){
   const reference=Uint8Array.from(show.frames),bins=new Map();
   const mirror=new Map();
   for(const [id,[channel]] of byId){
@@ -147,7 +147,7 @@ function matchReleases(show,ctx,cues,pairs){
     while(high>b&&(!ctx.samePassage(t,high/50)||ctx.phraseAt(t)!==ctx.phraseAt(high/50)))high--;
     for(let f=b;f<Math.min(show.frameCount,high+4);f++){
       if(channels.some(ch=>reference[200*f+ch-1])){high=Math.min(high,f-4);break;}
-      if(!exterior.some(ch=>reference[200*f+ch-1]>=128))high=Math.min(high,f);
+      if(reserved?.[f]||!exterior.some(ch=>reference[200*f+ch-1]>=128))high=Math.min(high,f);
     }
     if(low<b||high>b)bins.get(start).push({b,low,high,group,channels});
   }
@@ -214,7 +214,7 @@ function lampTimes(frames){
 // Only this measured saving may augment the hold adjustment's own credit.
 function allowance(show){
   const stats=show.choreography?.lighting?.arrangement;
-  return stats?.profile===arc.profile?stats.saved:0;
+  return [arc.previous,arc.profile].includes(stats?.profile)?stats.saved:0;
 }
 
 function shape(show,music,{matchReturns=false}={}){
@@ -241,6 +241,16 @@ function shape(show,music,{matchReturns=false}={}){
         const key=c.bilateralGroup||c;
         if(!groups.has(key))groups.set(key,[]);
         groups.get(key).push(c);
+      }
+      // An earlier release can leave a few other lamps on. Those frames
+      // must not act as permission for a later pass to refill the pickup.
+      // Protect up to one maximum backing hold (16 frames) before a hit.
+      // Keep all existing attacks and allow the usual earlier releases.
+      let reserved;
+      if(show.choreography.lighting.arrangement?.profile===arc.profile){
+        reserved=new Uint8Array(show.frameCount);
+        for(const c of show.lightEvents)if(c.kind==='musical impact')
+          reserved.fill(1,Math.max(0,c.a-16),c.a);
       }
       const plans=[],cues=[];
       for(const group of groups.values()){
@@ -288,7 +298,7 @@ function shape(show,music,{matchReturns=false}={}){
           for(let f=b;f<stop;f++){
             let active=false;
             for(const ch of exterior)if(show.frames[f*200+ch-1]>=128){active=true;break;}
-            if(!active){stop=f;break;}
+            if(reserved?.[f]||!active){stop=f;break;}
           }
         }
         if(stop===b)continue;
@@ -322,7 +332,7 @@ function shape(show,music,{matchReturns=false}={}){
         const pairs=phraseReturns(music,show.frameCount,changes.diagnostics);
         if(pairs.size){
           const counts=lampTimes(show.frames);
-          changes.returns=matchReleases(show,ctx,cues,pairs);
+          changes.returns=matchReleases(show,ctx,cues,pairs,reserved);
           check(lampTimes(show.frames).every((n,i)=>n===counts[i]),'Lamp time changed within a second');
         }
       }
@@ -376,7 +386,7 @@ function configure(music,enabled){
 // A failed guard rejects this compilation and leaves the saved show intact.
 function apply(show,music){
   if(music.scnet?.arrangement!==undefined){
-    check([arc.profile,arc.legacy].includes(music.scnet.arrangement)&&music.scnet.motifRouting==='paired-v3'&&
+    check([arc.profile,arc.previous,arc.legacy].includes(music.scnet.arrangement)&&music.scnet.motifRouting==='paired-v3'&&
       music.scnet.provider===PROVIDER&&music.nativeCues?.provider===PROVIDER,'Unsupported arrangement profile.');
     if(show.settings.sourceAccents&&show.settings.nativeAccents)arc.arrange(show,music,P.context(music));
   }

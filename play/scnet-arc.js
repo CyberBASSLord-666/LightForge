@@ -5,14 +5,14 @@
 const vehicle=root.VehicleProfile||(typeof require==='function'&&require('../web/engine/vehicle-profile.js'));
 const outputs=new Map(vehicle.outputs.filter(o=>o.available&&o.kind==='light').map(o=>[o.id,o.channels]));
 const channels=[...outputs.values()].flat();
-const profile='arc-v2',legacy='arc-v1';
+const profile='arc-v3',previous='arc-v2',legacy='arc-v1';
 const accents=new Set(['offbeat detail','detected high attack','detected mid attack','detected bass attack']);
 const backing=new Set([...accents,'phrase motif','beat pulse','bar marker','bar response','bar entrance','phrase turnaround','quiet downbeat']);
 const clamp=x=>Math.min(1,Math.max(0,x));
 
 function arrange(show,music,ctx){
   const s=show.settings,L=show.choreography.lighting,frames=show.frames,n=show.frameCount;
-  const provider=music.scnet.provider,refined=music.scnet.arrangement===profile;
+  const provider=music.scnet.provider,refined=music.scnet.arrangement!==legacy;
   if(s.offsetMs||s.manualCues?.length||s.musicCues?.length||s.vocalRegions?.length||
      s.vehicleTimingCalibration?.enabled||show.stepMs!==20||n<400||n>30000||
      !music.energy?.length||!(music.energyStep>0)||L.sourceAccents?.provider!==provider)return;
@@ -215,7 +215,7 @@ function arrange(show,music,ctx){
   show.stats.lightQuantizationMaxMs=L.quantizationMaxMs=errors.at(-1)||0;
   L.quantizationMedianMs=errors[errors.length>>1]||0;
 }
-const api={arrange,profile,legacy};
+const api={arrange,profile,previous,legacy};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 else root.ScnetArc=api;
 })(globalThis);

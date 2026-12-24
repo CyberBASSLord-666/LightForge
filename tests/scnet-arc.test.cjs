@@ -151,3 +151,33 @@ test('a two-bar build lights more outputs, pauses and keeps the full impact',()=
   assert.equal(interrupted.choreography.lighting.arrangement.builds,0);
   assert.equal(width(interrupted,1500),lamps.length);
 });
+
+test('arc-v3 keeps contrast and paired headlight hits at 180 BPM in 4/4 without new starts',()=>{
+  const song=fixture();
+  song.bpm=180;
+  song.meter=4;
+  const beat=60/song.bpm;
+  song.beats=Array.from({length:Math.ceil(song.duration/beat)},(_,i)=>i*beat);
+  song.downbeats=song.beats.filter((_,i)=>i%song.meter===0);
+  song.onsets=song.beats.flatMap(time=>[
+    {time,band:'bass',strength:.97},
+    {time:time+.25*beat,band:'mid',strength:.72},
+    {time:time+.66*beat,band:'high',strength:.75}
+  ]).filter(o=>o.time<song.duration);
+  song.scnet.arrangement='arc-v3';
+  const input=D.configure(song,true),control=structuredClone(input);
+  delete control.scnet.arrangement;
+  control.scnet.motifRouting='paired-v2';
+  const before=render(control),after=render(input);
+  D.apply(before,control);
+  D.apply(after,input);
+  assert.equal(after.choreography.lighting.arrangement.profile,'arc-v3');
+  const a=arrangementMetrics(before,control),b=arrangementMetrics(after,input);
+  assert(a.arrivals>0&&a.pairedHits50>0&&Number.isFinite(a.lift));
+  assert.equal(b.pairedHits50,a.pairedHits50);
+  assert(b.starts<=a.starts,JSON.stringify({a,b}));
+  const existing=new Set(before.lightEvents.map(c=>c.a));
+  assert(after.lightEvents.every(c=>existing.has(c.a)));
+  assert(Number.isFinite(b.lift)&&b.lift>=a.lift,JSON.stringify({a,b}));
+  assert(Number.isFinite(b.arrivalLift)&&b.arrivalLift>=a.arrivalLift,JSON.stringify({a,b}));
+});
