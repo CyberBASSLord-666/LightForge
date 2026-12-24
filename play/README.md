@@ -2,6 +2,14 @@
 
 This is an unsigned test build of `com.cyberbasslord.lightforge` for Android 8 and up. It targets API 36. The [Play version](version.json) sets code 20500 in the bundle, manifest and packaged web runtime. The root version files still identify the 2.4.6 GitHub release line. Existing release evidence applies only to the exact payload it measured. Do not publish a modified APK under the old version or reuse 20500 after it has been uploaded.
 
+## Musical spacing
+
+New Quick Mix analyses use Musical spacing by default. With a show open, switch it off and on in the lighting controls to compare the same analysis. The editor updates the preview and the export together. Older projects keep their saved output. Reanalyze a copy to try the new timing decisions on an older song.
+
+The planner uses beat spacing, nearby attacks, phrase energy and upcoming impacts to reduce secondary flashes and leave space before an entrance. It works offline with the standard rhythm analysis. Source separation is optional and remains in the separate test app. [Full-song comparison and limitations](../qa/studio-acceleration/musical-spacing.md).
+
+Musical spacing applies to 20 ms shows from 8 seconds through 10 minutes with zero global offset. Active calibration, manual lighting or music cues and vocal corrections keep the original routing. The automatic pass respects locked and hand-edited sections. Other lengths and clocks continue through the regular planner.
+
 ## Current build choices
 
 Run from a clean checkout with the SDK, JDK and NDK described below. The default `bash tools/build_play.sh` builds Quick Mix with native stereo accents. Compiling the historical Full edition now requires an explicit `--full-development`. The on-device app never downloads a graph.

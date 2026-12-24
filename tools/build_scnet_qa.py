@@ -45,8 +45,7 @@ def inject(stage):
     metrics = ROOT/'qa/show-comparison/arrangement-metrics.cjs'
     (stage/'assets/scnet-qa.js').write_bytes(metrics.read_bytes() + b'\n' + (b.PLAY/'scnet-qa.js').read_bytes())
     engine = stage/'assets/engine'
-    (engine/'scnet-dynamics.js').write_bytes((b.PLAY/'scnet-arc.js').read_bytes() + b'\n'
-                                             + (b.PLAY/'scnet-dynamics.js').read_bytes())
+    shutil.copyfile(b.PLAY/'scnet-dynamics.js',engine/'scnet-dynamics.js')
 
     # Bind only this QA copy. Refuse to silently miss or duplicate a hook
     # when the shared compiler changes. Production sources stay untouched.

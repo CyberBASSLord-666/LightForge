@@ -27,11 +27,12 @@ test('returns require distinct onsets and complete pulses on the same lamp and m
 
 // Simulate only the bridge, DOM and native model. Run the real gesture,
 // frame, profile, validation, FSEQ and four-take selection code.
-function editor({phrase=false,repeat=false,storage=new Map(),bridge={}}={}){
+function editor({phrase=false,repeat=false,arranged=false,storage=new Map(),bridge={},onRender}={}){
   const duration=24,beats=Array.from({length:48},(_,i)=>i*.5),times=beats.map(t=>t+.12);
   const song={duration,engine:{quality:'quick'},beats,downbeats:beats.filter((_,i)=>i%4===0),beatConfidence:.95,bpm:120,
     waveform:[.8],energyStep:.02,energy:Array.from({length:1200},(_,i)=>i<600?.4:.85),
     onsets:times.map(time=>({time,band:'mid',strength:.94})),sections:[{start:0,end:12,energy:.4},{start:12,end:24,energy:.85}]};
+  if(arranged)song.arrangementProfile='phrases-v1';
   const cues={version:1,rate:44100,frames:44100*duration,lanes:226,provider:Q.PROVIDER,events:[[4410,1,700,0]],
     melody:times.map((t,i)=>[Math.round(t*44100),7,810,52+i%6*3,660])};
   const state={settings:{dance:'off',stepMs:20,motifEvolution:true},music:song,project:{id:'first'}};
@@ -51,7 +52,11 @@ function editor({phrase=false,repeat=false,storage=new Map(),bridge={}}={}){
     D.apply(show,music);
     return {show,compiled:{sha256:createHash('sha256').update(show.frames).digest('hex')}};
   }
-  const compiler={generate:(music,settings)=>result(E.generate(music,settings),music),
+  const compiler={generate(music,settings){
+      const output=result(E.generate(music,settings),music);
+      onRender?.(music,output.show,state);
+      return output;
+    },
     select(music,settings){
       const chosen=T.select(D.configure(music,false),settings);
       return {...result(chosen.show,music),settings:chosen.settings};
@@ -89,7 +94,18 @@ test('unmarked benchmark stays unprofiled despite the new enhancement preference
   assert.equal(fresh,1);
   assert.equal(report.phase,8);
   assert.equal(report.phrase,undefined);
+  assert.equal(report.quickArrangement,undefined);
   assert.equal(e.state.music.scnet.backingProfile,undefined);
+});
+
+test('an explicit Quick Mix opt-out adds no comparison renders or extra baseline',async()=>{
+  let controls=0;
+  const e=editor({arranged:true,onRender(music){if(!music.scnet)controls++;}});
+  e.state.settings.phraseSpacing=false;
+  const {report}=await e.run();
+  assert(report.passed&&report.quickArrangement===undefined);
+  assert.equal(controls,0);
+  assert.equal(e.state.settings.phraseSpacing,false);
 });
 
 test('paused benchmark waits for resume at both SCNet starts without rerunning Quick Mix',async()=>{
@@ -159,14 +175,37 @@ test('cache-start failure keeps fresh inference evidence and the original show',
   assert.equal(e.state.music.scnet,undefined);
 });
 
-test('the phrase marker compares all three controls on each fresh separation and saves only the profiled show',async()=>{
-  const e=editor({phrase:true,repeat:true});
+test('profiled Quick Mix compares exact controls once and keeps both fresh separations on the original transition cap',async()=>{
+  const quick=[],prior=[];
+  const e=editor({phrase:true,repeat:true,arranged:true,onRender(music,show){
+    if(!music.scnet)quick.push({profile:music.arrangementProfile,values:arrangementMetrics(show,music),
+      transitions:show.stats.lightTransitions});
+    if(music.scnet?.arrangement==='arc-v3'){
+      assert.equal(music.scnet.motifRouting,'paired-v3');
+      assert.equal(music.scnet.backingProfile,'returns-v2');
+      prior.push(arrangementMetrics(show,music));
+    }
+  }});
   const {report,fresh}=await e.run();
   assert.equal(report.passed,true,JSON.stringify(report));
   assert.equal(report.phase,10);
   assert.equal(fresh,2);
   assert.equal(report.sameOutput,true);
+  assert.deepEqual(quick.map(r=>r.profile),[undefined,'phrases-v1']);
+  assert.equal(e.state.music.arrangementProfile,'phrases-v1');
+  assert.equal(prior.length,2);
+  const q=report.quickArrangement;
+  assert(q.valid&&q.deterministic&&q.darkEnd&&!q.outsideExterior);
+  assert.deepEqual(q.before,quick[0].values);
+  assert.deepEqual(q.after,quick[1].values);
+  assert.equal(q.beforeTransitions,quick[0].transitions);
+  assert.equal(q.afterTransitions,quick[1].transitions);
+  assert(q.changedFrames>0&&q.afterTransitions<q.beforeTransitions);
+  assert(Buffer.byteLength(JSON.stringify(report))<16*1024);
   for(const r of [report,report.warm]){
+    assert.deepEqual(r.arrangement.priorArc,prior.shift());
+    for(const control of [r,r.legacy,r.prior,r.baseline,r.arrangement.previous])
+      assert.equal(control.beforeTransitions,q.beforeTransitions);
     assert(r.legacy&&r.prior&&r.baseline&&r.phrase.enabled&&r.phrase.changedFrames>0);
     assert.equal(r.phrase.diagnostics.chromaFrames,0);
     assert.equal(r.phrase.diagnostics.linked,0);
@@ -178,10 +217,10 @@ test('the phrase marker compares all three controls on each fresh separation and
     assert(r.takeReplays&&r.takes===4);
   }
   assert.equal(e.state.music.scnet.motifRouting,'paired-v3');
-  assert.equal(e.state.music.scnet.arrangement,'arc-v3');
+  assert.equal(e.state.music.scnet.arrangement,'arc-v4');
   assert(report.arrangement.sourceTimesPreserved);
-  assert.equal(report.arrangement.changes.version,3);
-  assert.equal(report.arrangement.selectedChanges.version,3);
+  assert.equal(report.arrangement.changes.version,4);
+  assert.equal(report.arrangement.selectedChanges.version,4);
   // ScnetQaFiles rejects non-digest strings at any nesting depth.
   JSON.stringify(report,function(key,value){
     if(Array.isArray(this)){assert(Number.isFinite(value));return value;}
@@ -191,6 +230,37 @@ test('the phrase marker compares all three controls on each fresh separation and
   });
   assert(report.arrangement.after.starts<=report.arrangement.before.starts);
   assert.equal(e.state.music.scnet.backingProfile,D.PROFILE);
+});
+
+test('a stale control, invalid replay or different Quick Mix FSEQ blocks inference and adoption',async()=>{
+  for(const fault of ['stale','invalid','changed']){
+    const e=editor({arranged:true,onRender(music,show,state){
+      if(!music.arrangementProfile&&fault==='stale')state.project={id:'different'};
+      if(music.arrangementProfile&&fault==='invalid')show.validation.valid=false;
+      if(music.arrangementProfile&&fault==='changed')show.frames[0]=show.frames[0]?0:255;
+    }});
+    const {report,fresh}=await e.run();
+    assert.equal(report.passed,false);
+    assert.equal(report.phase,3);
+    assert.equal(fresh,0);
+    assert.equal(e.state.music.scnet,undefined);
+    assert.equal(e.state.music.arrangementProfile,'phrases-v1');
+    if(fault==='changed')assert.equal(report.quickArrangement.deterministic,false);
+  }
+});
+
+test('switching a saved v3 arrangement off and on restores its release rules',async()=>{
+  const e=editor({phrase:true});
+  const {report}=await e.run();
+  assert.equal(report.passed,true);
+  e.state.music.scnet.arrangement='arc-v3';
+  e.update();
+  e.checkbox.checked=false;await e.checkbox.onchange();
+  assert.equal(e.state.music.scnet.arrangement,undefined);
+  e.checkbox.checked=true;await e.checkbox.onchange();
+  assert.equal(e.state.music.scnet.arrangement,'arc-v3');
+  assert.equal(e.state.music.scnet.pausedArrangement,undefined);
+  assert.equal(e.state.show.choreography.lighting.arrangement.profile,'arc-v3');
 });
 
 test('earlier QA bridges retain native foreground enforcement without the optional status method',async()=>{

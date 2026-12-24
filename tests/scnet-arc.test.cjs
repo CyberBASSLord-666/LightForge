@@ -181,3 +181,59 @@ test('arc-v3 keeps contrast and paired headlight hits at 180 BPM in 4/4 without 
   assert(Number.isFinite(b.lift)&&b.lift>=a.lift,JSON.stringify({a,b}));
   assert(Number.isFinite(b.arrivalLift)&&b.arrivalLift>=a.arrivalLift,JSON.stringify({a,b}));
 });
+
+test('fresh Quick Mix shapes the actual saved frames and opting out reproduces unprofiled shows',()=>{
+  const song=fixture();
+  delete song.scnet;
+  delete song.nativeCues;
+  const options={...settings,nativeAccents:false,sourceAccents:false};
+  const before=E.generate(song,options);
+  const current={...song,arrangementProfile:'phrases-v1'};
+  const after=E.generate(current,options);
+  assert.equal(after.choreography.lighting.arrangement.profile,'phrases-v1');
+  assert(!before.choreography.lighting.arrangement);
+  assert(before.validation.valid&&after.validation.valid);
+  verify(before,after);
+  const a=arrangementMetrics(before,song),b=arrangementMetrics(after,song);
+  assert(b.starts<a.starts&&b.lift>a.lift&&b.arrivalLift>=a.arrivalLift,JSON.stringify({a,b}));
+  assert.equal(b.pairedHits50,a.pairedHits50);
+  assert.equal(b.exteriorHits50,a.exteriorHits50);
+  assert.deepEqual(E.fseq(E.generate(current,{...options,phraseSpacing:false})),E.fseq(before));
+  assert.deepEqual(E.fseq(E.generate(structuredClone(current),structuredClone(options))),E.fseq(after));
+  const choice=require('../web/engine/take-selection.js').select(current,options,{original:after});
+  assert(choice.show.validation.valid);
+  assert.equal(choice.show.choreography.lighting.arrangement.profile,'phrases-v1');
+  assert.deepEqual(E.fseq(E.generate(current,choice.settings)),E.fseq(choice.show));
+  for(const changes of [{stepMs:15},{offsetMs:50},{sectionOverrides:{0:{seed:7}}},{sectionOverrides:{0:{style:'pulse'}}}]){
+    const first=E.generate(song,{...options,...changes});
+    const restored=E.generate(current,{...options,...changes});
+    if(changes.sectionOverrides)assert.deepEqual(first.frames.slice(0,200000),restored.frames.slice(0,200000));
+    else assert.deepEqual(first.frames,restored.frames);
+  }
+});
+
+test('a profiled mix cannot apply the normal pass a second time over separated sources',()=>{
+  const music=fixture();
+  for(const arrangement of ['arc-v1','arc-v2','arc-v3','arc-v4']){
+    const old=D.configure({...music,scnet:{...music.scnet,arrangement}},true);
+    const current={...old,arrangementProfile:'phrases-v1'};
+    const a=render(old),b=render(current);
+    assert(!b.choreography.lighting.arrangement);
+    D.apply(a,old);D.apply(b,current);
+    assert.equal(b.choreography.lighting.arrangement.profile,arrangement);
+    assert.deepEqual(b.frames,a.frames);
+  }
+});
+
+test('protect one audible response per strong peak, plus later cross-band peaks after a clipped intro',()=>{
+  const {protectOnsets}=require('../web/engine/phrase-arrangement.js');
+  const hit=(a,kind='detected high attack')=>({a,id:'left-repeater',kind});
+  const first={duration:10,onsets:[{time:1.05,band:'bass',strength:1},{time:1.17,band:'mid',strength:1}]};
+  const mask=protectOnsets(first,500,[hit(50,'main beam accent'),hit(51),hit(56)],20);
+  assert(mask[50]&&mask[56]&&!mask[51]);
+  const onsets=Array.from({length:16},(_,i)=>({time:.2*i,band:'high',strength:1}));
+  onsets.push({time:8,band:'mid',strength:1},{time:8.02,band:'bass',strength:.93});
+  const late=protectOnsets({duration:10,onsets},500,[hit(300),hit(400),hit(401)],20);
+  assert.equal(late[400]+late[401],1);
+  assert(!late[300]);
+});

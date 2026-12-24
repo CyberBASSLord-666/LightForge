@@ -21,6 +21,7 @@
   const LIGHTS = root.LightPlanner || (typeof require === 'function' ? require('./light-planner.js') : null);
   const MOVEMENT = root.MovementPlanner || (typeof require === 'function' ? require('./movement-planner.js') : null);
   const SECTION_TAKES = root.SectionTakes || (typeof require === 'function' ? require('./section-takes.js') : null);
+  const ARRANGEMENT = root.PhraseArrangement || (typeof require === 'function' ? require('./phrase-arrangement.js') : null);
   const CHANNELS = 200;
   const FRAME_INTERVALS = Object.freeze([15,20]);
   const COMMAND = Object.freeze({Idle: 0, Open: 63, Dance: 127, Close: 191, Stop: 255});
@@ -667,6 +668,13 @@
     show.choreography.vocalDetail={phrases:m.vocals.phrases,notes:m.vocals.notes,accents:m.vocals.accents,sourceSeparated:m.vocals.sourceSeparated,source:m.vocals.source,presence:m.vocals.presence,manualRegions:m.vocals.manualRegions||[],lyricsAligned:false};
     show.stats={lightCues:lighting.events.length,manualCueCount:s.manualCues.length,beatCount:m.beats.length,onsetCount:m.onsets.length,bpm:m.bpm,beatConfidence:m.beatConfidence,beatLengthMs:60000/m.bpm,recommendedBeatDivision:m.bpm<=150?'eighth':'quarter',silent:m.silent,
       vocalPhraseCount:lighting.diagnostics.roles.vocals.eligibleEvents,bassNoteCount:lighting.diagnostics.roles.bass.eligibleEvents,vocalCues:lighting.diagnostics.roles.vocals.acceptedEvents,bassNoteCues:lighting.diagnostics.roles.bass.acceptedEvents,phraseCount:m.phrases.length,musicalImpactCount:m.impacts.length,movementTargets:movement.targets.length,lightQuantizationMaxMs:lighting.diagnostics.quantizationMaxMs};
+    // The version travels with freshly analyzed music. Re-creating an old
+    // project must not silently opt in or apply this pass twice in the lab.
+    if(!music.scnet&&music.engine?.quality==='quick'&&music.arrangementProfile==='phrases-v1'&&
+       settings?.phraseSpacing!==false&&!m.silent&&s.enabled.exterior!==false){
+      if(!ARRANGEMENT)throw Error('The phrase arranger is unavailable. Reopen LightForge.');
+      ARRANGEMENT.arrange(show,{...m,arrangementProfile:music.arrangementProfile},LIGHTS.context(m));
+    }
     show.synchronization=measured(timing,'performance.validation','synchronization-review',()=>SYNC.review(show,syncLightTargets,syncMovementTargets));
     if(QUALITY&&typeof QUALITY.evaluate==='function')show.choreography.quality=measured(timing,'performance.validation','choreography-quality',()=>QUALITY.evaluate(show,targetSalience&&targetSalience.qualityTargets.length?{tierTargets:targetSalience.qualityTargets}:undefined));
     measured(timing,'performance.validation','calibrated-feasibility',()=>assertCalibratedFeasibility(s.vehicleTimingCalibration,show.choreography.quality));

@@ -98,8 +98,8 @@
     const value=show.choreography.lighting.arrangement;
     if(!value)return null;
     const {profile,...counts}=value;
-    check(profile==='arc-v3'&&Object.values(counts).every(Number.isFinite));
-    return {version:3,...counts};
+    check(profile==='arc-v4'&&Object.values(counts).every(Number.isFinite));
+    return {version:4,...counts};
   }
 
   function verifyGestures(metrics){
@@ -249,8 +249,42 @@
     }catch(e){report.pollMs=elapsed(start);cancelNative();throw e;}
     finally{signal.removeEventListener('abort',cancelNative);}
   }
-  async function change(report={},benchmark=false,phrase=false){
+  // SCNet replaces detail in the unshaped arrangement. The editor may be
+  // displaying a thinner Quick Mix, which is not its transition allowance.
+  // Never mutate the saved analysis or install this control in the editor.
+  const profiledQuick=snap=>snap.music.arrangementProfile==='phrases-v1'&&
+    snap.show?.choreography?.lighting?.arrangement?.profile==='phrases-v1';
+  async function originalQuick(snap,signal,owns){
+    if(!profiledQuick(snap))return snap.show;
+    const {arrangementProfile,...music}=snap.music;
+    const result=await root.ShowCompiler.generate(music,snap.settings,()=>{},signal);
+    assertActive(signal);check(owns()&&result.show.validation.valid);
+    return result.show;
+  }
+  async function compareQuick(report){
+    if(!profiledQuick(state)||!eligible())return;
+    const snap=app.captureSnapshot(),project=state.project,key=JSON.stringify(snap.settings);
+    const owns=()=>ready()&&state.project===project&&state.music===snap.music&&state.show===snap.show&&
+      JSON.stringify(state.settings)===key;
+    const signal=new AbortController().signal;
+    const before=await originalQuick(snap,signal,owns);
+    const replay=await root.ShowCompiler.generate(snap.music,snap.settings,()=>{},signal);
+    check(owns());
+    const after=snap.show,delta=differences(before,after);
+    const frameBytes=root.ShowEngine.fseq(after),copy=root.ShowEngine.fseq(replay.show);
+    const {beforeTransitions,afterTransitions,changedFrames,outsideExterior,darkEnd}=delta;
+    const metrics=report.quickArrangement={
+      before:root.arrangementMetrics(before,snap.music),after:root.arrangementMetrics(after,snap.music),
+      beforeTransitions,afterTransitions,changedFrames,outsideExterior,darkEnd,
+      valid:!!(before.validation.valid&&after.validation.valid&&replay.show.validation.valid),
+      deterministic:frameBytes.length===copy.length&&frameBytes.every((v,i)=>v===copy[i])};
+    check(metrics.valid&&metrics.deterministic&&darkEnd);
+    verifyGestures(delta);
+    return {before,owns};
+  }
+  async function change(report={},benchmark=false,phrase=false,reference=null){
     check(ready()&&!running);
+    if(reference)check(benchmark&&reference.owns());
     const snap=app.captureSnapshot(),project=state.project,previous=!!snap.music.scnet;
     const optIn=!previous&&(benchmark?phrase:shape.checked)&&eligible();
     if(phrase)check(optIn);
@@ -269,7 +303,7 @@
       report.phase=5;
       const enriched=previous?quick(snap.music):enrich(snap.music,result,project.sourceSHA256,root.LightPlanner);
       const music=optIn?dynamics.configure(enriched,true):enriched;
-      if(optIn)music.scnet.arrangement='arc-v3';
+      if(optIn)music.scnet.arrangement='arc-v4';
       const settings={...snap.settings};
       if(previous){
         delete settings.sourceAccents;
@@ -288,8 +322,9 @@
       const next=await root.ShowCompiler.generate(music,settings,()=>{},signal);
       report.composeMs=elapsed(start);report.phase=6;
       assertActive(signal);check(owns()&&next.show.validation.valid);
+      const before=previous?null:reference?.before??await originalQuick(snap,signal,owns);
       if(!previous){
-        Object.assign(report,differences(snap.show,next.show));
+        Object.assign(report,differences(before,next.show));
         verifyGestures(report);
       }
       if(benchmark){
@@ -309,18 +344,25 @@
           const compareSources=show=>show.lightEvents.filter(c=>c.sourceAccent)
             .map(c=>JSON.stringify([c.a,c.b,c.sourceAccent,c.sourceEventTime])).sort();
           report.arrangement={before:measure(comparison.show),after:measure(next.show),changes:arcStats(next.show),
-            previous:differences(snap.show,comparison.show),
+            previous:differences(before,comparison.show),
             sourceTimesPreserved:JSON.stringify(compareSources(comparison.show))===JSON.stringify(compareSources(next.show))};
           const oldTake=await root.ShowCompiler.select(v2,settings,comparison.compiled.sha256,()=>{},signal);
           assertActive(signal);check(owns()&&oldTake.show.validation.valid);
           report.arrangement.previousSelected=measure(oldTake.show);
           verifyGestures(report.arrangement.previous);
           check(report.arrangement.sourceTimesPreserved&&report.arrangement.previous.outsideExterior===0);
-          for(const [name,input] of [['legacy',legacy],['prior',prior],['baseline',baseline]]){
+          const priorArc={...music,scnet:{...music.scnet,arrangement:'arc-v3'}};
+          for(const [name,input] of [['legacy',legacy],['prior',prior],['priorArc',priorArc],['baseline',baseline]]){
             const control=await root.ShowCompiler.generate(input,settings,()=>{},signal);
             assertActive(signal);check(owns()&&control.show.validation.valid);
-            report[name]=differences(snap.show,control.show);
-            verifyGestures(report[name]);
+            const review=differences(before,control.show);
+            verifyGestures(review);
+            if(name==='priorArc'){
+              check(JSON.stringify(compareSources(control.show))===JSON.stringify(compareSources(next.show)));
+              report.arrangement.priorArc=measure(control.show);
+              continue;
+            }
+            report[name]=review;
             if(name==='baseline'){
               const stats=next.show.choreography?.lighting?.backingDynamics;
               check(stats?.profile===dynamics.PROFILE&&music.scnet.motifRouting==='paired-v3');
@@ -411,8 +453,13 @@
     }
     const music=changeProfile?dynamics.configure(snap.music,profile):snap.music;
     if(changeProfile&&music.scnet.motifRouting==='paired-v3'){
-      if(profile)music.scnet.arrangement='arc-v3';
-      else delete music.scnet.arrangement;
+      if(profile){
+        music.scnet.arrangement=music.scnet.pausedArrangement??'arc-v4';
+        delete music.scnet.pausedArrangement;
+      }else{
+        if(music.scnet.arrangement)music.scnet.pausedArrangement=music.scnet.arrangement;
+        delete music.scnet.arrangement;
+      }
     }
     if(!changeProfile){
       settings.sourceAccents=!active;
@@ -483,7 +530,8 @@
       report.analysisMs=state.music.engine?.resourceDiagnostics?.totalWallClockMs??null;
       const repeat=android.scnetBenchmarkRepeat?.();
       const baseline=repeat?app.captureSnapshot():null;
-      await change(report,true,phrase);
+      const quickControl=await compareQuick(report);
+      await change(report,true,phrase,quickControl);
       if(repeat){
         // Re-enter the service on the same canonical WAV in the same process.
         // Bypass any mixed-analysis work and explicitly require fresh inference.
@@ -493,7 +541,7 @@
         check(ready()&&project===state.project&&first===state.music&&reference===state.compiled);
         await app.restoreSnapshot(baseline,{recordHistory:false});
         const warm=report.warm={};
-        await change(warm,true,phrase);
+        await change(warm,true,phrase,quickControl);
         report.sameOutput=warm.fseqSHA256===report.fseqSHA256&&warm.sourceSHA256===report.sourceSHA256;
         check(report.sameOutput);
         report.phase=10;

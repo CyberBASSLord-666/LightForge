@@ -101,7 +101,6 @@ REGRESSION_EXTRA_INPUTS=(
     # Restore the isolated Android planner and its comparison tools for Node.
     'qa/show-comparison/arrangement-metrics.cjs',
     'qa/show-comparison/arrangement-metrics.test.cjs',
-    'play/scnet-arc.js',
     'play/scnet-dynamics.js',
     'play/scnet-qa.js',
     'play/qualification.json',

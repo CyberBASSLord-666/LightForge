@@ -334,6 +334,13 @@ function drawHeatGradient(colors){
 }
 function syncRouting(s){
  $('mainBeamAccents').checked=s.mainBeamAccents===true;
+ if($('phraseSpacing')){
+  const available=state.music?.arrangementProfile==='phrases-v1'&&!state.music.scnet&&
+    state.music.duration>=8&&state.music.duration<=600&&s.stepMs===20&&!s.offsetMs&&
+    !s.vehicleTimingCalibration?.enabled&&!s.manualCues?.length&&!s.musicCues?.length&&!s.vocalRegions?.length;
+  $('phraseSpacingControl').hidden=!available;
+  $('phraseSpacing').checked=s.phraseSpacing!==false;
+ }
  const stereo=$('nativeAccents');
  if(stereo){
   const current=state.music?.engine?.quality==='quick'&&state.music.nativeCues;
@@ -841,11 +848,13 @@ async function generate(request){
   }
   if(job!==state.job)return;setProgress({progress:.96,stage:'generate',detail:'Composing phrases and preparing movements for musical arrivals.'});
   music=alignedMusic(music,analyzed?settings:null);
+  if(analyzed&&quick&&music.engine?.quality==='quick'&&!music.scnet)
+    music={...music,arrangementProfile:'phrases-v1'};
   const result=await ShowCompiler.generate(music,settings,p=>{if(job===state.job)setProgress({...p,progress:.96+.04*Math.max(0,Math.min(1,Number(p.progress)||0))});},state.abort.signal);
   if(job!==state.job)return;
   if(previous.music){state.history.push(previous);trimHistory(state.history);state.future=[];}
   analysisFallback=null;state.music=music;state.needAnalysis=false;state.analysisExecutionMode='resume';state.settings=settings;adoptShow(result,music,settings);
-  if(globalThis.LightForgeNativeCues)syncRouting(settings);
+  if(globalThis.LightForgeNativeCues||$('phraseSpacing'))syncRouting(settings);
   const saved=await saveProject();if(job!==state.job)return;endBusy();await refreshAuditionAvailability({force:true});if(job!==state.job)return;if(saved)toast('Your show is ready. Press play and make it yours.');$('previewBadge').focus?.();
  }catch(e){diagnostics?.log(e.name==='AbortError'?'info':'error','analysis',e);if(job!==state.job)return;restoreAnalysisFallback();endBusy();await refreshAuditionAvailability({force:true});if(job!==state.job)return;if(e.name!=='AbortError')toast('Could not create this show. '+(e.message||'Please try again.'),true);}updateButtons();
 }
@@ -996,6 +1005,13 @@ async function duplicateProject(p){
  }
 }
 $('musicalExpression').onchange=async()=>{const enabled=$('musicalExpression').checked;try{await commitChannelSettings(Object.fromEntries(musicalExpressionKeys.map(key=>[key,enabled])));}catch(error){syncControls();toast(error.message,true);}};
+if($('phraseSpacing'))$('phraseSpacing').onchange=()=>{
+ if(state.saveBlocked||state.busy||state.loadingProject){syncRouting(state.settings);return;}
+ snapshot();
+ if($('phraseSpacing').checked)delete state.settings.phraseSpacing;
+ else state.settings.phraseSpacing=false;
+ settingsChanged();
+};
 if($('nativeAccents'))$('nativeAccents').onchange=()=>{
  if(state.saveBlocked||state.loadingProject||state.busy){syncRouting(state.settings);return;}
  snapshot();state.settings.nativeAccents=$('nativeAccents').checked;settingsChanged();
