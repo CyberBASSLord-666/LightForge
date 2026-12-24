@@ -70,6 +70,8 @@ The [measurement code](../qa/show-comparison/arrangement-metrics.cjs) counts ext
 
 ## Reproduce a full-song benchmark
 
+See [the Galaxy S26 Ultra comparison](../qa/studio-acceleration/drama-lab.md) for both revisions, including the separate results for the saved shows and automatic winners.
+
 Use the isolated package only. These shell commands run on an authorized Android test device with the QA app in the foreground. Supply a complete local WAV no larger than 128 MiB. `input` must be a readable file outside this app's directory. The preparation marker lets the app create its own file. Writing a new file as the shell user instead can leave the file inaccessible to the app.
 
 ```sh

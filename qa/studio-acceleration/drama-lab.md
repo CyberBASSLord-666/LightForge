@@ -1,6 +1,6 @@
 # Drama Lab on Galaxy S26 Ultra
 
-Two complete songs ran twice each on December 24, 2026. The second revision thinned the backing in the quietest passages by about 16% on each song. It also reduced the number of lit outputs in loud sections, by 2.4% on A and 4.9% on B. The difference between loud and quiet sections grew on both. Neither saved arrangement gained a new paired headlight match.
+Two complete songs ran twice each on December 24, 2026. The second revision reduced the average number of lit outputs in the quietest passages by about 16% on each song. It also reduced the number of lit outputs in loud sections, by 2.4% on A and 4.9% on B. The difference between loud and quiet sections grew on both. Neither saved arrangement gained a new paired headlight match.
 
 [Anonymous measurements](drama-lab.json) · [Android test procedure](../../play/SCNET-QA.md) · [Measurement code](../show-comparison/arrangement-metrics.cjs)
 
@@ -19,7 +19,7 @@ The control uses paired-v2 with returns-v2. The new arrangement uses paired-v3 w
 | Fully dark exterior frames | 34.60% | 35.75% | 31.85% | 33.11% |
 | Individual channel changes | 7,446 | 6,932 | 10,936 | 10,000 |
 | Frames with at least one new output | 828 | 815 | 1,286 | 1,271 |
-| New output frames per second | 3.98 | 3.92 | 4.24 | 4.19 |
+| New output frames per second | 3.980 | 3.917 | 4.235 | 4.185 |
 | Repeated position and lamp combinations | 9 | 11 | 20 | 22 |
 | Melodic patterns with two or more repeated positions | 2 | 3 | 7 | 8 |
 | Patterns with three or more repeated positions | 0 | 0 | 1 | 1 |
@@ -29,7 +29,7 @@ The control uses paired-v2 with returns-v2. The new arrangement uses paired-v3 w
 
 The first revision reduced starts more aggressively but lowered the loud-minus-quiet difference to 2.995 and 1.760. The revision now uses the surrounding energy to distinguish an isolated attack in a quiet bar from a sustained loud passage. It keeps the beat on at least one group and allows a secondary pair on downbeats. Its main effect is a narrower silhouette. It removed 659 supporting lamp cues but just 28 distinct starts across both songs.
 
-The planner found 29 and 43 continuous buildup windows. This counts opportunities. It does not establish how many crescendos a listener will notice. The separate arrival measurement sampled 30 and 44 peaks from the audio analysis, including peaks without a corresponding light cue. The initial shows extended zero impact cues in the first pass. The payoff gains came primarily from less light just before the hit. The additional melodic matches were short. Longer returning lines remain scarce.
+The planner found 29 and 43 continuous buildup windows. This counts opportunities. It does not establish how many crescendos a listener will notice. The separate arrival measurement sampled 30 and 44 peaks from the audio analysis, including peaks without a corresponding light cue. Neither initial arc-v2 arrangement extended an impact cue. The payoff gains came primarily from less light just before the hit. The additional melodic matches were short. Longer returning lines remain scarce.
 
 ## Automatic selection
 

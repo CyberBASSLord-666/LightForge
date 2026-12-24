@@ -115,3 +115,39 @@ test('when a measured beat has several copies the exact rhythm identity survives
   assert.deepEqual(keys(show),before);
   assert(show.choreography.lighting.arrangement.narrowed>0);
 });
+
+test('a two-bar build lights more outputs, pauses and keeps the full impact',()=>{
+  const music=fixture(),show=render(music);
+  // Equal input widths and constant energy isolate the approach to the hit.
+  // Count logical outputs so the linked front lamps earn only one each.
+  const lamps=['inner','signature','combined','front-turn','repeater','tail']
+    .flatMap(part=>['left-'+part,'right-'+part]);
+  const width=(s,f)=>lamps.filter(id=>positions[id].every(ch=>s.frames[f*200+ch-1]===255)).length;
+  const pulse=(a,kind,ids)=>{
+    for(const id of ids){
+      show.lightEvents.push({id,a,b:a+5,start:a/50,actualStart:a/50,sectionIndex:1,
+        priority:30,kind,strength:kind==='musical impact'?.97:.45});
+      for(let i=a;i<a+5;i++)for(const ch of positions[id])show.frames[i*200+ch-1]=255;
+    }
+  };
+  show.frames.fill(0);
+  show.lightEvents=[];
+  const approach=[1500,1550,1600,1650];
+  for(const f of approach)pulse(f,'beat pulse',lamps);
+  pulse(1690,'offbeat detail',lamps.slice(0,2));
+  pulse(1700,'musical impact',lamps);
+  const before=structuredClone(show),interrupted=structuredClone(show);
+  D.apply(show,music);
+  verify(before,show);
+  const widths=approach.map(f=>width(show,f));
+  assert(widths[0]>0&&widths.every((n,i)=>!i||n>widths[i-1]),JSON.stringify(widths));
+  assert(widths.at(-1)<lamps.length);
+  assert.equal(width(before,1690),2);
+  for(let f=1690;f<1700;f++)assert.equal(width(show,f),0);
+  for(let f=1700;f<1705;f++)assert.equal(width(show,f),lamps.length);
+  // A rest in the middle must prevent the coming hit from shaping the
+  // previous passage, even if the two endpoints are both active.
+  D.apply(interrupted,{...music,activityRanges:[{start:0,end:31.4},{start:31.8,end:40}]});
+  assert.equal(interrupted.choreography.lighting.arrangement.builds,0);
+  assert.equal(width(interrupted,1500),lamps.length);
+});
