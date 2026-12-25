@@ -124,6 +124,25 @@ class PublicationTest(unittest.TestCase):
 
             package()
             verify()
+            # The first SDK 36 build is the full 2.4.7 APK. An archive must
+            # still target the exact platform expected for that release.
+            old_version, old_tools = version, tools
+            for name, code, expected in [('2.4.6', 20406, 35), ('2.4.7', 20407, 36)]:
+                version = {'name': name, 'code': code}
+                for target in (35, 36):
+                    tools = [
+                        'Signer #1 certificate SHA-256 digest: ' + signing.SIGNING_SHA256,
+                        '',
+                        f"package: name='com.cyberbasslord.lightforge' versionName='{name}' "
+                        f"versionCode='{code}' minSdkVersion:'26' targetSdkVersion:'{target}'",
+                    ]
+                    with self.subTest(release=name, target=target):
+                        if target == expected:
+                            verify()
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'Manifest mismatch: targetSdkVersion'):
+                                verify()
+            version, tools = old_version, old_tools
             for unexpected in ('preview/src/vehicle-preview.js', 'analysis/models/beatnet-v1.onnx'):
                 package(extra=[unexpected])
                 with self.subTest(unexpected=unexpected), self.assertRaisesRegex(ValueError, 'APK asset inventory differs'):
