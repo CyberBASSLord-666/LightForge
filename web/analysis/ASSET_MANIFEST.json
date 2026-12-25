@@ -1,11 +1,11 @@
 {
   "README.md": {
-    "bytes": 15944,
-    "sha256": "eadf8ab99ca8f0e37d2f575f0dbef4bafe09f0b5b4fd8d242687b66b5276b9ba"
+    "bytes": 16523,
+    "sha256": "61bbf6a5a37cd03cc0de4ed1d35d9dece84fcb332ebb4388856f67dcde46773b"
   },
   "analyzer.js": {
-    "bytes": 37535,
-    "sha256": "4880b2320f26eeb27238bdb52fa8f271e5e400ff6f8d2e8646cc232c3287c199"
+    "bytes": 38335,
+    "sha256": "570e84ae27b18ab9077ef03ee86e0a3c7d88a5c7fc5460b691fe35f4d53f5308"
   },
   "bass-notes.js": {
     "bytes": 20697,
@@ -197,7 +197,7 @@
   },
   "models/deux/manifest.json": {
     "bytes": 50401,
-    "sha256": "3707d1e8c3e640caf02a1cdf8e616bd801f4687caca782ac0541f62d1e1312a7"
+    "sha256": "06b460c1f56c2a470b4abce41768b87a8ad1c72d13e9eef026fae66a059fd435"
   },
   "models/features.json": {
     "bytes": 32062,
@@ -348,7 +348,7 @@
     "sha256": "7952754fede620a2ed200f4ceac26bd725af46ceeaf7edd678dd33a041af0b58"
   },
   "worker.js": {
-    "bytes": 72459,
-    "sha256": "e60a082a2ab42fd6cdef7a2b5fa8a972c953c74a33a09ac4c71f9b93cd745202"
+    "bytes": 76780,
+    "sha256": "5e215ef76c5b76e64105d2183359f8d1d689e9c1afa8d56ad3657a63fec70977"
   }
 }

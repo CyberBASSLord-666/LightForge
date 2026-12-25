@@ -6,6 +6,14 @@ A source version or an entry here does not itself establish publication. The
 [pre-cleanup changelog](https://github.com/CyberBASSLord-666/LightForge/blob/07511f5544b688c657773dce8a29d8d31ba68cb1/CHANGELOG.md)
 retains detailed historical development notes and their original limitations.
 
+## 2.4.7 — musical spacing and recurring vocal lines
+
+- Leave room before major hits and reduce competing flashes in quiet bars on fresh Quick Mix analyses.
+- Keep strong offbeats and attacks supported by multiple frequency bands.
+- Compare the same Studio or Balanced arrangement with spacing on and off. Reuse signature lamp patterns for matching sung lines without retiming the notes.
+- Run the largest Balanced vocal-separation layers in four tiles. Keep the same model weights and window length, and separate new native checkpoints from older ones.
+- Preserve earlier project defaults, authored cues, section locks and the existing release signing identity.
+
 ## 2.4.6 — musical headlights, customizable cabin colors and video clips
 
 - Pair main beams on strong musical attacks and check the finished light commands after calibration and manual edits.

@@ -1,4 +1,4 @@
-name: Sign verified LightForge 2.4.6
+name: Sign verified LightForge 2.4.7
 on:
   workflow_run:
     workflows: ['Prepare verified APK signing index']
@@ -8,11 +8,11 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: lightforge-signing-20406
+  group: lightforge-signing-20407
   cancel-in-progress: false
 env:
   PREPARATION_ID: ${{ github.event.workflow_run.id }}
-  HELPER_SHA256: b2cd01fed89dc38c24b6ac941e2c0eb9eab7eac1eba1ce3c4709e5d5aa404610
+  HELPER_SHA256: 34656f73e5eaa810bf0237d396d2ab63db5aa6a1e75980ac79e61f3bf70c22b1
   CERTIFICATE: d2c8a645083928fc4e54611af51a28bba10296192cf4109b970f6720986c87ca
 jobs:
   review:
@@ -116,7 +116,7 @@ jobs:
           "$sdk/apksigner" verify candidate.apk
           "$sdk/zipalign" -c -P 16 4 candidate.apk
           "$sdk/aapt2" dump badging candidate.apk > badging
-          grep -q "^package: name='com\.cyberbasslord\.lightforge' versionCode='20406' versionName='2\.4\.6' " badging
+          grep -q "^package: name='com\.cyberbasslord\.lightforge' versionCode='20407' versionName='2\.4\.7' " badging
       - name: Sign only the reviewed APK with the pinned identity
         env:
           STORE: ${{ secrets.LIGHTFORGE_KEYSTORE_BASE64 }}
@@ -159,7 +159,7 @@ jobs:
           sha256sum release.apk public/signed-apk.delta.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: lightforge-2.4.6-public-signature
+          name: lightforge-2.4.7-public-signature
           path: ${{ runner.temp }}/signing/public/signed-apk.delta.json
           if-no-files-found: error
           retention-days: 7

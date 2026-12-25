@@ -1,0 +1,13 @@
+{
+  "id": "audiojs-scnet-int8",
+  "code_license": "MIT",
+  "weight_license": "MIT",
+  "code_revision": "5d95bf96b19c3eede63248d171efeca8e3abb948",
+  "weight_grant": "https://github.com/starrytong/SCNet/issues/35",
+  "conversion_revision": "e71bcdb42bce1d62b7fae25ba90fcbcf90f73f46",
+  "url": "https://huggingface.co/audiojs/scnet/resolve/e71bcdb42bce1d62b7fae25ba90fcbcf90f73f46/scnet.int8.onnx",
+  "sha256": "98228931494151762a1c4ab1ec7899a894b1f81fd4a509921a9d2f9bacc50845",
+  "bytes": 12900277,
+  "license_sha256": "0bdf1b69335198118ab16cfc50d337b496b8c6d90e83beeaba4643781ab62513",
+  "release_qualified": false
+}

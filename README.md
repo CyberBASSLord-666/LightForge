@@ -5,16 +5,20 @@ The vehicle profile targets the **2025 Model 3 Long Range RWD, North America**.
 Models, audio tools, vehicle geometry and required notices are bundled in the APK;
 there is no account, API key, backend or runtime model download.
 
+## Google Play candidate
+
+The [2.5.0 build and launch checks](play/README.md) cover the unsigned Android App Bundle, Quick Mix, lighting changes and [store materials](store/README.md). The full GitHub APK retains Studio and Balanced. The experimental source-separation tests have their own app ID.
+
 ## Install
 
-Download the **LightForge-2.4.6.apk** asset from
+Download the **LightForge-2.4.7.apk** asset from
 [GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases)
-once published. LightForge requires Android 8 or newer and a current Android
+to install the published version. LightForge requires Android 8 or newer and a current Android
 System WebView. Analysis uses substantial memory and temporary storage and
 can take longer than the song.
 
-- **Official 2.4.4 or 2.4.5** — Keep it installed. Open the APK and choose
-  **Update**. Version 2.4.6 uses the [same signing certificate](VERSIONING.md).
+- **Official 2.4.4 through 2.4.6** — Keep it installed. Open the APK and choose
+  **Update**. Version 2.4.7 uses the [same signing certificate](VERSIONING.md).
 - **2.4.3 or earlier** — The certificate changed with 2.4.4.
   **Uninstalling deletes local projects and settings.** Download the APK
   first. Save each show's **Export** ZIP outside the app and verify the copies
@@ -25,14 +29,29 @@ can take longer than the song.
 [GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases)
 lists published downloads.
 
+## Musical spacing
+
+Open **Edit show → Compose → What leads the show?** to compare a buildup
+with and without **Musical spacing**. New Quick Mix analyses use it by
+default. Turn it on in Studio or Balanced to let returning vocal lines
+reuse their signature lamp patterns. [How it works](docs/USER_GUIDE.md#musical-spacing).
+
 ## Create, edit and export
 
 Tap **Choose a song**, pick a local audio file and a style, then tap
 **Create my light show**. Use **Play show** to preview it in 3D and
-**Export** to save it. **Customize** opens detailed settings. Studio uses full
-Deux separation. Balanced offers a lighter MDX alternative. Both
-estimate rhythm and sung notes. Drum and lead detection can help place
-additional accents. The app does not align lyrics.
+**Export** to save it. **Customize** opens detailed settings.
+
+Choose a mode under **On this phone** before creating the show. All three
+work offline and support editing, 3D playback and USB export.
+
+- **Studio** (default) uses full Deux separation and the full Beat This! model.
+- **Balanced** uses less memory with MDX separation and compact Beat This!
+  Both Studio and Balanced estimate sung notes and bass lines. They can
+  also use the backing track for drum and lead accents.
+- **Quick Mix** uses compact Beat This! and measures attacks and energy in the
+  full song. It skips separation and vocal, bass and lead transcription.
+  **Keep LightForge open** while it runs.
 
 New shows default to **Main beams on strong hits** and **Beat heatmap**.
 In **Customize → What leads the show?**, try either option using a saved
@@ -62,8 +81,8 @@ backup/restore, USB layout and troubleshooting.
 
 ## Background processing and diagnostics
 
-Analysis runs in an Android foreground service. Allow notifications and use
-**Allow screen-off processing** when Android offers the battery exemption.
+Studio and Balanced run in an Android foreground service. Notifications are optional.
+If Android restricts screen-off work, open **App settings** and review Battery.
 System limits and manufacturer battery restrictions still apply. After an
 interruption, **Resume analysis** can reuse matching, verified checkpoints.
 Studio checks the audio, model, runtime and stored data before reusing
@@ -84,7 +103,7 @@ diagnostics preserve both kinds of evidence. See
 
 ## Verification and limitations
 
-The 2.4.6 source uses Android version code **20406**. Its qualification replays
+The 2.4.7 source uses Android version code **20407**. Its qualification replays
 the original 2.4.2 registered
 [bounded host experiment](https://github.com/CyberBASSLord-666/LightForge/actions/runs/40085980189)
 that measured **18.8% lower median complete-passage time** (66.459 to 53.952 seconds),

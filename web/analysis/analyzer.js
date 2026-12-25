@@ -6,7 +6,11 @@ const base=new URL('.',document.currentScript.src),BASE_STAGES=Object.freeze(['r
 const ANALYSIS_PIPELINE_REVISION='bounded-analysis-v3',ASSET_MANIFEST='ASSET_MANIFEST.json',HEX_256=/^[a-f0-9]{64}$/;
 const REQUIRED_IMPLEMENTATION_ASSETS=Object.freeze(['analyzer.js','worker.js','models/features.json','models/model-manifest.json']);
 let implementationAssets;
-const stagesFor=options=>options?.recurrenceAnalysis===true?[...BASE_STAGES,'recurrence']:BASE_STAGES;
+const qualityFor=options=>options?.analysisQuality==='quick'?'quick':options?.analysisQuality==='balanced'?'balanced':'precision';
+function stagesFor(options){
+ const stages=qualityFor(options)==='quick'?['rhythm']:BASE_STAGES;
+ return options?.recurrenceAnalysis===true?[...stages,'recurrence']:stages;
+}
 const CACHE_QUERY_EXECUTIONS=Object.freeze({
  'wasm-v1':'wasm',
  'native-deux-v1':'native-deux',
@@ -20,6 +24,10 @@ const validRefreshEpoch=value=>normalizeRefreshEpoch(value)!==null;
 const suppliedRefreshEpochIsInvalid=value=>value!==undefined&&value!==null&&value!==''&&!validRefreshEpoch(value);
 const validNativeProfile=value=>typeof value==='string'&&/^[A-Za-z0-9._:+-]{1,160}$/.test(value);
 function nativeCapabilities(options={}){
+ if(qualityFor(options)==='quick'){
+  const invalid=options.cacheIdentityQuery===true&&(options.cacheIdentityExecution!=='wasm-v1'||options.cacheIdentityNativeRuntimeProfile!=='wasm');
+  return {hasNative:false,hasMdx:false,hasGame:false,execution:invalid?'invalid-cache-query':'wasm-v1'};
+ }
  if(options.cacheIdentityQuery===true){
   const execution=options.cacheIdentityExecution,profile=options.cacheIdentityNativeRuntimeProfile,kind=CACHE_QUERY_EXECUTIONS[execution],quality=options.analysisQuality==='balanced'?'balanced':'precision';
   const parts=typeof profile==='string'?profile.split('+'):[],kinds=kind?.split('+')||[];
@@ -79,7 +87,8 @@ async function analysisCacheIdentity(options={},signal,refreshEpoch=null){
  const queryEpoch=isQuery?normalizeRefreshEpoch(options.cacheIdentityRefreshEpoch):null,explicitEpoch=normalizeRefreshEpoch(refreshEpoch),invalidEpoch=(isQuery&&suppliedRefreshEpochIsInvalid(options.cacheIdentityRefreshEpoch))||(!isQuery&&suppliedRefreshEpochIsInvalid(refreshEpoch));
  const invalidQuery=(isQuery&&execution==='invalid-cache-query')||invalidEpoch,epoch=explicitEpoch||queryEpoch;
  const implementation=invalidQuery?{fingerprint:'unverified-'+crypto.randomUUID(),assets:'unverified',native:'unverified',verified:false}:await implementationFingerprint(options,hasNative,hasMdx,hasGame,signal),persistent=sourcePersistent&&implementation.verified===true&&!invalidQuery;
- const binding={pipeline:ANALYSIS_PIPELINE_REVISION,release:scope.LightForgeVersion?.name||'unknown',identity,refreshEpoch:epoch,quality:options.analysisQuality==='balanced'?'balanced':'precision',sensitivity:options.sensitivity??.82,bpmOverride:options.bpmOverride??null,estimatedPercussionEvidence:options.enableEstimatedPercussionEvidence===true,...(options.instrumentDetail===true?{instrumentDetail:true}:{}),execution,implementationFingerprint:implementation.fingerprint};
+ const quality=qualityFor(options);
+ const binding={pipeline:ANALYSIS_PIPELINE_REVISION,release:scope.LightForgeVersion?.name||'unknown',identity,refreshEpoch:epoch,quality,sensitivity:options.sensitivity??.82,bpmOverride:options.bpmOverride??null,estimatedPercussionEvidence:quality==='quick'||options.enableEstimatedPercussionEvidence===true,...(quality!=='quick'&&options.instrumentDetail===true?{instrumentDetail:true}:{}),execution,implementationFingerprint:implementation.fingerprint};
  const workId=await scope.LightForgeAnalysisStore.hash(new TextEncoder().encode(JSON.stringify(binding)));
  return {schemaVersion:1,pipeline:ANALYSIS_PIPELINE_REVISION,persistent,verified:implementation.verified===true,workId,execution,refreshEpoch:epoch,implementationFingerprint:implementation.fingerprint,assetFingerprint:implementation.assets,nativeRuntimeProfile:implementation.native};
 }
@@ -89,7 +98,7 @@ async function analysisCacheIdentity(options={},signal,refreshEpoch=null){
 // its retries) stays entirely inside the original epoch-scoped namespace.
 async function studioWorkIdentity(options,identity,windowScope=false){
  const store=scope.LightForgeAnalysisStore,pcm=options.studioPcmSha256;
- if(!identity.persistent||!identity.verified||identity.refreshEpoch||options.analysisQuality==='balanced'||
+ if(!identity.persistent||!identity.verified||identity.refreshEpoch||qualityFor(options)!=='precision'||
     typeof pcm!=='string'||!HEX_256.test(pcm)||typeof store.contentAddress!=='function')return null;
  try{
   // Only a fully hashed native input window may cross a source revision.
@@ -247,6 +256,11 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
    if(finished)return;const m=e.data;lastActivity=clock.now();
    if(m.type==='progress'){
     let next=Math.min(1,Number(m.value.progress)||0),update=m.value;
+    if(runOptions.analysisQuality==='quick'&&stage==='rhythm'){
+     // Rhythm owns the first 40% of a separated pass, but almost the
+     // whole Quick Mix pass. Keep the final slice for optional recurrence.
+     next=Math.min(1,next/.4)*(runOptions.recurrenceAnalysis===true ? .94 : 1);
+    }
     if(retryStart!==null){
      // Fit the new voice pass into the remaining part of its 82–98.5% range.
      // Otherwise a late failure can leave the overall progress stuck for minutes.
@@ -344,7 +358,7 @@ async function analyze(audioUrl,options={},onProgress=()=>{},signal){
   let androidThreads;
   if(typeof readStudioThreads==='function'){
    androidThreads=0;
-   if(runOptions.analysisQuality!=='balanced'&&['rhythm','separation','voice'].includes(stage))try{
+   if(qualityFor(runOptions)==='precision'&&['rhythm','separation','voice'].includes(stage))try{
     const threads=readStudioThreads();
     if([1,2,3,4,8].includes(threads))androidThreads=threads;
    }catch(_){/* Older WebViews keep the original limits. */}

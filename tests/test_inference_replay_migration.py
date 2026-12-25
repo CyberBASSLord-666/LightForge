@@ -79,6 +79,8 @@ class ReplayMigrationTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             if name == 'version.json':
                 path.write_bytes(b'{"name":"2.4.2","code":20402}\n')
+            elif name == B.EXPORTER:
+                path.write_bytes(b'SYNTHETIC HISTORICAL EXPORTER - UNIT TEST ONLY\n')
             elif name == '.github/workflows/verify-v2.yml':
                 path.write_bytes(b'SYNTHETIC ORIGINAL WORKFLOW - UNIT TEST ONLY\n')
             else:
@@ -97,15 +99,23 @@ class ReplayMigrationTests(unittest.TestCase):
         registration_pin = patch.object(B, 'REGISTRATION_SHA', B.sha(registration.read_bytes()))
         registration_pin.start()
         self.addCleanup(registration_pin.stop)
-        replay_policy = dict(schema='lightforge.inference-replay-policy.v1',
+        (self.current / B.EXPORTER).write_bytes((ROOT / B.EXPORTER).read_bytes())
+        old_manifest = self.original / B.MODEL_MANIFEST
+        old_manifest.parent.mkdir(parents=True, exist_ok=True)
+        document = dict(converterSHA256=self.api.registration['executionClosure'][B.EXPORTER],
+                        files={name: {'bytes': 4, 'sha256': 'unit-only'} for name in B.GRAPH_FILES})
+        old_manifest.write_text(json.dumps(document))
+        manifest = self.current / B.MODEL_MANIFEST
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        document['converterSHA256'] = B.REVIEWED_EXPORT['converterSha256']
+        manifest.write_text(json.dumps(document))
+        self.enterContext(patch.dict(B.REVIEWED_EXPORT, manifestSha256=B.sha(manifest.read_bytes())))
+        replay_policy = dict(schema='lightforge.inference-replay-policy.v2',
             baselineCampaignId=B.CAMPAIGN, baselineSourceCommit=B.BASE_COMMIT,
             baselinePolicySha256=B.OLD_POLICY_SHA, targetRelease=B.TARGET,
-            permittedMetadataChanges=sorted(B.METADATA_PATHS),
+            permittedMetadataChanges=sorted(B.METADATA_PATHS), reviewedDeuxExport=B.REVIEWED_EXPORT,
             currentWorkflowSha256=B.sha((self.current / '.github/workflows/verify-v2.yml').read_bytes()), scope=B.SCOPE)
         (self.current / B.POLICY).write_text(json.dumps(replay_policy))
-        manifest = self.current / 'web/analysis/models/deux/manifest.json'
-        manifest.parent.mkdir(parents=True, exist_ok=True)
-        manifest.write_text(json.dumps({'files': {name: {'bytes': 4, 'sha256': 'unit-only'} for name in B.GRAPH_FILES}}))
         for name in B.GRAPH_FILES:
             (manifest.parent / name).write_bytes(b'UNIT')
         audio = self.current / 'web/demo/glass-castle.wav'
@@ -116,7 +126,11 @@ class ReplayMigrationTests(unittest.TestCase):
 
     def test_projection_preserves_original_metadata_and_rejects_any_other_closure_change(self):
         result = B.current_projection(self.current)
-        self.assertEqual(len(result['unchangedExecutionSources']), 25)
+        self.assertEqual(len(result['unchangedExecutionSources']), 24)
+        self.assertNotIn(B.EXPORTER, result['unchangedExecutionSources'])
+        self.assertNotIn(B.EXPORTER, result['declaredMetadataChanges'])
+        self.assertEqual(result['exporterRevision']['originalSha256'], B.sha((self.original / B.EXPORTER).read_bytes()))
+        self.assertEqual(result['exporterRevision']['converterSha256'], B.sha((self.current / B.EXPORTER).read_bytes()))
         self.assertEqual(set(result['declaredMetadataChanges']), set(B.METADATA_PATHS))
         self.assertEqual(result['targetRelease'], B.TARGET)
         name = 'android/src/com/cyberbasslord/lightforge/NativeDeux.java'
@@ -132,6 +146,37 @@ class ReplayMigrationTests(unittest.TestCase):
         path.write_text(json.dumps(value))
         with self.assertRaisesRegex(ValueError, 'Unreviewed'):
             B.current_projection(self.current)
+
+    def test_exporter_and_manifest_cannot_be_changed_or_repinned_by_policy(self):
+        for name, field in [(B.EXPORTER, 'converterSha256'), (B.MODEL_MANIFEST, 'manifestSha256')]:
+            path = self.current / name
+            policy = self.current / B.POLICY
+            before = path.read_bytes()
+            before_policy = policy.read_bytes()
+            path.write_bytes(before + b'\n')
+            with self.subTest(path=name), self.assertRaisesRegex(ValueError, 'Unreviewed Deux'):
+                B.current_projection(self.current)
+            repinned = json.loads(before_policy)
+            repinned['reviewedDeuxExport'][field] = B.sha(path.read_bytes())
+            policy.write_text(json.dumps(repinned))
+            with self.assertRaisesRegex(ValueError, 'Unreviewed inference replay policy'):
+                B.current_projection(self.current)
+            path.write_bytes(before)
+            policy.write_bytes(before_policy)
+
+    def test_replay_uses_original_manifest_and_rejects_any_other_difference(self):
+        manifest = self.original / B.MODEL_MANIFEST
+        before = (self.current / B.MODEL_MANIFEST).read_bytes()
+        with B.original_source(self.current, self.api, include_models=True) as (_, original):
+            self.assertEqual((original / B.MODEL_MANIFEST).read_bytes(), manifest.read_bytes())
+            self.assertNotEqual((original / B.MODEL_MANIFEST).read_bytes(), before)
+        self.assertEqual((self.current / B.MODEL_MANIFEST).read_bytes(), before)
+        data = json.loads(manifest.read_bytes())
+        data['files']['front.onnx']['bytes'] += 1
+        manifest.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'manifests differ'):
+            with B.original_source(self.current, self.api, include_models=True):
+                self.fail('Changed historical graph was allowed')
 
     def test_metadata_version_and_workflow_are_exact_not_ignored(self):
         version = self.current / 'version.json'

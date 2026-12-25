@@ -17,6 +17,226 @@
   const AMBER_R=['right-front-turn','right-repeater','right-rear-turn'];
   const mirror=id=>id.startsWith('left-')?'right-'+id.slice(5):id.startsWith('right-')?'left-'+id.slice(6):null;
   const sourceLed=(voice,phrase)=>voice?.sourceSeparated===true&&voice.source==='separated-vocals'&&phrase.evidenceMode==='separation-led'&&phrase.kind==='vocal'&&phrase.stemEnergyRatio>=.025;
+  const TREBLE='scnet-982289314941-ort1251-w485100-s363825-v1-treble-v2';
+  const MELODY=TREBLE+'-melody-v1';
+  // Pitch estimates are separately bounded. They must never displace the
+  // existing attack rows or become an extra source of beat timestamps.
+  function nativeMelody(record){
+    if(record?.provider!==MELODY||!Array.isArray(record.melody)||record.melody.length>4096)return null;
+    let previous=-1,last=-1;
+    const out=[];
+    for(const row of record.melody){
+      if(!Array.isArray(row)||row.length!==5||!row.every(Number.isSafeInteger))return null;
+      const [frame,lane,power,midi,pan]=row;
+      if(frame<0||frame<previous||frame>=record.frames||(frame===previous&&lane<=last)||
+         (lane!==6&&lane!==7)||power<1||power>1000||midi<30||midi>96||Math.abs(pan)>1000)return null;
+      previous=frame;last=lane;
+      out.push({time:frame/44100,lane,strength:power/1000,midi,pan:pan/1000});
+    }
+    return out;
+  }
+  // Sample-indexed, lane-specific timing evidence. Reject the whole record
+  // on an invalid clock, impossible lane or duplicate, including on restore.
+  function nativeEvents(record,duration){
+    if(!record||record.version!==1||record.rate!==44100||typeof record.provider!=='string'||
+       !/^[a-zA-Z0-9_.-]{1,80}$/.test(record.provider)||!Number.isFinite(duration)||
+       !Number.isSafeInteger(record.frames)||record.frames<1||record.frames>44100*14400||
+       Math.abs(record.frames-duration*44100)>.51||!Number.isInteger(record.lanes)||
+       record.lanes<1||record.lanes>255||!Array.isArray(record.events)||record.events.length>8192)return null;
+    if(record.provider===MELODY&&!nativeMelody(record))return null;
+    // SCNet v1 has four sources (1,5,6,7) and an optional mixed clock (0).
+    if(record.provider.startsWith('scnet-')&&![226,227].includes(record.lanes))return null;
+    let previous=-1,last=-1;
+    const out=[];
+    for(const row of record.events){
+      if(!Array.isArray(row)||row.length!==4||!row.every(Number.isSafeInteger))return null;
+      const [frame,lane,power,pan]=row;
+      if(frame<0||frame<previous||frame>=record.frames||(frame===previous&&lane<=last)||
+         lane<0||lane>7||!(record.lanes&(1<<lane))||power<0||power>1000||Math.abs(pan)>1000)return null;
+      previous=frame;last=lane;
+      out.push({time:frame/44100,lane,strength:power/1000,pan:pan/1000});
+    }
+    return out;
+  }
+  // Four successive entrances with a similar interval contour and relative
+  // rhythm can return in another key. Store a route, never the old times.
+  function melodicMotifs(anchors){
+    const shapes=new Map();
+    let count=0;
+    const interval=d=>Math.sign(d)*(Math.abs(d)<=2?1:Math.abs(d)<=5?2:3);
+    for(const a of anchors){
+      const b=a.next,c=b?.next,d=c?.next;
+      if(!d||a.motif||d.time-a.time<.34)continue;
+      const run=[a,b,c,d],keys=run.map(p=>p.note.midi);
+      const steps=keys.slice(1).map((k,i)=>k-keys[i]);
+      if(steps.filter(Boolean).length<2||steps.some(x=>Math.abs(x)>12))continue;
+      const key=[a.note.lane,...steps.map(interval)].join('/');
+      const span=d.time-a.time,rhythm=[(b.time-a.time)/span,(c.time-a.time)/span];
+      const history=shapes.get(key)||[];
+      const match=history.find(old=>a.time-old.end>=.45&&span>=.75*old.span&&span<=1.33*old.span&&
+        rhythm.every((x,i)=>Math.abs(old.rhythm[i]-x)<=.08)&&steps.every((x,i)=>Math.abs(old.steps[i]-x)<=2)&&
+        old.run.every(p=>!p.motif||p.motif.id===old.id));
+      if(!match){
+        if(history.length<8)history.push({run,steps,rhythm,span,end:d.time});
+        shapes.set(key,history);
+        continue;
+      }
+      if(!match.id){
+        match.id=++count;
+        const pitches=match.run.map(p=>p.note.midi);
+        const center=(Math.min(...pitches)+Math.max(...pitches))/2;
+        match.run.forEach((p,i)=>{p.motifStart=match.run[0].time;p.motif={id:match.id,slot:i,delta:p.note.midi-center};});
+      }
+      run.forEach((p,i)=>{p.motifStart=a.time;p.motif=match.run[i].motif;});
+    }
+    return count;
+  }
+  // The four-note pass needs uninterrupted notes. For ornamented phrases,
+  // start with pairs of already-rendered notes and look for the same interval
+  // over a similar span. Verify a single transposition against the intervening
+  // and adjacent attacks. Octave errors can change register but not pitch class.
+  function returningLines(anchors,canJoin,claimed=null,stretch=false){
+    const candidates=[];
+    // A second search can follow a sparser melodic line across a longer
+    // phrase. Keep every placed short route, including its lamp choices.
+    // The final pass may extend an existing lamp path. Fixed anchors
+    // supply evidence only. Their times, slots and lamps cannot change.
+    const wide=claimed!==null,free=x=>x.gesture&&(!wide||!claimed.has(x));
+    const available=x=>free(x)||stretch&&x.route;
+    function compatible(x,y){
+      if(free(x)&&free(y))return true;
+      const p=x.route,q=y.route;
+      return p&&q&&p.motif===q.motif&&p.occurrence!==q.occurrence&&p.cue.id===q.cue.id;
+    }
+    const length=line=>line.lit.length+(line.prior?.length||0);
+    const order=(a,b)=>length(b)-length(a)||b.score-a.score;
+    for(const lane of [6,7]){
+      const notes=anchors.filter(x=>x.note.lane===lane).sort((a,b)=>a.time-b.time||b.weight-a.weight);
+      const played=notes.filter(available),index=new Map();
+      const pitch=x=>x.note.midi;
+      // Each line needs two disjoint occurrences and two distinct lit
+      // pitch classes. Avoid repeated searches through a one-tone ostinato.
+      if(played.length<4||!played.some(x=>(pitch(x)-pitch(played[0]))%12!==0))continue;
+      function match(a,b,c,d,choices){
+        const span=b.time-a.time,drift=d.time-c.time-span,gap=c.time-b.time;
+        if(gap<.45)return;
+        if(stretch){
+          if(span<.6||Math.abs(drift)>.11*span||!compatible(a,c)||!compatible(b,d)||
+             !free(a)&&!free(b))return;
+        }else if(Math.abs(drift)>.045+.04*span||wide&&Math.abs(drift)>.20)return;
+        const margin=Math.min(wide?2.5:1.25,(gap-.1)/2),transpose=pitch(c)-pitch(a);
+        const first=lower(notes,a.time-margin,'time'),last=lower(notes,b.time+margin,'time');
+        let j=lower(notes,c.time-margin,'time'),error=0;
+        const stop=lower(notes,d.time+margin,'time'),size=Math.max(last-first,stop-j);
+        if(size<4)return;
+        const pairs=[],classes=new Set();
+        const tolerance=stretch ? .075 : .055;
+        let head,coverage;
+        for(let i=first;i<last&&j<stop;i++){
+          const x=notes[i],phase=(x.time-a.time)/span;
+          const expected=c.time+x.time-a.time+drift*(stretch?phase:clamp(phase));
+          if(x.scene!==a.scene||!canJoin(a,x))continue;
+          while(j<stop&&notes[j].time<expected-tolerance)j++;
+          let closest=-1,dist=tolerance;
+          for(let k=j;k<stop&&notes[k].time<=expected+tolerance;k++){
+            const y=notes[k],dt=Math.abs(y.time-expected);
+            if(y.scene!==c.scene||dt>=dist||(pitch(y)-pitch(x)-transpose)%12!==0||!canJoin(c,y))continue;
+            closest=k;dist=dt;
+          }
+          if(closest<0)continue;
+          const y=notes[closest];
+          if(pairs.length&&(x.time-pairs.at(-1)[0].time<.075||y.time-pairs.at(-1)[1].time<.075))continue;
+          if(!head)head=[i,closest];
+          coverage=1+Math.max(i-head[0],closest-head[1]);
+          pairs.push([x,y]);classes.add(pitch(x)%12);j=closest+1;error+=dist;
+        }
+        // Reject repeated single tones, sparse coincidences and isolated
+        // pairs. Two-pitch figures need two extra supporting attacks.
+        if(pairs.length<4||classes.size<2||classes.size===2&&pairs.length<6||
+           pairs.length/coverage<.35||pairs.at(-1)[0].time-pairs[0][0].time<.5)return;
+        // A flexible clock must still explain most of the phrase, on a
+        // single transposition. Never join two isolated clusters across
+        // an unsupported middle or use a two-pitch ostinato as evidence.
+        if(stretch){
+          if(classes.size<3||pairs.length/coverage<.70||error>.040*(pairs.length-2))return;
+          // Two notes determined the tempo and key. Require independent
+          // confirmation before treating a chance fit as a repeated line.
+          const offsets=new Map();
+          let consistent=0;
+          for(let i=0;i<pairs.length;i++){
+            const [x,y]=pairs[i],delta=pitch(y)-pitch(x);
+            if(i&&(x.time-pairs[i-1][0].time>3.2||y.time-pairs[i-1][1].time>3.2))return;
+            const n=(offsets.get(delta)||0)+1;
+            offsets.set(delta,n);
+            consistent=Math.max(consistent,n);
+          }
+          if(consistent<.70*pairs.length)return;
+        }
+        let lit=pairs.filter(([x,y])=>available(x)&&available(y)&&(!stretch||compatible(x,y)));
+        if(!lit.some(([x,y])=>x===a&&y===c)||!lit.some(([x,y])=>x===b&&y===d))return;
+        // For a long answer require supporting evidence inside the line,
+        // so two nearby flurries cannot bridge an unrelated middle.
+        if(wide&&span>3.2&&!pairs.some(([x])=>x.time>a.time+.2*span&&x.time<b.time-.2*span))return;
+        let prior;
+        if(stretch){
+          // Support only one pair of real occurrences, even when the
+          // detector finds a chain of similar neighbouring phrases.
+          const anchor=lit.find(([x])=>x.route);
+          if(anchor){
+            const fixed=anchor.map(x=>x.route.occurrence);
+            prior=lit.filter(([x,y])=>x.route?.occurrence===fixed[0]&&y.route?.occurrence===fixed[1]);
+            lit=lit.filter(([x,y])=>!x.route&&!y.route);
+          }
+          if(lit.length<(prior?1:2)||pairs.length<5&&(!prior||prior.length<2))return;
+        }
+        // Retain four distinct alternatives per start on dense ostinatos.
+        const line={lit,score:pairs.length+pairs.length/coverage-error,prior};
+        const duplicate=choices.findIndex(row=>row.lit[0][0]===lit[0][0]&&row.lit[0][1]===lit[0][1]);
+        if(duplicate>=0){
+          if(order(line,choices[duplicate])>=0)return;
+          choices[duplicate]=line;
+        }else choices.push(line);
+        choices.sort(order);
+        if(choices.length>4)choices.pop();
+      }
+      for(let i=0;i<played.length;i++){
+        const c=played[i],choices=[];
+        for(let j=i+1;j<played.length;j++){
+          const d=played[j],span=d.time-c.time;
+          if(span>(stretch?10:wide?6.4:3.2))break;
+          if(stretch&&(span<.6||!free(c)&&!free(d)))continue;
+          if(c.scene!==d.scene||!canJoin(c,d))continue;
+          // Bound work for a long ostinato even on a dense 10-minute song.
+          // Logarithmic bins cover a relative tempo change on long lines.
+          const interval=(pitch(d)-pitch(c)+72)%12;
+          const bin=stretch?Math.floor(Math.log(span)/Math.log(1.13)):Math.floor(span/.2);
+          // Eight already playable positions make a complete moving line.
+          if(!choices.length||length(choices[0])<8)for(let q=bin-1;q<=bin+1;q++){
+            for(const [a,b] of index.get(q*12+interval)||[])match(a,b,c,d,choices);
+          }
+          const key=bin*12+interval;
+          if(!index.has(key))index.set(key,[]);
+          const recent=index.get(key);
+          if(recent.length>=16)recent.shift();
+          recent.push([c,d]);
+        }
+        candidates.push(...choices);
+      }
+    }
+    return candidates.sort(order);
+  }
+  function corroboration(m,ctx,t,window,lanes){
+    const cues=m.nativeHits;
+    if(!cues?.length)return null;
+    let best=null,score=-1;
+    for(let i=lower(cues,t-window,'time');i<cues.length&&cues[i].time<=t+window;i++){
+      const cue=cues[i];
+      if(cue.strength<.48||!lanes.includes(cue.lane)||!ctx.samePassage(t,cue.time))continue;
+      const weight=cue.strength-.34*Math.abs(cue.time-t)/window;
+      if(weight>score){score=weight;best=cue;}
+    }
+    return best;
+  }
   function context(m){
     const sections=m.sections,beats=m.beats,down=m.downbeats,meter=m.meter===3?3:4;
     // Activity regions can overlap after edits or source fusion. The previous
@@ -34,6 +254,20 @@
       if(m.waveform.length)return (m.waveform[Math.min(m.waveform.length-1,Math.floor(t/m.duration*m.waveform.length))]||0)>.002;
       return sectionAt(t).energy>.005;
     };
+    // Stop an automatic gesture at the first rest. Skipping just the silent
+    // frames used to relight the tail of an old pulse on the next pickup.
+    // Older analyses carry only the waveform. Inspect the cue's span alone.
+    const activeEnd=(t,until)=>{
+      if(ranges)return Math.min(until,ranges[lower(ranges,t+1e-8,'start')-1]?.end??t);
+      if(m.waveform.length){
+        const n=m.waveform.length;
+        for(let i=Math.floor(t/m.duration*n)+1;i<n&&i*m.duration/n<until;i++)
+          if(!(m.waveform[i]>.002))return i*m.duration/n;
+      }
+      return until;
+    };
+    const samePassage=(t,other)=>active(other)&&sectionAt(t)===sectionAt(other)&&
+      activeEnd(Math.min(t,other),Math.max(t,other))>=Math.max(t,other);
     const energyAt=t=>{
       if(!active(t))return 0;
       if(m.energy?.length&&m.energyStep>0){const x=clamp(t/m.energyStep,0,m.energy.length-1),i=Math.floor(x),f=x-i;return clamp(m.energy[i]*(1-f)+(m.energy[Math.min(i+1,m.energy.length-1)]||0)*f);}
@@ -55,7 +289,7 @@
     // prefix end index lets the held source resume without scanning its history.
     const roleAt=({events,ends},t)=>{let i=lower(events,t+1e-8,'start')-1;while(i>=0&&ends[i]>t){if(events[i].end>t)return events[i];i--;}return null;};
     const roleEnvelope=(role,t,fallback)=>{if(!role.envelope?.length||!(role.envelopeStep>0))return clamp(fallback);const x=clamp((t-(role.envelopeOffset||0))/role.envelopeStep,0,role.envelope.length-1),i=Math.floor(x),f=x-i;return clamp(role.envelope[i]*(1-f)+(role.envelope[Math.min(i+1,role.envelope.length-1)]||0)*f);};
-    return {active,energyAt,sectionAt,periodAt,beatInfo,phraseAt,meter,vocalAt:t=>roleAt(voiceIndex,t),vocalNoteAt:t=>roleAt(noteIndex,t),bassAt:t=>roleAt(bassIndex,t),roleEnvelope};
+    return {active,activeEnd,samePassage,energyAt,sectionAt,periodAt,beatInfo,phraseAt,meter,vocalAt:t=>roleAt(voiceIndex,t),vocalNoteAt:t=>roleAt(noteIndex,t),bassAt:t=>roleAt(bassIndex,t),roleEnvelope};
   }
   // Additional instruments only use idle lanes. All existing source events,
   // downbeats, semantic rescues, physical recovery gaps and user edits have
@@ -153,6 +387,10 @@
     // of onsets. A hit can be syncopated, so never round it onto the grid.
     const pool=[];
     for(const o of onsets)if(o.strength>=.48)pool.push(o);
+    // Only actual drum, kick and snare buses can propose new beam targets.
+    // A mixed stereo transient only refines an existing musical target.
+    for(const cue of m.nativeHits||[])if([1,2,3].includes(cue.lane)&&cue.strength>=.68)
+      pool.push({time:cue.time,band:'drum',strength:cue.strength});
     for(const h of hits)if(['kick','snare','crash'].includes(h.kind)&&h.confidence>=.68)
       pool.push({time:h.time,band:'drum',strength:h.strength*h.confidence});
     pool.sort((a,b)=>a.time-b.time);
@@ -165,10 +403,12 @@
       const bass=bands.bass?.strength||0,mid=bands.mid?.strength||0,high=bands.high?.strength||0,drum=bands.drum?.strength||0;
       const snap=high>=.85&&mid>=.65?bands.high:drum>.46?bands.drum:bass>=.85?bands.bass:mid>=high?bands.mid:bands.high;
       if(!snap)continue;
-      const t=snap.time,index=lower(beats,t),prior=beats[index-1],next=beats[index];
+      const aligned=!s.vehicleTimingCalibration?.enabled&&!sceneAt(snap.time).locked&&
+        corroboration(m,ctx,snap.time,.012,[0,1,2,3]);
+      const t=aligned?aligned.time:snap.time,index=lower(beats,t),prior=beats[index-1],next=beats[index];
       const bi=prior!=null&&(next==null||t-prior<next-t)?index-1:index;
       const period=beats.length?ctx.periodAt(bi):clamp(60/m.bpm,.22,1.5);
-      const onBeat=beats.length>0&&Math.abs(beats[bi]-t)<=Math.min(.045,.115*period);
+      const onBeat=beats.length>0&&Math.abs(beats[bi]-t)<=Math.min(.045,.115*period)&&ctx.samePassage(t,beats[bi]);
       const down=onBeat&&ctx.beatInfo(bi).slot===0;
       const scene=sceneAt(t),power=scene.intensity,energy=ctx.energyAt(t);
       if(!ctx.active(t)||energy<.11||power<.12||scene.locked)continue;
@@ -182,8 +422,12 @@
       // Limit repeats by the local tempo and leave enough actual dark
       // frames for the next hit even across a tempo or section change.
       const spacing=clamp(period*(cinema?1.7:quiet?1.2:.60),.24,cinema?1.5:.72);
-      const width=clamp(period*(down?.42:.33),.115,Math.min(spacing-.10,.24));
-      if(Math.min(ctx.sectionAt(t).end,m.duration-step)-t<.1)continue;
+      // Binary beams express dynamics through time. A softer attack leaves
+      // more negative space while the strongest hit keeps its full beat width.
+      // Retain calibrated durations and never extend into the recovery gap.
+      const full=clamp(period*(down?.42:.33),.115,Math.min(spacing-.10,.24));
+      const width=s.vehicleTimingCalibration?.enabled?full:.115+(full-.115)*energy*snap.strength;
+      if(ctx.activeEnd(t,Math.min(ctx.sectionAt(t).end,m.duration-step,t+width))-t<.1-1e-8)continue;
       accents.push({time:t,score,width,spacing,down,broad,low,beat:onBeat?beats[bi]:null});
     }
     const bins=new Map(),chosen=[];
@@ -200,6 +444,12 @@
     const timing=options?.timing;
     let token=timing?.begin('performance.choreography_planning'),scope='light-candidate-planning';
     try{
+    // An SCNet drum transient is not a named kit piece or a new beam target.
+    // Keep the original stereo clock for beat, beam and cabin choreography.
+    const separated=m.nativeProvider?.startsWith('scnet-');
+    const sourceHits=s.sourceAccents===true&&s.nativeAccents===true&&!s.vehicleTimingCalibration?.enabled&&
+      (separated||m.nativeProvider?.startsWith('stereo-attack-'))?m.nativeHits:null;
+    if(separated)m={...m,nativeHits:m.nativeHits.filter(hit=>hit.lane===0)};
     const ctx=context(m),step=s.stepMs/1000,shift=s.offsetMs/1000,end=show.frameCount*step-step;
     const recoveryFrames=Math.ceil(.08/step-1e-9);
     const outputs=PROFILE.outputs.filter(o=>o.available&&o.kind==='light'),byId=new Map(outputs.map(o=>[o.id,o]));
@@ -214,6 +464,16 @@
     const primary=['outer','inner','combined'].find(lens=>enabled('left-'+lens)||enabled('right-'+lens));
     const onPrimary=id=>id==='left-'+primary||id==='right-'+primary;
     const accents=s.mainBeamAccents&&!m.silent&&primary?mainAccents(m,s,ctx,sceneAt):[];
+    // A mid-band pickup normally has two copies. Offer the rear pair first
+    // so we can prove the pickup survives before yielding the front copy.
+    // Manual edits and lamp corrections run later and can invalidate that proof.
+    const midRoute=['left-inner','right-inner','left-tail','right-tail'];
+    const rearFirst=['left-tail','right-tail','left-inner','right-inner'];
+    const contrastLamps=midRoute.concat('left-outer','right-outer');
+    const frontContrast=accents.length>0&&primary==='outer'&&!s.vehicleTimingCalibration?.enabled&&
+      contrastLamps.every(enabled)&&!s.manualCues?.some(c=>contrastLamps.includes(c.outputId));
+    const measuredBeats=new Map();
+    for(const accent of accents)if(accent.beat!==null)measuredBeats.set(accent.beat,accent.time);
     const accentedSections=new Set(accents.map(a=>ctx.sectionAt(a.time).index));
     const leadBeams=t=>accentedSections.size>0&&accentedSections.has(ctx.sectionAt(t).index);
     const nearAccent=(time,radius)=>{
@@ -328,6 +588,55 @@
         detailedVoice.push({p,ids,time:point.time,length,release,strength:point.strength,kind:point.kind,note,phraseIndex:pi,confidence:point.confidence,uncertainSource,vocalDirection:direction});
       }
     }
+    // A singer can return to a hook in another key or at a different pace.
+    // Use a measured note just once. A held vowel with many articulations
+    // must never supply an entire sequence. Reuse existing solo gestures
+    // before reserving their lamps so targets and exported commands agree.
+    let vocalReturns=0;
+    if(m.sungReturns&&separatedVoice&&voicePair[0]==='left-signature'&&voicePair[1]==='right-signature'&&
+       !options?.semanticProbe&&detailedVoice.length>=8&&detailedVoice.length<=4096){
+      const notes=[],seen=new Set(),fixed=new Set();
+      const byTime=detailedVoice.slice().sort((a,b)=>a.time-b.time);
+      const longest=byTime.reduce((max,c)=>Math.max(max,c.length),0);
+      for(const cue of detailedVoice){
+        const n=cue.note,scene=sceneAt(cue.time);
+        if(!n||n.confidence<.55||!Number.isFinite(n.midi)||n.midi<30||n.midi>96||seen.has(n)||
+           cue.p.kind==='speech'||cue.uncertainSource||!ctx.active(cue.time)||cue.length<.10||
+           scene.locked||s.sectionOverrides?.[scene.index]||cue.time+cue.length>scene.end||
+           Math.abs(cue.time-n.start)>.085)continue;
+        seen.add(n);
+        notes.push({time:cue.time,weight:n.confidence,note:{lane:6,midi:Math.round(n.midi)},
+          scene,gesture:cue.ids.length===1?cue:null});
+      }
+      const join=(a,b)=>a===b||ctx.samePassage(Math.min(a.time,b.time),Math.max(a.time,b.time));
+      for(const {lit} of returningLines(notes,join,new Set(),true)){
+        // Keep a moving pattern and the original statement. Never revise
+        // a previous return to make a later one fit.
+        if(lit.length<3||lit.some(([,b])=>fixed.has(b))||
+           new Set(lit.map(([a])=>a.gesture.ids[0])).size<2)continue;
+        let safe=true;
+        for(const [a,b] of lit){
+          const id=a.gesture.ids[0],start=Math.round(b.time/step),
+            stop=Math.round((b.time+b.gesture.length)/step);
+          if(id===b.gesture.ids[0])continue;
+          const first=lower(byTime,(start-recoveryFrames-1)*step-longest,'time');
+          for(let i=first;i<byTime.length;i++){
+            const c=byTime[i];
+            if(Math.round(c.time/step)>=stop+recoveryFrames)break;
+            if(c!==b.gesture&&c.ids.includes(id)&&Math.round((c.time+c.length)/step)>start-recoveryFrames){
+              safe=false;break;
+            }
+          }
+          if(!safe)break;
+        }
+        if(!safe)continue;
+        for(const [a,b] of lit){
+          fixed.add(a);fixed.add(b);
+          b.gesture.ids=[a.gesture.ids[0]];
+        }
+        vocalReturns++;
+      }
+    }
     const userCues=(m.musicCues||[]).filter(c=>c.action!=='mute').map(c=>({...c,ids:c.role==='vocals'?voicePair:[bassSide(true),...(c.strength>=.8?[bassSide(false)]:[])].filter(Boolean)}));
     for(const cue of detailedVoice){const salience=clamp((Number(cue.confidence)||0)*(Number(cue.strength)||0));targets.push({role:'vocals',time:cue.time,end:cue.time+cue.length,kind:cue.kind,confidence:cue.confidence,strength:cue.strength,salience,candidateOutputIds:Array.from(new Set(cue.ids||[]))});}
     for(const {p,ids,length} of voiceRoutes){const salience=clamp((Number(p.confidence)||0)*(Number(p.strength)||0));targets.push({role:'vocals',time:p.start,end:p.start+length,kind:'phrase',confidence:p.confidence,strength:p.strength,salience,candidateOutputIds:Array.from(new Set(ids||[]))});}
@@ -367,14 +676,19 @@
     function snap(t,band,radius=.035){
       let best=t,score=.12;const start=lower(m.onsets,t-radius,'time');
       for(let i=start;i<m.onsets.length&&m.onsets[i].time<=t+radius;i++){
-        const o=m.onsets[i];if(o.band!==band||o.strength<.35)continue;
+        const o=m.onsets[i];if(o.band!==band||o.strength<.35||!ctx.samePassage(t,o.time))continue;
         const value=o.strength*(1-Math.abs(t-o.time)/radius*.55);if(value>score){best=o.time;score=value;}
       }return best;
     }
     function add(ids,t,duration,priority,kind,strength=1,fade=0,absolute=false,details={}){
       const musicTime=absolute?t-shift:t;if(!ctx.active(musicTime))return;
       const section=ctx.sectionAt(musicTime),requestedStart=absolute?t:t+shift,requestedEnd=requestedStart+duration;
-      const start=details.preserveSpan?Math.max(0,requestedStart):requestedStart,stop=Math.min(end,requestedEnd,details.preserveSpan?end:section.end+shift);
+      const start=details.preserveSpan?Math.max(0,requestedStart):requestedStart;
+      let stop=Math.min(end,requestedEnd,details.preserveSpan?end:section.end+shift);
+      if(!details.preserveSpan){
+        const rest=ctx.activeEnd(musicTime,stop-shift);
+        if(rest<stop-shift)stop=rest+shift;
+      }
       if(start<0||stop-start<step)return;
       const boundaryClip=details.preserveSpan&&(requestedStart<0||requestedEnd>end)?{start:requestedStart<0,end:requestedEnd>end,requestedStart,requestedEnd,realizedStart:start,realizedEnd:stop}:null;
       // This is a redistribution, not an extra layer over every beat.
@@ -471,9 +785,14 @@
         const {slot,bar}=ctx.beatInfo(i),period=ctx.periodAt(i),energy=ctx.energyAt(beat),scene=sceneAt(beat),power=scene.intensity;
         const section=ctx.sectionAt(beat),phrase=Math.max(0,ctx.phraseAt(beat)-ctx.phraseAt(section.start)),baseBeat=Math.min(m.beats.length-1,lower(m.beats,section.start)),localBar=Math.max(0,bar-ctx.beatInfo(baseBeat).bar);
         const variant=(scene.variant+Math.floor(phrase/2))%6,quiet=energy<.29||(scene.style==='cinematic'&&energy<.59);
-        const t=snap(beat,slot===0?'bass':'mid',Math.min(.035,period*.06));
+        // The same beat used to split across two clocks when its measured
+        // headlight hit fell outside the narrower band-specific snap window.
+        // Only linked beats share this anchor. Syncopation stays independent.
+        const t=measuredBeats.get(beat)??snap(beat,slot===0?'bass':'mid',Math.min(.035,period*.06));
         const beatAnchor={semanticRole:'rhythm',rhythmAnchorTime:beat};
-        const width=clamp(period*(.19+.17*power+.014*variant),.10,quiet?.30:.34),side=(slot+localBar+variant)%2===0;
+        const stereo=!scene.locked&&corroboration(m,ctx,t,.024,[0,1,2,3,4]);
+        const width=clamp(period*(.19+.17*power+.014*variant),.10,quiet?.30:.34);
+        const side=stereo&&Math.abs(stereo.pan)>=.38?stereo.pan<0:(slot+localBar+variant)%2===0;
         if(quiet){
           if(slot===0){
             breathe(variant%3===0?['left-signature','right-signature']:side?['left-signature','right-inner']:['right-signature','left-inner'],t,period*ctx.meter,14);
@@ -536,8 +855,11 @@
         const bucket=bins.get(bin)||[];bucket.push(item);bins.set(bin,bucket);selectedOnsets.push(item);
       }
       for(const {o,scene}of selectedOnsets.sort((a,b)=>a.o.time-b.o.time)){
-        const left=hash(Math.floor((o.time-ctx.sectionAt(o.time).start)*2),scene.seed)%2===0;
-        const route=o.band==='bass'?['left-outer','right-outer','brakes']:o.band==='mid'?['left-inner','right-inner','left-tail','right-tail']:(left?AMBER_L:AMBER_R);
+        const stereo=!scene.locked&&o.band==='high'&&corroboration(m,ctx,o.time,.024,[0,1,4]);
+        const left=stereo&&Math.abs(stereo.pan)>=.38?stereo.pan<0:
+          hash(Math.floor((o.time-ctx.sectionAt(o.time).start)*2),scene.seed)%2===0;
+        const mid=frontContrast&&!scene.locked&&leadBeams(o.time)?rearFirst:midRoute;
+        const route=o.band==='bass'?['left-outer','right-outer','brakes']:o.band==='mid'?mid:(left?AMBER_L:AMBER_R);
         flash(route,o.time,.1+scene.intensity*.05,24+o.strength*10,'detected '+o.band+' attack',o.strength);
       }
       // Reserve whole-car accents for selected structural moments. Rank first,
@@ -635,6 +957,30 @@
       for(let f=a;f<b;f++)if(!ctx.active((f+.5)*step-shift))return;
       return pair.map(c=>{const cue={...c,end:b*step,releaseStart:b*step};return {cue,slot:placement(cue)};});
     }
+    // Use the actual export clock. Only a confirmed, higher-priority main
+    // pair can claim the final 100 ms, and only from a redundant decoration.
+    // Never carve a hole in an accepted span, fade, vocal or structural cue.
+    function redundantPickup(staged){
+      if(!frontContrast||staged.length!==2)return false;
+      const {cue,slot:{a,b}}=staged[0];
+      if(cue.kind!=='detected mid attack'||cue.id!=='left-inner'||staged[1].cue.id!=='right-inner'||
+         show.sections[cue.sectionIndex]?.locked)return false;
+      for(const entry of staged){
+        const c=entry.cue;
+        if(c.manual||c.role||c.fade||c.release||c.semanticTargetAttack||c.semanticRhythmAttack||
+           c.semanticTier&&!['micro','secondary','primary'].includes(c.semanticTier))return false;
+      }
+      let attack;
+      for(const side of ['left','right']){
+        const rear=lanes.get(side+'-tail'),copy=rear[lower(rear,a,'a')];
+        if(copy?.kind!==cue.kind||copy.start!==cue.start||copy.a!==a||copy.b!==b)return false;
+        const front=lanes.get(side+'-outer'),hit=front[lower(front,a+1,'a')];
+        if(!hit?.mainAccent||hit.sectionIndex!==cue.sectionIndex||hit.priority<=cue.priority||
+           (hit.a-b)*s.stepMs>=100||attack!==undefined&&hit.a!==attack)return false;
+        attack=hit.a;
+      }
+      return true;
+    }
     const bilateralGroups=new Map();
     for(const cue of scheduledCandidates)if(cue.bilateralGroup){const pair=bilateralGroups.get(cue.bilateralGroup)||[];pair.push(cue);bilateralGroups.set(cue.bilateralGroup,pair);}
     const scheduledPairs=new Set();let rejected=0;
@@ -649,6 +995,11 @@
         rejected+=pair.length;
         if(cue.bilateralGroup){if(incomplete)symmetry.filteredPairs++;else symmetry.collisionSuppressedPairs++;}
         if(failed?.slot.reason==='collision')for(const entry of staged){const group=groupBySerial.get(entry.cue.serial);if(group)group.collided++;}
+        continue;
+      }
+      if(redundantPickup(staged)){
+        symmetry.filteredPairs++;
+        symmetry.contrastSuppressedPairs=(symmetry.contrastSuppressedPairs||0)+1;
         continue;
       }
       for(const entry of staged)accept(entry.cue,entry.slot);
@@ -814,6 +1165,572 @@
         return true;
       });
     }
+    // A source can shape a burst the arranger already earned. Work on the
+    // whole attack frame after allocation, so reducing a busy gesture cannot
+    // make room for previously rejected flashes. Never split a pair or move
+    // a beat, a main beam, a role target or a structural arrival.
+    let sourceAccents;
+    if(sourceHits?.length&&!m.silent){
+      const roles=['mix','drums',null,null,null,'bass','vocals','other'];
+      sourceAccents={provider:m.nativeProvider,groups:0,retimed:0,removedCues:0,
+        roles:{mix:0,drums:0,bass:0,vocals:0,other:0}};
+      const edits=new Set((s.manualCues||[]).map(c=>c.outputId));
+      const guides=(s.musicCues||[]).concat(s.vocalRegions||[]);
+      // A detector version is part of a saved arrangement. Preserve earlier
+      // arrangements and the unseparated stereo clock exactly.
+      const expressive=m.nativeProvider===TREBLE||m.nativeProvider===MELODY;
+      const following=new Map(),preceding=new Map(),lastHit=[];
+      if(expressive){
+        Object.assign(sourceAccents,{connected:0,drumReplies:0,shapedHolds:0});
+        // Link nearby attacks only within the same uninterrupted line.
+        // Tempo limits the distance, never the onset time.
+        for(const hit of sourceHits){
+          if(!hit.lane||hit.strength<.48||!ctx.active(hit.time))continue;
+          const previous=lastHit[hit.lane];
+          lastHit[hit.lane]=hit;
+          if(!previous)continue;
+          const gap=hit.time-previous.time;
+          const period=ctx.periodAt(Math.max(0,lower(m.beats,previous.time)-1));
+          if(gap<.075||gap>Math.min(.72,1.45*period)||!ctx.samePassage(previous.time,hit.time)||
+             ctx.phraseAt(previous.time)!==ctx.phraseAt(hit.time)||
+             guides.some(g=>g.start<hit.time&&g.end>previous.time))continue;
+          following.set(previous,gap);
+          preceding.set(hit,gap);
+        }
+      }
+      const details=new Set(['detected high attack','detected bass attack','detected mid attack','offbeat detail']);
+      const eligible=c=>details.has(c.kind)&&!edits.has(c.id)&&!c.role&&!c.manual&&!c.fade&&!c.release&&
+        !c.semanticTargetAttack&&!c.semanticRhythmAttack&&(!c.semanticTier||['micro','secondary','primary'].includes(c.semanticTier));
+      const ordered=accepted.slice().sort((a,b)=>a.a-b.a||a.serial-b.serial);
+      const retired=new Set(),credits=new Map();
+      // Count the proposed attack and the four neighbours that could
+      // surround it in any rolling second.
+      function dense({lane,index,a}){
+        for(let k=Math.max(0,index-4);k<=index&&k+3<lane.length;k++){
+          const lo=k===index?a:lane[k].a,hi=k+4===index?a:lane[k+3].a;
+          if((hi-lo)*s.stepMs<1000)return true;
+        }
+        return false;
+      }
+      let nextTime=-Infinity;
+      for(let first=0,last;first<ordered.length;first=last){
+        const cue=ordered[first],frame=cue.a,scene=show.sections[cue.sectionIndex],time=cue.start-shift;
+        last=first+1;
+        while(last<ordered.length&&ordered[last].a===frame)last++;
+        const take=s.sectionOverrides?.[scene.index]?.take;
+        if(frame===0||scene.locked||scene.intensity<.12||
+           take!==undefined&&(!separated||take?.sourceProvider!==m.nativeProvider||
+             take.start!==scene.start||take.end!==scene.end)||
+           time<nextTime||!ctx.active((frame+.5)*step-shift))continue;
+        const group=ordered.slice(first,last);
+        if(!group.every(c=>eligible(c)&&c.sectionIndex===cue.sectionIndex))continue;
+        const high=group.some(c=>c.kind==='detected high attack'&&c.strength>=.65);
+        const mid=group.some(c=>c.kind==='detected mid attack');
+        const bass=group.some(c=>c.kind==='detected bass attack');
+        // An explicit eighth-note grid pulse is not acoustic evidence.
+        if(!high&&!mid&&!bass)continue;
+        // A matching spectral peak can survive in the analysis even if that
+        // band's original fixture was busy. Require the same export frame.
+        const bands={};
+        for(let j=lower(m.onsets,time-step,'time');j<m.onsets.length&&m.onsets[j].time<=time+step;j++){
+          const o=m.onsets[j];
+          if(Math.round((o.time+shift)/step)===frame&&ctx.samePassage(time,o.time))
+            bands[o.band]=Math.max(bands[o.band]||0,o.strength);
+        }
+        let best=null,score=-Infinity;
+        for(let j=lower(sourceHits,time-.03,'time');j<sourceHits.length&&sourceHits[j].time<=time+.03;j++){
+          const hit=sourceHits[j],lane=hit.lane,delta=Math.abs(hit.time-time);
+          if(!ctx.samePassage(time,hit.time))continue;
+          if(!lane){
+            // A quiet treble cue can refine a confirmed high attack by a
+            // single export frame. It cannot propose or redirect a lamp.
+            if(!high||mid||bass||hit.strength<.33||delta>.020||
+               Math.abs(Math.round((hit.time+shift)/step)-frame)!==1)continue;
+          }else{
+            if(!separated||group.length<2&&!(lane===5&&cue.id==='brakes'))continue;
+            // A strong matching peak can corroborate a quieter side answer,
+            // never a primary beam or a claim of instrument identity.
+            const sideEvidence=lane===7&&Math.max(bands.high||0,bands.mid||0)>=.85;
+            if(hit.strength<(sideEvidence?.45:.48)||
+               lane===5&&(!bass&&!(bands.bass>=.75)||!bassFocus||s.bassOffsetMs)||
+               lane===6&&(!mid&&!(bands.mid>=.75)||!vocalFocus||s.vocalOffsetMs)||
+               lane===7&&!mid&&!high)continue;
+          }
+          // Close calls favor a supported vocal or bass line over an
+          // isolated competing attack. A loud foreground hit still wins.
+          const line=(lane===6&&mid||lane===5&&bass)&&(following.has(hit)||preceding.has(hit));
+          const rank=(lane?2:0)+hit.strength-.30*delta/.03+(line?.08:0);
+          if(rank>score){score=rank;best=hit;}
+        }
+        if(!best)continue;
+        const role=roles[best.lane],t=best.time,start=t+shift,a=Math.round(start/step);
+        if(a<=0||t<nextTime)continue;
+        // Crisp paired turns, sustained tail weight, longer signature
+        // phrasing and a side answer. "Other" need not be a guitar or synth.
+        const phase=ctx.phraseAt(t)-(expressive?ctx.phraseAt(scene.start):0);
+        const left=Math.abs(best.pan)>=.38?best.pan<0:(phase+scene.variant)%2===0;
+        const gap=following.get(best),prior=preceding.get(best);
+        const connected=!!(gap||prior);
+        const reply=role==='drums'&&high&&!bass&&best.strength<=.65&&
+          Math.min(prior||Infinity,gap||Infinity)<=.28;
+        const ids=reply?['left-repeater','right-repeater']:role==='drums'?['left-front-turn','right-front-turn']:
+          role==='bass'?(group.length===1?['brakes']:['left-tail','right-tail']):role==='vocals'?['left-signature','right-signature']:
+          role==='other'?(left?AMBER_L:AMBER_R).slice(1):group.map(c=>c.id);
+        const originalHold=role==='vocals'?.22+.10*best.strength:role==='bass'?.16+.05*best.strength:
+          role==='drums'?.11:.14;
+        // Leave air between syllables. Give the final note of a line a
+        // little more weight. Placement still owns the 80 ms recovery.
+        const hold=!connected?originalHold:
+          role==='vocals'?(gap?clamp(gap-.09,.14,.42):.36):
+          role==='bass'?(gap?clamp(gap*.38,.12,.24):.21):originalHold;
+        let span=role==='mix'?Math.max(...group.map(c=>c.b-c.a)):Math.round(hold/step);
+        // An expressive release is expendable. Before losing the attack
+        // shorten the entire pair together to fit the next occupied slot.
+        if(connected&&(role==='bass'||role==='vocals')){
+          let room=Math.floor((Math.min(scene.end,end,scene.end+shift)+1e-8)/step)-a;
+          for(const id of ids){
+            const lane=lanes.get(id);
+            if(!lane)continue;
+            let i=lower(lane,a,'a');
+            while(i<lane.length&&group.includes(lane[i]))i++;
+            if(i<lane.length)room=Math.min(room,lane[i].a-a-recoveryFrames);
+          }
+          if(room*s.stepMs<100)continue;
+          span=Math.min(room,span);
+          const stop=(a+span)*step;
+          if(span>Math.round(originalHold/step)&&(ctx.activeEnd(t,stop-shift)<stop-shift||
+             ids.some(id=>reserved(id,a*step,stop))||
+             guides.some(g=>g.start<stop-shift&&g.end>t)))span=Math.round(originalHold/step);
+        }
+        const stop=(a+span)*step,until=stop-shift;
+        const from=Math.min(frame,a)*step,to=Math.max(stop,...group.map(c=>c.b*step));
+        const available=id=>enabled(id)&&!edits.has(id)&&!reserved(id,a*step,stop);
+        // Respect both the soundtrack section and the actual output interval
+        // after offset. A neighboring locked take owns its frame boundaries.
+        if(from<scene.start||to>scene.end||stop>end+1e-8||until>scene.end||
+           ctx.activeEnd(t,until)<until||!ctx.active((a+.5)*step-shift)||!ids.every(available))continue;
+        if(guides.some(g=>g.start<to-shift&&g.end>from-shift))continue;
+        // Release only the original bundle for the usual placement checks.
+        // If either destination is unavailable, restore it unchanged.
+        for(const c of group){
+          const lane=lanes.get(c.id);
+          lane.splice(lower(lane,c.a,'a'),1);
+        }
+        const stage=(id,i)=>{
+          const original=group[i],finish=role==='mix'?(a+original.b-original.a)*step:stop;
+          const changed={...original,id,start,end:finish,releaseStart:finish,target:start,musicTime:t,
+            sourceAccent:role,sourceEventTime:t,sourceStrength:best.strength,originalStart:original.start};
+          if(role!=='mix'){
+            changed.kind='source '+role+' accent';
+            changed.bilateralGroup=role==='other'||ids.length===1?null:'source-'+frame;
+          }
+          const slot=placement(changed);
+          if(expressive&&slot.ok&&dense(slot))return {cue:changed,slot:{ok:false,reason:'density'}};
+          return {cue:changed,slot};
+        };
+        let staged=ids.map(stage);
+        // A centered response can change sides when the preferred lamps are
+        // busy. Never reverse a measured pan to force a placement.
+        if(role==='other'&&Math.abs(best.pan)<.38&&staged.some(x=>x.slot.reason==='collision')){
+          const other=ids.map(mirror);
+          if(other.every(available))staged=other.map(stage);
+        }
+        if(staged.some(x=>!x.slot.ok||(x.slot.b-x.slot.a)*s.stepMs<100)){
+          for(const c of group){
+            const lane=lanes.get(c.id);
+            lane.splice(lower(lane,c.a,'a'),0,c);
+          }
+          continue;
+        }
+        for(const c of group)retired.add(c);
+        if(role!=='mix'){
+          const replaced=group.filter(c=>c.bilateralGroup).length/2;
+          const added=staged[0].cue.bilateralGroup?1:0;
+          symmetry.filteredPairs+=replaced;
+          symmetry.requestedPairs+=added;
+          symmetry.acceptedPairs+=added-replaced;
+        }
+        for(const entry of staged)accept(entry.cue,entry.slot);
+        sourceAccents.roles[role]++;sourceAccents.groups++;
+        if(connected)sourceAccents.connected++;
+        if(reply)sourceAccents.drumReplies++;
+        if(connected&&Math.round(originalHold/step)!==span)sourceAccents.shapedHolds++;
+        sourceAccents.removedCues+=group.length-staged.length;
+        if(m.nativeProvider===MELODY){
+          const saved=group.reduce((n,c)=>n+byId.get(c.id).channels.length,0)-
+            staged.reduce((n,e)=>n+byId.get(e.cue.id).channels.length,0);
+          credits.set(scene.index,(credits.get(scene.index)||0)+saved);
+        }
+        if(frame!==a)sourceAccents.retimed++;
+        nextTime=t+(scene.style==='cinematic'?.5:role==='vocals'?.4:.26);
+      }
+      // Follow a pitched phrase with one lamp at a time. A separated pitch
+      // describes the route. A mid-band attack on the original soundtrack
+      // supplies the actual clock. Neither alone can create an extra flash.
+      if(m.nativeProvider===MELODY&&m.nativeMelody?.length){
+        const notes=m.nativeMelody;
+        Object.assign(sourceAccents,{pitchCandidates:notes.length,vocalGestures:0,thinnedBursts:0});
+        sourceAccents.roles.melody=0;
+        const anchors=[],lastByLane=[];
+        for(const note of notes){
+          const vocal=note.lane===6;
+          if(note.strength<(vocal?.57:.35)||vocal&&(!vocalFocus||s.vocalOffsetMs)||!ctx.active(note.time))continue;
+          let best=null,score=-Infinity;
+          for(let j=lower(m.onsets,note.time-.055,'time');j<m.onsets.length&&m.onsets[j].time<=note.time+.055;j++){
+            const onset=m.onsets[j];
+            if(onset.band!=='mid'||onset.strength<.35||!ctx.samePassage(note.time,onset.time))continue;
+            const value=onset.strength-7*Math.abs(onset.time-note.time);
+            if(value>score){score=value;best=onset;}
+          }
+          if(!best||guides.some(g=>g.start<=Math.max(best.time,note.time)&&g.end>Math.min(best.time,note.time)))continue;
+          const t=best.time,scene=sceneAt(t),take=s.sectionOverrides?.[scene.index]?.take;
+          if(scene.locked||scene.intensity<.12||take!==undefined&&
+             (take?.sourceProvider!==m.nativeProvider||take.start!==scene.start||take.end!==scene.end))continue;
+          const item={time:t,note,scene,weight:.55*best.strength+.45*note.strength};
+          const prev=lastByLane[note.lane];
+          if(prev&&t-prev.time>=.075&&t-prev.time<=.52&&ctx.samePassage(prev.time,t)&&
+             !guides.some(g=>g.start<t&&g.end>prev.time)){
+            item.previous=prev;
+            prev.next=item;
+          }
+          anchors.push(item);
+          lastByLane[note.lane]=item;
+        }
+        sourceAccents.motifs=melodicMotifs(anchors);
+        sourceAccents.motifGestures=0;
+        sourceAccents.contrastHolds=0;
+        // A mid-band pair or an amber detail may become a single moving
+        // light on its original attack. Retire a whole bundle only after
+        // its replacement has passed every placement check.
+        const times=accepted.filter(c=>!retired.has(c)).sort((a,b)=>a.a-b.a);
+        const bundles=new Map(),starts=[];
+        for(let i=0,j;i<times.length;i=j){
+          const first=times[i];
+          starts.push(first.a);
+          for(j=i+1;j<times.length&&times[j].a===first.a;j++){}
+          if(j-i<2)continue;
+          const group=times.slice(i,j);
+          if(group.every(c=>eligible(c)&&!c.sourceAccent&&!c.collisionRescue&&!onPrimary(c.id)&&
+              c.sectionIndex===first.sectionIndex&&byId.get(c.id).channels.length===1&&
+              (c.kind==='detected mid attack'||c.kind==='detected high attack'))){
+            bundles.set(first.a,group);
+          }
+        }
+        const placed=[],occupied=new Set(starts);
+        const protectedStarts=new Set(times.filter(c=>c.sourceAccent||c.manual||c.role||
+          c.kind==='movement arrival'||c.semanticTargetAttack||c.semanticRhythmAttack).map(c=>c.a));
+        const realized=new Map();
+        const elastic=m.motifRouting==='paired-v4';
+        const longLines=elastic||m.motifRouting==='paired-v3';
+        const extended=longLines||m.motifRouting==='paired-v2',paired=extended||m.motifRouting==='paired-v1';
+        const routes=new Map(),blocked=new Map(),echoes=new Set(),rendered=new Set();
+        const reject=(anchor,reason)=>{
+          if(paired&&anchor.motif)blocked.set(anchor,reason);
+        };
+        // Only align notes which survived placement. A single, unpaired
+        // gesture keeps its original lamp. A centered note can follow a
+        // strongly panned repeat, never the other way around.
+        function destination(entry,id){
+          const {cue,options}=entry;
+          if(cue.id===id)return true;
+          if(!options.includes(id)||!enabled(id)||edits.has(id)||reserved(id,cue.actualStart,cue.actualEnd))return false;
+          const slot=placement({...cue,id});
+          return slot.ok&&!dense(slot);
+        }
+        function move(entry,id){
+          const cue=entry.cue;
+          if(cue.id===id)return;
+          const old=lanes.get(cue.id),lane=lanes.get(id);
+          old.splice(lower(old,cue.a,'a'),1);
+          cue.id=id;
+          lane.splice(lower(lane,cue.a,'a'),0,cue);
+        }
+        // Lock already shared routes. Among the remaining legal choices
+        // maximize the number of returns, then minimize changed lamps.
+        function alignRoutes(){
+          for(const group of routes.values()){
+            if(group.length<2)continue;
+            const counts=new Map();
+            for(const {cue} of group)counts.set(cue.id,(counts.get(cue.id)||0)+1);
+            let best=null;
+            const ids=new Set(group.flatMap(e=>e.options));
+            for(const id of ids){
+              const compatible=group.filter(e=>(e.cue.id===id||counts.get(e.cue.id)===1)&&destination(e,id));
+              const kept=counts.get(id)||0;
+              if(compatible.length<2||compatible.length===kept)continue;
+              if(!best||compatible.length>best.compatible.length||
+                 compatible.length===best.compatible.length&&kept>best.kept)best={id,compatible,kept};
+            }
+            // Occurrences of one slot are separated by at least an
+            // entire phrase. Recheck rolling density after each move.
+            if(best)for(const entry of best.compatible)if(destination(entry,best.id))move(entry,best.id);
+          }
+        }
+        const contour=[];
+        for(const lane of [6,7]){
+          // Keep the reference register independent of the user's edits.
+          contour[lane]=median(notes.filter(n=>n.lane===lane).map(n=>n.midi));
+        }
+        // Revoice existing gestures first. In a sparse passage, use the
+        // saved channels to answer a phrase on a previously unlit attack.
+        // In dense sections an echo must fit beneath a lit midrange hit.
+        anchors.sort((a,b)=>Number(!!b.motif)-Number(!!a.motif)||b.weight-a.weight||
+          a.time-b.time||a.note.lane-b.note.lane);
+        for(const pass of (paired?['replace','add','echo']:['replace','add'])){
+          const echo=pass==='echo',revoice=pass==='replace';
+          if(echo)alignRoutes();
+          for(const anchor of anchors){
+            if(rendered.has(anchor))continue;
+            const {time:t,note,scene,previous,next,weight,motif}=anchor;
+            const occurrence=motif&&motif.id+'/'+anchor.motifStart;
+            if(echo&&(!motif||!routes.has(motif)||echoes.has(occurrence)||
+               !['density','busy'].includes(blocked.get(anchor))))continue;
+            const vocal=note.lane===6,start=t+shift,a=Math.round(start/step);
+            if(a<1||a*step<scene.start||!previous&&!next&&note.strength<.7){reject(anchor,'boundary');continue;}
+            const donor=bundles.get(a);
+            if(revoice!==!!donor)continue;
+            // Leave the arranger's impact intact. Avoid extending a quiet
+            // pickup or adding a new stroke into the breath before the hit.
+            const impact=lower(m.impacts,t-.09,'time');
+            let arrival=Infinity;
+            for(let i=impact;i<m.impacts.length&&m.impacts[i].time<=t+.35;i++){
+              const hit=m.impacts[i];
+              if(hit.strength<.8||!ctx.samePassage(t,hit.time))continue;
+              arrival=hit.time-t;break;
+            }
+            if(arrival<.09||!donor&&arrival<.24){reject(anchor,'arrival');continue;}
+            const near=lower(placed,t);
+            const gap=scene.style==='cinematic'?.32:.12;
+            if(near>0&&t-placed[near-1]<gap||near<placed.length&&placed[near]-t<gap){reject(anchor,'spacing');continue;}
+            const balance=credits.get(scene.index)||0;
+            if(donor){
+              if(donor[0].sectionIndex!==scene.index||donor.some(c=>c.b*step>scene.end||
+                 guides.some(g=>g.start<c.b*step-shift&&g.end>c.a*step-shift))){reject(anchor,'edited');continue;}
+            }else{
+              if(balance<1||weight<.48||protectedStarts.has(a)){
+                reject(anchor,balance<1?'budget':weight<.48?'weak':'protectedStart');continue;
+              }
+              // An independently matched returning line can share an existing
+              // beat. Only sparse passages earn a freestanding attack.
+              if(echo){
+                // One answering note per phrase can ride an already lit
+                // midrange attack. Spend one saved channel only if the
+                // full hold fits under that attack, with no new lit frame.
+                if(occupied.has(a)||weight<.6||Math.abs(note.pan)<.38)continue;
+                const radius=Math.floor(.060/step),stop=a+Math.ceil(.1/step-1e-9);
+                let bed=false,protectedNear=false;
+                for(let i=lower(times,a-radius,'a');i<times.length&&times[i].a<=a+radius;i++){
+                  const c=times[i];
+                  if(protectedStarts.has(c.a))protectedNear=true;
+                  if(c.a<a&&c.b>=stop&&c.sectionIndex===scene.index&&c.kind==='detected mid attack'&&
+                     eligible(c)&&!c.sourceAccent&&!retired.has(c))bed=true;
+                }
+                if(!bed||protectedNear)continue;
+              }else if(occupied.has(a)){
+                if(!motif)continue;
+              }else{
+                const width=1/step;
+                if(lower(starts,a+width)-lower(starts,a-width)>6){reject(anchor,'density');continue;}
+                const radius=Math.floor(.065/step);
+                let busy=false;
+                for(let f=a-radius;f<=a+radius;f++)if(occupied.has(f)){busy=true;break;}
+                if(busy){reject(anchor,'busy');continue;}
+              }
+            }
+            const strongPan=Math.abs(note.pan)>=.38,delta=motif?.delta??note.midi-contour[note.lane];
+            const left=strongPan?note.pan<0:delta?delta<0:motif?motif.slot%2===0:(scene.variant+note.midi)%2===0;
+            const side=left?'left-':'right-';
+            const lamp=motif?(delta>0?'signature':delta<0?'tail':'repeater'):
+              vocal||delta>=4?'signature':delta<=-4?'tail':'repeater';
+            const id=side+lamp;
+            const alternate=side+(lamp==='signature'?'repeater':'signature');
+            const options=strongPan?[id,alternate]:[id,mirror(id),alternate,mirror(alternate)];
+            const phrase=m.phrases?.[ctx.phraseAt(t)];
+            const quiet=phrase?.kind==='quiet'||phrase?.kind==='release'||ctx.energyAt(t)<.35;
+            const natural=next?clamp(next.time-t-.08,.1,.20):.24;
+            const hold=Math.min(natural,echo?.1:quiet?.12:Infinity,arrival-.08);
+            if(hold<.1){reject(anchor,'duration');continue;}
+            if(donor)for(const c of donor){
+              const line=lanes.get(c.id);
+              line.splice(lower(line,a,'a'),1);
+            }
+            reject(anchor,'fixture');
+            for(const output of options){
+              if(!enabled(output)||edits.has(output))continue;
+              const lane=lanes.get(output),index=lower(lane,a,'a');
+              const b=Math.min(a+Math.max(Math.ceil(.1/step-1e-9),Math.round(hold/step)),
+                index<lane.length?lane[index].a-recoveryFrames:Infinity);
+              const stop=b*step,until=stop-shift;
+              if((b-a)*s.stepMs<100||stop>end||stop>scene.end||until>scene.end||
+                 !ctx.samePassage(t,(a+.5)*step-shift)||ctx.activeEnd(t,until)<until||reserved(output,a*step,stop)||
+                 guides.some(g=>g.start<until&&g.end>Math.min(t,a*step-shift)))continue;
+              const cue={id:output,start,end:stop,releaseStart:stop,target:start,musicTime:t,
+                sourceEventTime:t,sourceAccent:'melody',sourceStrength:note.strength,melodyLane:note.lane,
+                ...(motif?{melodicMotif:motif.id,motifSlot:motif.slot}:{}),
+                semanticRole:'melody',midi:note.midi,estimated:true,kind:'source melody accent',
+                strength:weight,fade:0,release:0,sectionIndex:scene.index,priority:12,serial};
+              let slot=placement(cue);
+              if(!slot.ok||dense(slot))continue;
+              if(echo){
+                const group=routes.get(motif);
+                // A new attack must complete a real lamp match. Do not
+                // displace an existing return to accommodate a later one.
+                if(!group.some(e=>e.cue.id===output)){
+                  const partner=group.find(e=>!group.some(o=>o!==e&&o.cue.id===e.cue.id)&&destination(e,output));
+                  if(!partner)continue;
+                  const original=partner.cue.id;
+                  move(partner,output);
+                  // The move changed the destination lane's indices and
+                  // possibly its rolling rate. Commit both or neither.
+                  slot=placement(cue);
+                  if(!slot.ok||dense(slot)){move(partner,original);continue;}
+                }
+                echoes.add(occurrence);
+              }
+              if(donor){
+                for(const c of donor)retired.add(c);
+                const pairs=donor.filter(c=>c.bilateralGroup).length/2;
+                symmetry.filteredPairs+=pairs;symmetry.acceptedPairs-=pairs;
+                sourceAccents.removedCues+=donor.length;
+                bundles.delete(a);
+                sourceAccents.thinnedBursts++;
+              }
+              credits.set(scene.index,balance+(donor?.length||0)-1);
+              const item=accept(cue,slot);serial++;
+              if(extended&&!motif){
+                const spare=side+(lamp==='tail'?'repeater':'tail');
+                anchor.gesture={cue:item,options:options.concat(strongPan?[spare]:[spare,mirror(spare)])};
+              }
+              if(paired&&motif){
+                if(!routes.has(motif))routes.set(motif,[]);
+                routes.get(motif).push({cue:item,options,occurrence});
+                if(elastic)anchor.route={cue:item,motif,occurrence};
+                rendered.add(anchor);
+                blocked.delete(anchor);
+              }
+              placed.splice(near,0,t);occupied.add(a);
+              sourceAccents.removedCues--;
+              sourceAccents.groups++;sourceAccents.roles.melody++;
+              if(motif){
+                sourceAccents.motifGestures++;
+                const key=motif.id+'/'+motif.slot+'/'+output;
+                realized.set(key,(realized.get(key)||0)+1);
+              }
+              if(hold<natural)sourceAccents.contrastHolds++;
+              if(vocal)sourceAccents.vocalGestures++;
+              break;
+            }
+            if(donor&&bundles.has(a))for(const c of donor){
+              const line=lanes.get(c.id);
+              line.splice(lower(line,a,'a'),0,c);
+            }
+          }
+        }
+        if(extended){
+          const canJoin=(a,b)=>a===b||ctx.samePassage(Math.min(a.time,b.time),Math.max(a.time,b.time))&&
+            !guides.some(g=>g.start<Math.max(a.time,b.time)&&g.end>Math.min(a.time,b.time));
+          const shared=new Set();
+          sourceAccents.extendedMotifs=0;
+          // Run the original pass to completion before looking at the
+          // remaining lamps. Never trade a placed return for a longer guess.
+          function* lines(){
+            yield* returningLines(anchors,canJoin);
+            if(longLines)yield* returningLines(anchors,canJoin,shared);
+            if(elastic)yield* returningLines(anchors,canJoin,shared,true);
+          }
+          const nextSlot=new Map();
+          for(const {lit,prior=[]} of lines()){
+            const matched=[],originals=[],used=new Set();
+            const fixed=prior[0]?.map(x=>x.route.occurrence);
+            // Never renumber an old slot. The original contour detector
+            // reserves four positions, including notes it could not light.
+            const family=prior[0]?.[0].route.motif.id;
+            let slot=fixed?(nextSlot.get(family)??4):0;
+            for(const [x] of prior)used.add(x.route.cue.id);
+            for(const [x,y] of lit){
+              // Bound the growth of one family across many overlapping
+              // windows. Existing v3 paths, even longer ones, stay intact.
+              if(fixed&&slot+matched.length>=8)break;
+              if(x.route||y.route||shared.has(x)||shared.has(y))continue;
+              const p=x.gesture,q=y.gesture;
+              const score=id=>Number(p.cue.id===id)+Number(q.cue.id===id)-3*Number(used.has(id));
+              const choices=p.options.filter(id=>q.options.includes(id)).sort((a,b)=>score(b)-score(a));
+              for(const id of choices){
+                if(!destination(p,id))continue;
+                const old=p.cue.id;
+                move(p,id);
+                if(!destination(q,id)){move(p,old);continue;}
+                originals.push([p,old],[q,q.cue.id]);
+                move(q,id);matched.push([x,y]);used.add(id);break;
+              }
+            }
+            // Commit a spatial line atomically. A single surviving position
+            // or the same bulb pulsing throughout is not a moving phrase.
+            if(!matched.length||used.size<2||new Set(prior.concat(matched).map(([x])=>x.note.midi%12)).size<2){
+              for(const [entry,id] of originals.reverse())move(entry,id);
+              continue;
+            }
+            const id=family??++sourceAccents.motifs;
+            if(!fixed)sourceAccents.extendedMotifs++;
+            matched.forEach(pair=>{
+              const motif={id,slot};
+              routes.set(motif,pair.map((x,i)=>{
+                shared.add(x);
+                const {cue,options}=x.gesture;
+                cue.melodicMotif=id;cue.motifSlot=slot;
+                sourceAccents.motifGestures++;
+                const occurrence=fixed?fixed[i]:id+'/'+matched[0][i].time;
+                if(elastic)x.route={cue,motif,occurrence};
+                return {cue,options,occurrence};
+              }));
+              slot++;
+            });
+            nextSlot.set(id,slot);
+          }
+        }
+        if(paired){
+          realized.clear();
+          const repeated=new Set(),patterns=new Set(),paths=new Map(),blockers={};
+          let pairedSlots=0;
+          for(const reason of blocked.values())blockers[reason]=(blockers[reason]||0)+1;
+          for(const [motif,group] of routes){
+            if(group.length>1)pairedSlots++;
+            for(const {cue,occurrence} of group){
+              const key=motif.id+'/'+motif.slot+'/'+cue.id;
+              realized.set(key,(realized.get(key)||0)+1);
+              if(realized.get(key)>1)repeated.add(motif.id);
+              if(!paths.has(occurrence))paths.set(occurrence,[]);
+              paths.get(occurrence).push(key);
+            }
+          }
+          // Two shared positions must belong to the same two occurrences.
+          // Two unrelated single-slot matches are not a repeated sequence.
+          const seen=new Set();
+          for(const keys of paths.values())for(let i=0;i<keys.length;i++)for(let j=0;j<i;j++){
+            const pair=[keys[i],keys[j]].sort().join('|');
+            if(seen.has(pair))patterns.add(keys[i].split('/')[0]);
+            seen.add(pair);
+          }
+          if(extended){
+            const triples=new Set(),prior=new Set();
+            for(const keys of paths.values())for(let i=2;i<keys.length;i++)for(let j=1;j<i;j++)for(let k=0;k<j;k++){
+              const key=[keys[i],keys[j],keys[k]].sort().join('|');
+              if(prior.has(key))triples.add(keys[i].split('/')[0]);
+              prior.add(key);
+            }
+            sourceAccents.repeatTriples=triples.size;
+          }
+          Object.assign(sourceAccents,{pairedSlots,pairedMotifs:repeated.size,repeatSequences:patterns.size,
+            motifBlockers:blockers,pairedEchoes:echoes.size});
+        }
+        sourceAccents.returningSlots=[...realized.values()].filter(n=>n>1).length;
+      }
+      if(retired.size){
+        let n=0;
+        for(const c of accepted)if(!retired.has(c))accepted[n++]=c;
+        accepted.length=n;
+      }
+    }
     timing?.end(token,{scope});scope='accepted-light-frame-commands';token=timing?.begin('performance.vehicle_realization');
     const frames=show.frames;
     for(const cue of accepted){
@@ -847,7 +1764,9 @@
       meter:ctx.meter,recurringMotifGroups:Array.from(new Set(show.sections.filter(x=>x.recurrenceGroup).map(x=>x.recurrenceGroup))).length,lockedSections:show.sections.filter(x=>x.locked).length,timingScope:'Command placement within half a frame of an in-range selected musical target. Boundary continuations are excluded; audio detection and vehicle response are separate estimates.',
       symmetry:{...symmetry,policy:'Requested left/right pairs are allocated atomically; intentional alternating detail and disabled outputs stay independent.'},
       boundaryClipping:{startClippedOutputCues:accepted.filter(c=>c.boundaryClip?.start).length,endClippedOutputCues:accepted.filter(c=>c.boundaryClip?.end).length,releaseOmittedOutputCues:accepted.filter(c=>c.releaseOmittedForBoundary).length,scope:'Source spans intersect the export interval; pre-show attacks are not retimed or credited as synchronized attacks.'},
+      ...(m.sungReturns?{vocalReturns}:{}),
       ...(instruments?{instruments}:{}),
+      ...(sourceAccents?{sourceAccents}:{}),
       ...(semanticTargetAllocation?{semanticTargetAllocation}:{})
     }};
     }finally{timing?.end(token,{scope});}
@@ -1005,5 +1924,5 @@
     return {matches,summary:{matched:matches.size,paired,structural:structural.size,enabledSides:lanes.size,highlights}};
   }
 
-  const api={compose,context,applyLampTiming,mainBeamTiming,version:'2.0.0'};root.LightPlanner=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
+  const api={compose,context,nativeEvents,nativeMelody,melodicMotifs,applyLampTiming,mainBeamTiming,version:'2.0.0'};root.LightPlanner=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

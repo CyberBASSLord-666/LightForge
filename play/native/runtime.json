@@ -1,0 +1,9 @@
+{
+  "ndk": "28.2.13676358",
+  "sha256": {
+    "arm64-v8a": "970536ff21e395f1cd6ae7dca608fd3e776bb2d447e905002cd2cfd9ff2c7e89",
+    "armeabi-v7a": "5a4c50c1dbda3ca7d40802ae307b84f11f8dbb5b8d73ee00191055589c5ba50c",
+    "x86": "1c37e1bafd3fa6f952dec5a035af8c50758468e2e1962b5374573dec15d0cb9d",
+    "x86_64": "0468b655d362a124b833f6f83f7ccbbbb2bbf26d2b7ee3561e0f1fce56453809"
+  }
+}

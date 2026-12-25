@@ -90,13 +90,16 @@ test('native studio delegates work, blocks stale saves, reconnects, and loads th
   w.eval(fs.readFileSync(path.join(root,'web/app.js'),'utf8'));const app=w.LightForgeApp;await app.selectProject(project);await app.generate();
   assert.equal(starts,1);assert.equal(app.state.busy,true);assert.equal(d.getElementById('backgroundContinue').hidden,false);
   const note=d.getElementById('processingNote'),power=d.getElementById('backgroundPower'),resume=d.getElementById('backgroundContinue');
+  const settingsCalls=[];w.Android.openBackgroundSettings=kind=>settingsCalls.push(kind);
   for(const batteryOptimized of [false,true]){
    w.onNativeEvent('deviceCapabilities',{batteryRestricted:true,batteryOptimized,notifications:false});
    assert.match(note.textContent,/Keep LightForge open and the screen on/);
    assert.doesNotMatch(note.textContent,/lock the screen/);
    assert.equal(resume.hidden,true);assert.equal(power.hidden,false);
-   assert.equal(power.textContent,'Open battery settings');
+   assert.equal(power.textContent,'App settings');
+   power.click();
   }
+  assert.deepEqual(settingsCalls,['power','power']);
   w.onNativeEvent('deviceCapabilities',{batteryRestricted:false,batteryOptimized:true,notifications:false});
   assert.equal(resume.hidden,false);assert.equal(power.hidden,false);
   assert.match(note.textContent,/Notifications are off/);

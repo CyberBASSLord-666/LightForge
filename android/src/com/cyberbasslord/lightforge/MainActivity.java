@@ -45,6 +45,7 @@ public final class MainActivity extends Activity {
         if(callback!=null)callback.onReceiveValue(uri!=null&&owner==web?new Uri[]{uri}:null);
     }
     private volatile WebView web;
+    private volatile Bridge previewBridge;
     private MovieExportBridge movieExport;
     private MovieJobBridge movieJobs;
     private volatile long previewGeneration;
@@ -91,11 +92,26 @@ public final class MainActivity extends Activity {
     // runs on the UI thread.  Serialize native status validation, monitor
     // transitions, and the persistent recovery-cap update.
     private final Object completedRestoreBridgeLock=new Object();
+    // Read the installed edition once, before binding WebView. Never start an
+    // unavailable service or publish an old analysis job after an edition change.
+    // Project and job recovery still run on startup to retire interrupted writes.
+    private boolean quickOnly;
+    private boolean quickOnlyPackage(){
+        try{
+            Bundle metadata=getPackageManager().getApplicationInfo(getPackageName(),
+                android.content.pm.PackageManager.GET_META_DATA).metaData;
+            return metadata!=null&&metadata.getBoolean("com.cyberbasslord.lightforge.QUICK_ONLY",false);
+        }catch(android.content.pm.PackageManager.NameNotFoundException missing){
+            AppDiagnostics.record(this,"edition-check",missing);
+            return true;
+        }
+    }
     private boolean analysisReceiverRegistered;
     private final BroadcastReceiver analysisReceiver=new BroadcastReceiver(){
         @Override public void onReceive(Context context,Intent intent){sendAnalysisStatus();}
     };
     private void sendAnalysisStatus(){
+        if(quickOnly)return;
         try{JSONObject job=AnalysisJobStore.status(getFilesDir());event("analysisJob",job);}
         catch(Exception e){error(e);}
     }
@@ -103,11 +119,12 @@ public final class MainActivity extends Activity {
         PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);
         ActivityManager manager=(ActivityManager)getSystemService(ACTIVITY_SERVICE);
         ActivityManager.MemoryInfo memory=new ActivityManager.MemoryInfo();manager.getMemoryInfo(memory);
-        return json("backgroundAnalysis",true,"androidSdk",Build.VERSION.SDK_INT,
+        return json("backgroundAnalysis",!quickOnly,"androidSdk",Build.VERSION.SDK_INT,
             "notifications",((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).areNotificationsEnabled(),
             "batteryRestricted",Build.VERSION.SDK_INT>=28&&manager.isBackgroundRestricted(),
             "batteryOptimized",!power.isIgnoringBatteryOptimizations(getPackageName()),
             "memoryBytes",memory.totalMem,"availableMemoryBytes",memory.availMem,
+            "appStorageFreeBytes",getFilesDir().getUsableSpace(),"lowRamDevice",manager.isLowRamDevice(),
             "lowMemory",memory.lowMemory,"cpuCores",Runtime.getRuntime().availableProcessors());
     }
     @Override protected void onResume(){super.onResume();foreground=true;if(completedRestoreMonitor!=null)completedRestoreMonitor.setForeground(hasWindowFocus());AppDiagnostics.log(this,"INFO","activity","resumed");if(web!=null)web.evaluateJavascript("window.resumePreview && window.resumePreview()",null);sendAnalysisStatus();event("deviceCapabilities",deviceCapabilities());showPreviewRecovery();}
@@ -137,6 +154,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         AppDiagnostics.initialize(this);
+        quickOnly=quickOnlyPackage();
         AppDiagnostics.log(this,"INFO","activity","created; restored="+(state!=null));
         diagnosticName=state==null?null:state.getString("diagnosticName");
         projects=new File(getFilesDir(),"projects");exports=new File(getFilesDir(),"prepared-exports");
@@ -153,10 +171,12 @@ public final class MainActivity extends Activity {
         cleanupAbandonedCache();
         savePickerOpen=state!=null&&state.getBoolean("savePickerOpen",false)&&pendingZip!=null;
         getWindow().setStatusBarColor(Color.rgb(8,13,24));getWindow().setNavigationBarColor(Color.rgb(8,13,24));
-        IntentFilter updates=new IntentFilter(AnalysisService.UPDATE);
-        if(Build.VERSION.SDK_INT>=33)registerReceiver(analysisReceiver,updates,Context.RECEIVER_NOT_EXPORTED);
-        else registerReceiver(analysisReceiver,updates);
-        analysisReceiverRegistered=true;
+        if(!quickOnly){
+            IntentFilter updates=new IntentFilter(AnalysisService.UPDATE);
+            if(Build.VERSION.SDK_INT>=33)registerReceiver(analysisReceiver,updates,Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(analysisReceiver,updates);
+            analysisReceiverRegistered=true;
+        }
         FrameLayout root=new FrameLayout(this);root.setBackgroundColor(Color.rgb(8,13,24));previewRoot=root;setContentView(root);
         if(Build.VERSION.SDK_INT>=30) {
             getWindow().setDecorFitsSystemWindows(false);
@@ -185,7 +205,9 @@ public final class MainActivity extends Activity {
         s.setAllowFileAccess(false);s.setAllowContentAccess(false);s.setMediaPlaybackRequiresUserGesture(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);s.setSupportMultipleWindows(false);
         s.setBuiltInZoomControls(false);s.setTextZoom(100);s.setDatabaseEnabled(false);
-        created.addJavascriptInterface(new Bridge(created,createdGeneration),"Android");
+        previewBridge=quickOnly && ScnetService.PACKAGE.equals(getPackageName())
+            ? new ScnetBridge(created,createdGeneration) : new Bridge(created,createdGeneration);
+        created.addJavascriptInterface(previewBridge,"Android");
         movieExport=new MovieExportBridge(this,created);
         created.addJavascriptInterface(movieExport,"AndroidMovie");
         movieJobs=new MovieJobBridge(this,created,()->web==created&&created!=completedRestoreTerminatingWebView
@@ -240,6 +262,7 @@ public final class MainActivity extends Activity {
     // switch. This method only performs production recovery behavior.
     boolean handlePreviewRenderProcessGone(WebView view,boolean crashed){
         boolean current=view==web;
+        retireNativeCues(view);
         AppDiagnostics.record(this,"preview-renderer",new IOException(crashed?"Preview renderer crashed.":"Android reclaimed the preview renderer."));
         // A callback/phase-stall recovery on API 29+ first terminates the
         // renderer. Complete its same-Activity replacement from that callback,
@@ -593,8 +616,17 @@ public final class MainActivity extends Activity {
         WebView previous=web;web=null;
         releasePreview(previous);
     }
+    private void retireNativeCues(WebView previous){
+        Bridge bridge=previewBridge;
+        if(bridge!=null&&bridge.ownerWeb==previous){
+            previewBridge=null;
+            bridge.nativeCues.close();
+            if(bridge instanceof ScnetBridge) ScnetService.retire(((ScnetBridge)bridge).owner);
+        }
+    }
     private void releasePreview(WebView previous){
         if(previous==null||!retiredWebViews.add(previous))return;
+        retireNativeCues(previous);
         if(movieExport!=null&&movieExport.owns(previous)){movieExport.dispose();movieExport=null;}
         try{previous.removeJavascriptInterface("AndroidMovie");}catch(RuntimeException error){AppDiagnostics.record(this,"movie-bridge-cleanup",error);}
         if(movieJobs!=null&&movieJobs.owns(previous)){movieJobs.dispose();movieJobs=null;}
@@ -683,7 +715,7 @@ public final class MainActivity extends Activity {
         Collections.sort(list,(a,b)->Long.compare(b.optLong("createdAt"),a.optLong("createdAt")));
         return json("version",appVersion(),"versionCode",appVersionCode(),"projects",new JSONArray(list),"lastProjectId",getPreferences(0).getString("lastProjectId",""),"pendingExport",preparedExportInfo(),"backgroundJob",analysisStatus(),"deviceCapabilities",deviceCapabilities());
     }
-    private JSONObject analysisStatus(){try{return AnalysisJobStore.status(getFilesDir());}catch(Exception e){return null;}}
+    private JSONObject analysisStatus(){if(quickOnly)return null;try{return AnalysisJobStore.status(getFilesDir());}catch(Exception e){return null;}}
     @Override public void onTrimMemory(int level){super.onTrimMemory(level);AppDiagnostics.log(this,"WARN","activity-memory","trimMemory level="+level);}
     @Override public void onLowMemory(){super.onLowMemory();AppDiagnostics.log(this,"WARN","activity-memory","lowMemory");}
     private void diagnosticResult(JSONObject result){
@@ -719,11 +751,107 @@ public final class MainActivity extends Activity {
             finally{if(!picker)diagnosticExporting.set(false);}
         });
     }
-    public final class Bridge {
+    /** Only the dedicated QA package exposes these bridge methods to its local document. */
+    public final class ScnetBridge extends Bridge {
+        private final Object owner=new Object();
+        private volatile String fixtureId, fixtureSHA;
+        private volatile boolean reportPending;
+        ScnetBridge(WebView view,long generation){super(view,generation);}
+        private boolean active(){
+            return quickOnly && ScnetService.PACKAGE.equals(getPackageName()) && previewBridge==this
+                && ownsCurrentCompletedRestoreBridge();
+        }
+        @JavascriptInterface public String startScnet(String projectId){
+            return requestScnet(projectId,false);
+        }
+        @JavascriptInterface public String startScnetFresh(String projectId){
+            return requestScnet(projectId,true);
+        }
+        @JavascriptInterface public int scnetCompletedWindows(String token){
+            return active()?ScnetService.completedWindows(owner,token):-1;
+        }
+        // Benchmark-only snapshot. Never grants permission to start a service.
+        // The bridge checks again on the actual request, including after resume.
+        @JavascriptInterface public int scnetBenchmarkGate(){
+            if(!active()||!reportPending)return 3;
+            if(!foreground)return 1;
+            return importing||exporting?2:0;
+        }
+        private String requestScnet(String projectId,boolean fresh){
+            if(!active()||!foreground||importing||exporting)return "";
+            String token=ScnetService.start(MainActivity.this,owner,projects,projectId,
+                fixtureId!=null&&fixtureId.equals(projectId)?fixtureSHA:null,fresh);
+            if(!active()){ScnetService.retire(owner);return "";}
+            return token;
+        }
+        @JavascriptInterface public String pollScnet(String token){
+            if(!active())return ScnetService.ERROR;
+            String result=ScnetService.poll(owner,token);
+            return active()?result:ScnetService.ERROR;
+        }
+        @JavascriptInterface public void cancelScnet(String token){
+            if(active())ScnetService.cancel(owner,token);
+        }
+        @JavascriptInterface public synchronized boolean scnetBenchmarkRequested(){
+            if(!active()||reportPending)return false;
+            ScnetQaFiles.prepare(MainActivity.this);
+            reportPending=ScnetQaFiles.requested(MainActivity.this);
+            if(reportPending)runOnUiThread(()->{
+                if(active()&&reportPending)getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            });
+            return reportPending;
+        }
+        @JavascriptInterface public synchronized boolean scnetBenchmarkRepeat(){
+            return active()&&reportPending&&ScnetQaFiles.repeat(MainActivity.this);
+        }
+        @JavascriptInterface public synchronized boolean scnetBenchmarkPhrase(){
+            return active()&&reportPending&&ScnetQaFiles.phrase(MainActivity.this);
+        }
+        @JavascriptInterface public synchronized boolean scnetBenchmarkReport(String json){
+            if(!active()||!reportPending||!ScnetQaFiles.report(MainActivity.this,json))return false;
+            reportPending=false;
+            runOnUiThread(()->getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
+            return true;
+        }
+        @JavascriptInterface public boolean importScnetFixture(){
+            if(!active()||!reportPending||!foreground||!claimImport())return false;
+            try {
+                worker.execute(()->{
+                    try(InputStream in=ScnetQaFiles.fixture(MainActivity.this)){
+                        JSONObject metadata=ProjectStore.importAudio(projects,in,"Advanced QA fixture",projectProgress());
+                        String id=metadata.getString("id");
+                        ScnetInput input=new ScnetInput(projects,id);
+                        ProjectPreview.metadata(metadata,input.wav);
+                        String sha=AnalysisJobStore.hash(input.wav);
+                        input.check();
+                        metadata.put("sourceSHA256",sha);
+                        fixtureSHA=sha;
+                        fixtureId=id;
+                        runOnUiThread(()->{
+                            importing=false;
+                            if(active())event("imported",metadata);
+                        });
+                    }catch(Exception failure){
+                        runOnUiThread(()->{
+                            importing=false;
+                            if(active()){
+                                if(cancelled.get())event("cancelled",json("stage","import"));
+                                else error(failure);
+                            }
+                        });
+                    }
+                });
+                return true;
+            }catch(RejectedExecutionException stopped){importing=false;return false;}
+        }
+    }
+
+    public class Bridge {
         private final WebView ownerWeb;
         private final long ownerGeneration;
+        private final NativeCueJob nativeCues=new NativeCueJob();
         Bridge(WebView ownerWeb,long ownerGeneration){this.ownerWeb=ownerWeb;this.ownerGeneration=ownerGeneration;}
-        private boolean ownsCurrentCompletedRestoreBridge(){
+        final boolean ownsCurrentCompletedRestoreBridge(){
             return ownerWeb!=null&&ownerWeb==web&&ownerWeb!=completedRestoreTerminatingWebView&&ownerGeneration==previewGeneration
                 &&!isFinishing()&&!(Build.VERSION.SDK_INT>=17&&isDestroyed());
         }
@@ -821,9 +949,27 @@ public final class MainActivity extends Activity {
                 return accepted;
             }
         }
+        @JavascriptInterface public String startNativeCues(String projectId){
+            if(previewBridge!=this||!ownsCurrentCompletedRestoreBridge()||!foreground||importing||exporting)return "";
+            String token=nativeCues.start(projects,projectId);
+            if(previewBridge!=this||!ownsCurrentCompletedRestoreBridge()){
+                nativeCues.cancel(token);
+                return "";
+            }
+            return token;
+        }
+        @JavascriptInterface public String pollNativeCues(String token){
+            if(previewBridge!=this||!ownsCurrentCompletedRestoreBridge())return "null";
+            String result=nativeCues.poll(token);
+            return previewBridge==this&&ownsCurrentCompletedRestoreBridge()?result:"null";
+        }
+        @JavascriptInterface public void cancelNativeCues(String token){
+            if(previewBridge==this&&ownsCurrentCompletedRestoreBridge())nativeCues.cancel(token);
+        }
         @JavascriptInterface public String startAnalysis(String projectId){return beginAnalysis(projectId,false);}
         @JavascriptInterface public String startFreshAnalysis(String projectId){return beginAnalysis(projectId,true);}
         private String beginAnalysis(String projectId,boolean fresh){
+            if(quickOnly)return json("error","Use Quick Mix with LightForge open in this edition.").toString();
             try{
                 if(!foreground||importing||exporting)throw new IOException("Open LightForge and finish the current file operation before starting analysis.");
                 final JSONObject job;
@@ -847,6 +993,7 @@ public final class MainActivity extends Activity {
             }catch(Exception e){AppDiagnostics.record(MainActivity.this,"analysis-prepare",e);return json("error",e.getMessage()).toString();}
         }
         @JavascriptInterface public void cancelAnalysis(String jobId){runOnUiThread(()->{
+            if(quickOnly)return;
             try{startService(new Intent(MainActivity.this,AnalysisService.class).setAction(AnalysisService.ACTION_CANCEL).putExtra("jobId",jobId));}
             catch(Exception e){error(e);}
         });}
@@ -855,8 +1002,7 @@ public final class MainActivity extends Activity {
             try{
                 Intent intent;
                 if("notifications".equals(kind))intent=new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName());
-                else if("power".equals(kind)&&!((PowerManager)getSystemService(POWER_SERVICE)).isIgnoringBatteryOptimizations(getPackageName()))
-                    intent=new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,Uri.parse("package:"+getPackageName()));
+                // Open the ordinary app settings page. Android controls battery restrictions.
                 else intent=new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()));
                 startActivity(intent);
             }catch(Exception e){error(e);}
@@ -1246,7 +1392,8 @@ public final class MainActivity extends Activity {
             "Select the custom show in Toybox > Light Show > Schedule Show and follow the vehicle prompts.\n\n"+
             "Audio is 44.1 kHz stereo 16-bit PCM. Sequence is FSEQ 2.0 uncompressed, 200 channels.\n"+
             "LightForge validates the file format and movement budget. Preview displays commands; Tesla determines physical motion speed and travel.\n"+
-            "Allow room for enabled moving parts. This generated show has not been physically tested on your car.\n\n"+
+            "Park outdoors away from public roads and follow the vehicle prompts. Warn viewers about flashing lights.\n"+
+            "Keep everyone clear of moving parts, including the windows, mirrors and trunk. This generated show has not been physically tested on your car.\n\n"+
             "Official guide: https://github.com/teslamotors/light-show\n";
         JSONObject report=json("app","LightForge "+appVersion(),"versionCode",appVersionCode(),"target","2025 Tesla Model 3 Long Range RWD","nativeChecks",nativeReport,"choreographyChecks",session.meta.optJSONObject("validation"),"createdAt",System.currentTimeMillis());
         try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(
@@ -1282,11 +1429,18 @@ public final class MainActivity extends Activity {
         byte[] head=new byte[32];long frames;int step,offset;
         try(RandomAccessFile r=new RandomAccessFile(sequence,"r")) {
             r.readFully(head);offset=AudioImporter.u16(head,4);frames=AudioImporter.u32(head,14);step=head[18]&255;
-            if(head[0]!='P'||head[1]!='S'||head[2]!='E'||head[3]!='Q'||head[6]!=0||head[7]!=2||head[20]!=0||offset<32||AudioImporter.u32(head,10)!=200||(step!=15&&step!=20)||frames<1)
+            // LightForge writes a fixed 32-byte v2.0 header and dense, uncompressed frames.
+            if(head[0]!='P'||head[1]!='S'||head[2]!='E'||head[3]!='Q'||head[6]!=0||head[7]!=2
+                    ||offset<head.length||AudioImporter.u16(head,8)!=head.length||AudioImporter.u32(head,10)!=200
+                    ||(step!=15&&step!=20)||frames<1||head[19]!=0||head[20]!=0||head[21]!=0||head[22]!=0||head[23]!=0)
                 throw new IOException("The generated FSEQ header is invalid.");
             if(sequence.length()!=offset+frames*200 || frames*step>14_400_000L)throw new IOException("The generated sequence has an invalid length.");
-            byte[] wav=new byte[44];try(RandomAccessFile w=new RandomAccessFile(audio,"r")){w.readFully(wav);}
-            if(AudioImporter.u32(wav,24)!=44100||AudioImporter.u16(wav,22)!=2||AudioImporter.u16(wav,34)!=16||AudioImporter.u16(wav,20)!=1)throw new IOException("The soundtrack must be 44.1 kHz stereo PCM WAV.");
+            byte[] wav=new byte[44];
+            try(RandomAccessFile w=new RandomAccessFile(audio,"r")){
+                w.readFully(wav);
+                if(!ProjectStore.canonicalPcmHeader(wav,w.length(),44100,2))
+                    throw new IOException("The soundtrack must be a complete 44.1 kHz stereo PCM WAV.");
+            }
             long samples=AudioImporter.u32(wav,40)/4;long expected=(samples*1000+44100L*step-1)/(44100L*step);
             if(frames!=expected)throw new IOException("The sequence and soundtrack durations do not match.");
             // Mirror the public closure semantics: short Open/Close requests

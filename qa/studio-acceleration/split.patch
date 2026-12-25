@@ -1,0 +1,81 @@
+--- a/NativeDeux.java
++++ b/NativeDeux.java
+@@ -96,3 +96,3 @@
+                 ||hostTemporalConfig.dynamicBlockBase!=0||hostTemporalConfig.parallel||hostTemporalConfig.timeBatch!=1
+-                ||(hostTemporalConfig.temporalWorkers!=4&&hostTemporalConfig.temporalWorkers!=8)))
++                ||(hostTemporalConfig.temporalWorkers!=4&&hostTemporalConfig.temporalWorkers!=6&&hostTemporalConfig.temporalWorkers!=8)))
+             throw new IllegalArgumentException("Invalid host temporal execution geometry.");
+@@ -426,3 +426,5 @@
+                 try(OrtSession session=openConfigured(environment,blockName(block)+"-time",check,profile,temporal)) {
++                    long startedAt = System.nanoTime();
+                     runTemporalGraph(session,blockName(block)+"-time",temporal,stage,listener,check,profile);
++                    Studio.graph(true, temporal.temporalWorkers, stage, System.nanoTime()-startedAt);
+                 }
+@@ -436,6 +438,10 @@
+                 NativeExecutionPolicy.Config frequency=config.temporalWorkers>1?
+-                    NativeExecutionPolicy.parallelFrequency(config.temporalWorkers):NativeExecutionPolicy.baseline(executionKey.cores);
++                    NativeExecutionPolicy.parallelFrequency(Studio.frequency(config.temporalWorkers)):NativeExecutionPolicy.baseline(executionKey.cores);
+                 if(profile!=null)profile.noteSchedulerConfiguration("frequency",frequency.id());
+                 try(OrtSession session=openConfigured(environment,blockName(block)+"-frequency",check,profile,frequency)) {
+-                    if(frequency.temporalWorkers>1)runFrequencyPipeline(session,blockName(block)+"-frequency",frequency,stage,listener,check,profile);
++                    if(frequency.temporalWorkers>1) {
++                        long startedAt = System.nanoTime();
++                        runFrequencyPipeline(session,blockName(block)+"-frequency",frequency,stage,listener,check,profile);
++                        Studio.graph(false, frequency.temporalWorkers, stage, System.nanoTime()-startedAt);
++                    }
+                     else for(int first=0;first<FRAMES;first+=FREQUENCY_BATCH) {
+@@ -643,3 +649,3 @@
+         final int workers=config.temporalWorkers;
+-        if(config.timeBatch!=1||(workers!=4&&workers!=8))throw new IllegalArgumentException("Invalid temporal execution geometry.");
++        if(config.timeBatch!=1||(workers!=4&&workers!=6&&workers!=8))throw new IllegalArgumentException("Invalid temporal execution geometry.");
+         ensureParallelBuffers(workers,profile);
+@@ -717,3 +723,3 @@
+         final int workers=config.temporalWorkers,batch=config.timeBatch;
+-        if(batch!=16||(workers!=4&&workers!=8))throw new IllegalArgumentException("Invalid frequency execution geometry.");
++        if(batch!=16||(workers!=4&&workers!=6&&workers!=8))throw new IllegalArgumentException("Invalid frequency execution geometry.");
+         // Sixteen frequency frames fit in each existing one-band temporal slot.
+--- a/NativeExecutionPolicy.java
++++ b/NativeExecutionPolicy.java
+@@ -41,3 +41,3 @@
+     static Config parallelFrequency(int workers){
+-        if(workers!=4&&workers!=8)throw new IllegalArgumentException("Unsupported frequency worker count.");
++        if(workers!=4&&workers!=6&&workers!=8)throw new IllegalArgumentException("Unsupported frequency worker count.");
+         return new Config(1,1,0,false,workers,16);
+@@ -47,3 +47,4 @@
+         if(key.cores<4||availableBytes<FOUR_WORKER_HEADROOM)return new Config[0];
+-        if(key.cores>=8&&availableBytes>=EIGHT_WORKER_HEADROOM)return new Config[]{temporalConfig(4),temporalConfig(8)};
++        if(key.cores>=8&&availableBytes>=EIGHT_WORKER_HEADROOM)return new Config[]{temporalConfig(4),temporalConfig(6),temporalConfig(8)};
++        if(key.cores>=6&&availableBytes>=EIGHT_WORKER_HEADROOM)return new Config[]{temporalConfig(4),temporalConfig(6)};
+         return new Config[]{temporalConfig(4)};
+--- a/NativeInferenceProfile.java
++++ b/NativeInferenceProfile.java
+@@ -36,4 +36,4 @@
+     private String temporalConfig = "unavailable", frequencyConfig = "unavailable";
+-    private int temporalBaselineSessions, temporalFourWorkerSessions, temporalEightWorkerSessions, temporalUnobservedSessions;
+-    private int frequencyBaselineSessions, frequencyFourWorkerSessions, frequencyEightWorkerSessions, frequencyUnobservedSessions;
++    private int temporalBaselineSessions, temporalFourWorkerSessions, temporalSixWorkerSessions, temporalEightWorkerSessions, temporalUnobservedSessions;
++    private int frequencyBaselineSessions, frequencyFourWorkerSessions, frequencySixWorkerSessions, frequencyEightWorkerSessions, frequencyUnobservedSessions;
+     private String[] passagePolicyRecords = new String[0];
+@@ -98,4 +98,4 @@
+         boolean baseline = config.matches("cpu-i[1-6]-j1-d(?:0|4)-sequential");
+-        if ("temporal".equals(family) && (baseline || config.matches("cpu-i1-j1-d0-sequential-w(?:4|8)-b1"))) temporalConfig = config;
+-        else if ("frequency".equals(family) && (baseline || config.matches("cpu-i1-j1-d0-sequential-w(?:4|8)-b16"))) frequencyConfig = config;
++        if ("temporal".equals(family) && (baseline || config.matches("cpu-i1-j1-d0-sequential-w(?:4|6|8)-b1"))) temporalConfig = config;
++        else if ("frequency".equals(family) && (baseline || config.matches("cpu-i1-j1-d0-sequential-w(?:4|6|8)-b16"))) frequencyConfig = config;
+     }
+@@ -204,2 +204,3 @@
+                 if ("cpu-i1-j1-d0-sequential-w4-b1".equals(temporalConfig)) temporalFourWorkerSessions++;
++                else if ("cpu-i1-j1-d0-sequential-w6-b1".equals(temporalConfig)) temporalSixWorkerSessions++;
+                 else if ("cpu-i1-j1-d0-sequential-w8-b1".equals(temporalConfig)) temporalEightWorkerSessions++;
+@@ -209,2 +210,3 @@
+                 if ("cpu-i1-j1-d0-sequential-w4-b16".equals(frequencyConfig)) frequencyFourWorkerSessions++;
++                else if ("cpu-i1-j1-d0-sequential-w6-b16".equals(frequencyConfig)) frequencySixWorkerSessions++;
+                 else if ("cpu-i1-j1-d0-sequential-w8-b16".equals(frequencyConfig)) frequencyEightWorkerSessions++;
+@@ -328,2 +330,3 @@
+             " temporalFourWorkerSessionCount=" + temporalFourWorkerSessions +
++            " temporalSixWorkerSessionCount=" + temporalSixWorkerSessions +
+             " temporalEightWorkerSessionCount=" + temporalEightWorkerSessions +
+@@ -333,2 +336,3 @@
+             " frequencyFourWorkerSessionCount=" + frequencyFourWorkerSessions +
++            " frequencySixWorkerSessionCount=" + frequencySixWorkerSessions +
+             " frequencyEightWorkerSessionCount=" + frequencyEightWorkerSessions +

@@ -8,7 +8,7 @@ JAVA_HOME="${LIGHTFORGE_JAVA_HOME:-$TOOLCHAIN/jdk17}"
 export JAVA_HOME
 export PATH="$JAVA_HOME/bin:$PATH"
 BUILD_TOOLS="$SDK/build-tools/35.0.0"
-PLATFORM="$SDK/platforms/android-35/android.jar"
+PLATFORM="$SDK/platforms/android-36/android.jar"
 BUILD_ROOT="$ROOT/build"
 DIST="$ROOT/dist"
 KEY_DIR="${LIGHTFORGE_SIGNING_DIR:-$ROOT/signing}"
@@ -16,6 +16,9 @@ VERSION="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["name"
 VERSION_CODE="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["code"])' "$ROOT/version.json")"
 APK_NAME="LightForge-$VERSION.apk"
 python3 "$ROOT/tools/sync_version.py" --check
+if [[ "$SDK" == "$TOOLCHAIN/android-sdk" ]]; then
+    python3 "$ROOT/tools/bootstrap_platform36.py"
+fi
 python3 "$ROOT/tools/replay_inference_proof.py" verify --root "$ROOT"
 python3 "$ROOT/tools/verify_analysis_assets.py"
 python3 "$ROOT/tools/bootstrap_native_runtime.py" --check
@@ -27,7 +30,7 @@ for tool in "$JAVA_HOME/bin/javac" "$JAVA_HOME/bin/keytool" "$BUILD_TOOLS/aapt2"
         exit 1
     fi
 done
-[[ -f "$PLATFORM" ]] || { printf 'Missing Android 35 platform: %s\n' "$PLATFORM" >&2; exit 1; }
+[[ -f "$PLATFORM" ]] || { printf 'Missing Android 36 platform: %s\n' "$PLATFORM" >&2; exit 1; }
 [[ -f "$ROOT/android/AndroidManifest.xml" ]] || { printf 'Missing AndroidManifest.xml\n' >&2; exit 1; }
 [[ -f "$ROOT/web/index.html" ]] || { printf 'Missing bundled web/index.html\n' >&2; exit 1; }
 mkdir -p "$BUILD_ROOT" "$DIST" "$KEY_DIR"
@@ -103,7 +106,7 @@ printf 'Compiling Android resources and bundling offline assets…\n'
 "$BUILD_TOOLS/aapt2" compile --dir "$ROOT/android/res" -o "$BUILD/compiled-res.zip"
 "$BUILD_TOOLS/aapt2" link -o "$BUILD/resources.apk" \
     -I "$PLATFORM" --manifest "$ROOT/android/AndroidManifest.xml" \
-    --java "$BUILD/generated" --min-sdk-version 26 --target-sdk-version 35 \
+    --java "$BUILD/generated" --min-sdk-version 26 --target-sdk-version 36 \
     --version-code "$VERSION_CODE" --version-name "$VERSION" --replace-version \
     -A "$BUILD/assets" "$BUILD/compiled-res.zip"
 # aapt2's successful exit alone is insufficient: a truncated ZIP must stop here.
@@ -153,7 +156,7 @@ try:
 except ValueError as exc:
     raise SystemExit(str(exc)) from exc
 badging=badging_path.read_text()
-expected={"package: name='com.cyberbasslord.lightforge'", "versionCode='%s'"%version['code'], "versionName='%s'"%version['name'], "minSdkVersion:'26'", "targetSdkVersion:'35'", "launchable-activity: name='com.cyberbasslord.lightforge.MainActivity'"}
+expected={"package: name='com.cyberbasslord.lightforge'", "versionCode='%s'"%version['code'], "versionName='%s'"%version['name'], "minSdkVersion:'26'", "targetSdkVersion:'36'", "launchable-activity: name='com.cyberbasslord.lightforge.MainActivity'"}
 for marker in expected:
     if marker not in badging:raise SystemExit('APK manifest validation failed: missing '+marker)
 with zipfile.ZipFile(src) as z:
@@ -173,7 +176,7 @@ with src.open('rb') as source,tmp.open('wb') as f:
     while chunk:=source.read(1024*1024):f.write(chunk);sha.update(chunk)
     f.flush();os.fsync(f.fileno())
 os.replace(tmp,dst)
-receipt={'apk':dst.name,'update_compatible':compatible,'signing_certificate_sha256':certificate,'bytes':dst.stat().st_size,'sha256':sha.hexdigest(),'zip_integrity':'passed','alignment':'passed','signature':'verified','min_sdk':26,'target_sdk':35,'compile_sdk':35,'version_name':version['name'],'version_code':version['code']}
+receipt={'apk':dst.name,'update_compatible':compatible,'signing_certificate_sha256':certificate,'bytes':dst.stat().st_size,'sha256':sha.hexdigest(),'zip_integrity':'passed','alignment':'passed','signature':'verified','min_sdk':26,'target_sdk':36,'compile_sdk':36,'version_name':version['name'],'version_code':version['code']}
 dst.with_suffix('.apk.sha256').write_text(receipt['sha256']+'  '+dst.name+'\n')
 dst.with_suffix('.apk.json').write_text(json.dumps(receipt,indent=2)+'\n')
 print(json.dumps(receipt,indent=2))

@@ -18,6 +18,10 @@ public final class NativeHardwareTest {
     static void paint(byte[] data,int offset,int step,int ch,double a,double b,int value){
         for(int f=(int)Math.round(a*1000/step);f<(int)Math.round(b*1000/step);f++)data[offset+f*200+ch-1]=(byte)value;
     }
+    static void rejectAudio(File sequence,File audio,String label)throws Exception{
+        try{MainActivity.verifySequence(sequence,audio);throw new AssertionError("Accepted "+label);}
+        catch(IOException expected){require(expected.getMessage().contains("complete 44.1 kHz"),label+": "+expected.getMessage());}
+    }
     public static void main(String[] args)throws Exception{
         File root=new File(args[0]);
         for(String name:Arrays.asList("stop-and-close","all-closures","all-lamps","outer-ramp","precision-15"))
@@ -36,6 +40,19 @@ public final class NativeHardwareTest {
         reject(root,"all-lamps","final-frame",(d,o,s)->d[d.length-200]=(byte)255,"settle all channels");
         reject(root,"all-lamps","invalid-step",(d,o,s)->d[18]=14,"header is invalid");
         reject(root,"all-lamps","precision-step",(d,o,s)->d[18]=25,"header is invalid");
-        System.out.println("PASS: "+checks+" production native sequence checks; valid manual Stop/Idle, all closures, all lamps/RGB, and optional outer ramps; corrupt commands and impossible choreography rejected.");
+        for(int field:new int[]{8,19,20,21,22,23})
+            reject(root,"all-lamps","header-"+field,(d,o,s)->d[field]^=1,"header is invalid");
+        File sequence=new File(root,"stop-and-close.fseq"),badAudio=new File(root,"invalid-playback.wav");
+        byte[] audio=Files.readAllBytes(new File(root,"stop-and-close.wav").toPath());
+        for(int tag:new int[]{0,8,12,36}){
+            audio[tag]^=1;
+            Files.write(badAudio.toPath(),audio);
+            rejectAudio(sequence,badAudio,"WAV tag at "+tag);
+            audio[tag]^=1;
+        }
+        // Keep the original declared sample count, but remove one complete stereo frame.
+        Files.write(badAudio.toPath(),Arrays.copyOf(audio,audio.length-4));
+        rejectAudio(sequence,badAudio,"truncated WAV");
+        System.out.println("PASS: "+checks+" production native sequence and soundtrack checks, including malformed headers and truncated audio.");
     }
 }

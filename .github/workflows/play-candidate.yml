@@ -1,0 +1,123 @@
+name: Verify offline Play candidate
+on:
+  workflow_dispatch:
+    inputs:
+      historical_full:
+        description: Also verify legacy restricted weights in a separate development bundle
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - 'play/**'
+      - 'store/**'
+      - 'tools/*play*'
+      - 'tools/evaluate_events.py'
+      - 'tools/prepare_deux.py'
+      - 'tests/test_deux_config.py'
+      - 'web/index.html'
+      - 'web/licenses/**'
+      - 'android/native-runtime.json'
+      - 'tests/quick-mix-browser.cjs'
+      - 'tests/quick-only.test.cjs'
+      - 'tests/quick-window.test.cjs'
+      - 'tests/native-cues.test.cjs'
+      - 'tools/native_cues.py'
+      - 'tools/*scnet*.py'
+      - 'web/engine/show-engine.js'
+      - 'tests/source-accents.test.cjs'
+      - 'tests/melody-gestures.test.cjs'
+      - 'tests/scnet-qa.test.cjs'
+      - 'android/src/com/cyberbasslord/lightforge/*Scnet*.java'
+      - 'android/src/com/cyberbasslord/lightforge/MainActivity.java'
+      - 'web/engine/light-planner.js'
+      - 'android/src/com/cyberbasslord/lightforge/NativeCueJob.java'
+      - 'web/analysis/worker.js'
+      - '.github/workflows/play-candidate.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-candidate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12.14'
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - name: Check pack and listing contracts
+        run: |
+          python3 -m pip install PyYAML==6.0.3
+          python3 -m unittest tests.test_deux_config
+          python3 -m unittest discover -s play/tests
+          python3 -m unittest discover -s store/tests
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --test tests/melody-gestures.test.cjs tests/source-accents.test.cjs tests/scnet-qa.test.cjs tests/native-cues.test.cjs tests/quick-only.test.cjs tests/quick-window.test.cjs tests/device-analysis-advice.test.cjs tests/main-beams.test.cjs tests/privacy.test.cjs tests/recurrence-worker.test.cjs
+      - name: Check the demo from import to exported frames
+        run: |
+          npx playwright install --with-deps chromium --only-shell
+          node tests/quick-mix-browser.cjs
+      - name: Check Quick Mix without downloading optional weights
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
+          bash tools/build_play.sh --quick-only
+          node tests/quick-mix-browser.cjs --quick-only
+          cat build/play/quick-only/verified.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify native stereo detection and Android Quick Mix with C++20
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash play/tests/run-native.sh
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          bash tools/build_play.sh --native-cues
+          g++ -std=c++20 -O3 -ffp-contract=off play/native/{cues,measure}.cpp -o "$RUNNER_TEMP/measure"
+          export LF_TEST_CUES_JSON="$RUNNER_TEMP/cues.json"
+          "$RUNNER_TEMP/measure" web/demo/glass-castle.wav > "$LF_TEST_CUES_JSON"
+          node tests/quick-mix-browser.cjs --native-cues
+          cat build/play/native-cues/verified.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify unified install inventory and isolated arm64 QA payload
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          bash tools/build_play.sh --qa
+          bash play/tests/run-scnet.sh
+          python3 tools/build_scnet_qa.py
+          export LF_TEST_CUES_JSON="$RUNNER_TEMP/cues.json"
+          node tests/quick-mix-browser.cjs --native-cues play/build/staged-unified/assets
+          node play/tests/cached-host.cjs > build/play/cached-host.json
+          cat build/play/unified/verified.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain source-bound receipts without binaries or keys
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: compact-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            build/play/*/verified.json
+            build/play/cached-host.json
+      - name: Recover only the pinned model graphs
+        if: github.event_name == 'workflow_dispatch' && inputs.historical_full
+        run: |
+          curl -fsSL --max-time 600 --retry 2 https://github.com/CyberBASSLord-666/LightForge/releases/download/v2.4.6/LightForge-2.4.6.apk -o "$RUNNER_TEMP/old.apk"
+          python3 tools/restore_play_models.py "$RUNNER_TEMP/old.apk"
+          rm "$RUNNER_TEMP/old.apk"
+      - name: Validate historical development bundle without signing credentials
+        if: github.event_name == 'workflow_dispatch' && inputs.historical_full
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash tools/build_play.sh --full-development
+          cat build/play/verified.json >> "$GITHUB_STEP_SUMMARY"

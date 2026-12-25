@@ -292,7 +292,7 @@ test('native analysis double-click cannot start a second job after the first sav
 test('completed foreground analysis save cannot dismiss newer work after cancellation',async()=>{
  const save=deferred(),state={project:{id:'a',audioUrl:'song'},settings:{},music:{duration:1,analysisVersion:8},job:0,compileId:0},messages=[];
  const context={state,window:{MusicAnalyzer:{},ShowCompiler:{}},stopInspection(){},clearTimeout(){},regenTimer:0,backgroundSupported:()=>false,captureSnapshot:()=>({}),
- beginBusy:()=>{state.busy=true;return ++state.job;},AbortController,setAudition:async()=>{},clone:value=>({...value}),alignedMusic:value=>value,setProgress(){},ShowCompiler:{generate:async()=>({})},adoptShow(){},saveProject:()=>save.promise,endBusy:()=>state.busy=false,refreshAuditionAvailability:async()=>{},toast:msg=>messages.push(msg),$:()=>({focus(){}}),updateButtons(){},diagnostics:null,analysisFallback:null};
+ beginBusy:()=>{state.busy=true;return ++state.job;},AbortController,setAudition:async()=>{},clone:value=>({...value}),alignedMusic:value=>value,setProgress(){},ShowCompiler:{generate:async()=>({})},adoptShow(){},syncRouting(settings){assert.equal(settings,state.settings);},saveProject:()=>save.promise,endBusy:()=>state.busy=false,refreshAuditionAvailability:async()=>{},toast:msg=>messages.push(msg),$:()=>({focus(){}}),updateButtons(){},diagnostics:null,analysisFallback:null};
  vm.createContext(context);vm.runInContext(extract('generate','function alignedMusic('),context);
  const pending=context.generate();await new Promise(setImmediate);state.job++;state.busy=true;save.resolve(true);await pending;
  assert.equal(state.busy,true);assert.equal(messages.length,0);
@@ -367,7 +367,7 @@ test('explicit browser re-analysis bypasses shared work and leaves no unreachabl
  const api={analyze:async(url,options)=>{calls.push(options);return {analysisVersion:8};}};
  const context={state,crypto:require('node:crypto').webcrypto,MusicAnalyzer:api,window:{MusicAnalyzer:api,ShowCompiler:{}},stopInspection(){},clearTimeout(){},regenTimer:0,
   backgroundSupported:()=>false,captureSnapshot:()=>({}),beginBusy:()=>{state.busy=true;return ++state.job;},AbortController,setAudition:async()=>{},clone:value=>({...value}),
-  browserAnalysisBinding:async()=>{throw Error('unexpected shared identity');},alignedMusic:value=>value,setProgress(){},ShowCompiler:{generate:async()=>({})},adoptShow(){},saveProject:async()=>true,
+  browserAnalysisBinding:async()=>{throw Error('unexpected shared identity');},alignedMusic:value=>value,setProgress(){},ShowCompiler:{generate:async()=>({})},adoptShow(){},syncRouting(settings){assert.equal(settings,state.settings);},saveProject:async()=>true,
   endBusy:()=>state.busy=false,refreshAuditionAvailability:async()=>{},toast(){},$:()=>({focus(){}}),updateButtons(){},diagnostics:null,analysisFallback:null};
  vm.createContext(context);vm.runInContext(extract('generate','function alignedMusic('),context);
  await context.generate();assert.equal(calls.length,1);assert.match(calls[0].analysisRefreshEpoch,/^[a-f0-9-]{36}$/);

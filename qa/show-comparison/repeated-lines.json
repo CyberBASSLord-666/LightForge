@@ -1,0 +1,276 @@
+{
+  "schema": "lightforge.repeated-lines.v2",
+  "source": "958040a847859b48f52ec6834426b54fbec3099c",
+  "method": [
+    "Eight fixed input sets as in paired-motifs.json. Both arms use identical Quick Mix, attack, pitch and stereo features, the same settings, returns-v2 and four-take search. Only the melodic routing profile changes.",
+    "Verify distinct rising edges per motif position and lamp on the selected FSEQ bytes and check every 20 ms sequence with the repository copy of the Tesla validator. Replay the winner byte for byte.",
+    "Peak matches, onset groups, loud-minus-quiet mean channel count (levelLift) and repeatCosine use compare_fseq.py and the same recorded PCM. These measures and the winning take did not change between arms, at the displayed precision. Null means no eligible comparison.",
+    "These are internal motif labels and rendered channels, not human labels. Of the eight additional positions, two were already on the same lamp without a motif label. Six changed to matching lamps. All 20 previously reported positions retain their original lamp and times."
+  ],
+  "tracks": {
+    "elevator": {
+      "durationMs": 44950,
+      "sourceGroups": 58,
+      "melodyGestures": 7,
+      "transitions": 2156,
+      "selectedTransitions": 2344,
+      "winner": 1,
+      "attempted": 4,
+      "maxSourceErrorMs": 10,
+      "minHoldMs": 100,
+      "paired-v1": {
+        "motifs": 1,
+        "pairedSlots": 0,
+        "pairedMotifs": 0,
+        "verifiedReturningSlots": 0,
+        "repeatSequences": 0,
+        "repeatTriples": 0,
+        "extendedMotifs": 0
+      },
+      "paired-v2": {
+        "motifs": 1,
+        "pairedSlots": 0,
+        "pairedMotifs": 0,
+        "verifiedReturningSlots": 0,
+        "repeatSequences": 0,
+        "repeatTriples": 0,
+        "extendedMotifs": 0
+      },
+      "peakMatches20Ms": 59,
+      "onsetGroups": 214,
+      "levelLift": 0.78,
+      "repeatCosine": 0.517
+    },
+    "auldLangSyne": {
+      "durationMs": 115244,
+      "sourceGroups": 141,
+      "melodyGestures": 67,
+      "transitions": 5164,
+      "selectedTransitions": 5218,
+      "winner": 3,
+      "attempted": 4,
+      "maxSourceErrorMs": 10,
+      "minHoldMs": 100,
+      "paired-v1": {
+        "motifs": 1,
+        "pairedSlots": 0,
+        "pairedMotifs": 0,
+        "verifiedReturningSlots": 0,
+        "repeatSequences": 0,
+        "repeatTriples": 0,
+        "extendedMotifs": 0
+      },
+      "paired-v2": {
+        "motifs": 3,
+        "pairedSlots": 6,
+        "pairedMotifs": 2,
+        "verifiedReturningSlots": 6,
+        "repeatSequences": 2,
+        "repeatTriples": 1,
+        "extendedMotifs": 2
+      },
+      "peakMatches20Ms": 153,
+      "onsetGroups": 547,
+      "levelLift": 1.028,
+      "repeatCosine": 0.242
+    },
+    "sayaAnakMalaysia": {
+      "durationMs": 204266,
+      "sourceGroups": 196,
+      "melodyGestures": 76,
+      "transitions": 9040,
+      "selectedTransitions": 10114,
+      "winner": 1,
+      "attempted": 4,
+      "maxSourceErrorMs": 10,
+      "minHoldMs": 100,
+      "paired-v1": {
+        "motifs": 4,
+        "pairedSlots": 1,
+        "pairedMotifs": 1,
+        "verifiedReturningSlots": 1,
+        "repeatSequences": 0,
+        "repeatTriples": 0,
+        "extendedMotifs": 0
+      },
+      "paired-v2": {
+        "motifs": 4,
+        "pairedSlots": 1,
+        "pairedMotifs": 1,
+        "verifiedReturningSlots": 1,
+        "repeatSequences": 0,
+        "repeatTriples": 0,
+        "extendedMotifs": 0
+      },
+      "peakMatches20Ms": 217,
+      "onsetGroups": 917,
+      "levelLift": 1.516,
+      "repeatCosine": 0.547
+    },
+    "majorTom": {
+      "durationMs": 290691,
+      "sourceGroups": 331,
+      "melodyGestures": 174,
+      "transitions": 11939,
+      "selectedTransitions": 13511,
+      "winner": 1,
+      "attempted": 4,
+      "maxSourceErrorMs": 10,
+      "minHoldMs": 100,
+      "paired-v1": {
+        "motifs": 30,
+        "pairedSlots": 18,
+        "pairedMotifs": 14,
+        "verifiedReturningSlots": 17,
+        "repeatSequences": 1,
+        "repeatTriples": 0,
+        "extendedMotifs": 0
+      },
+      "paired-v2": {
+        "motifs": 31,
+        "pairedSlots": 20,
+        "pairedMotifs": 15,
+        "verifiedReturningSlots": 19,
+        "repeatSequences": 2,
+        "repeatTriples": 0,
+        "extendedMotifs": 1
+      },
+      "peakMatches20Ms": 419,
+      "onsetGroups": 1105,
+      "levelLift": 1.387,
+      "repeatCosine": 0.477
+    },
+    "yeah": {
+      "durationMs": 63915,
+      "sourceGroups": 81,
+      "melodyGestures": 23,
+      "transitions": 2562,
+      "selectedTransitions": 2854,
+      "winner": 1,
+      "attempted": 4,
+      "maxSourceErrorMs": 10,
+      "minHoldMs": 100,
+      "paired-v1": {
+        "motifs": 1,
+        "pairedSlots": 0,
+        "pairedMotifs": 0,
+        "verifiedReturningSlots": 0,
+        "repeatSequences": 0,
+        "repeatTriples": 0,
+        "extendedMotifs": 0
+      },
+      "paired-v2": {
+        "motifs": 1,
+        "pairedSlots": 0,
+        "pairedMotifs": 0,
+        "verifiedReturningSlots": 0,
+        "repeatSequences": 0,
+        "repeatTriples": 0,
+        "extendedMotifs": 0
+      },
+      "peakMatches20Ms": 89,
+      "onsetGroups": 242,
+      "levelLift": 0.895,
+      "repeatCosine": 0.76
+    },
+    "candlelight": {
+      "durationMs": 122585,
+      "sourceGroups": 70,
+      "melodyGestures": 68,
+      "transitions": 3542,
+      "selectedTransitions": 3988,
+      "winner": 3,
+      "attempted": 4,
+      "maxSourceErrorMs": 10,
+      "minHoldMs": 100,
+      "paired-v1": {
+        "motifs": 0,
+        "pairedSlots": 0,
+        "pairedMotifs": 0,
+        "verifiedReturningSlots": 0,
+        "repeatSequences": 0,
+        "repeatTriples": 0,
+        "extendedMotifs": 0
+      },
+      "paired-v2": {
+        "motifs": 0,
+        "pairedSlots": 0,
+        "pairedMotifs": 0,
+        "verifiedReturningSlots": 0,
+        "repeatSequences": 0,
+        "repeatTriples": 0,
+        "extendedMotifs": 0
+      },
+      "peakMatches20Ms": 84,
+      "onsetGroups": 449,
+      "levelLift": 3.415,
+      "repeatCosine": 0.148
+    },
+    "fleetCar": {
+      "durationMs": 110264,
+      "sourceGroups": 58,
+      "melodyGestures": 33,
+      "transitions": 4662,
+      "selectedTransitions": 5048,
+      "winner": 1,
+      "attempted": 4,
+      "maxSourceErrorMs": 10,
+      "minHoldMs": 100,
+      "paired-v1": {
+        "motifs": 3,
+        "pairedSlots": 0,
+        "pairedMotifs": 0,
+        "verifiedReturningSlots": 0,
+        "repeatSequences": 0,
+        "repeatTriples": 0,
+        "extendedMotifs": 0
+      },
+      "paired-v2": {
+        "motifs": 3,
+        "pairedSlots": 0,
+        "pairedMotifs": 0,
+        "verifiedReturningSlots": 0,
+        "repeatSequences": 0,
+        "repeatTriples": 0,
+        "extendedMotifs": 0
+      },
+      "peakMatches20Ms": 95,
+      "onsetGroups": 487,
+      "levelLift": 3.546,
+      "repeatCosine": 0.19
+    },
+    "demo": {
+      "durationMs": 64000,
+      "sourceGroups": 103,
+      "melodyGestures": 59,
+      "transitions": 2734,
+      "selectedTransitions": 2966,
+      "winner": 1,
+      "attempted": 4,
+      "maxSourceErrorMs": 10,
+      "minHoldMs": 100,
+      "paired-v1": {
+        "motifs": 3,
+        "pairedSlots": 2,
+        "pairedMotifs": 1,
+        "verifiedReturningSlots": 2,
+        "repeatSequences": 1,
+        "repeatTriples": 0,
+        "extendedMotifs": 0
+      },
+      "paired-v2": {
+        "motifs": 3,
+        "pairedSlots": 2,
+        "pairedMotifs": 1,
+        "verifiedReturningSlots": 2,
+        "repeatSequences": 1,
+        "repeatTriples": 0,
+        "extendedMotifs": 0
+      },
+      "peakMatches20Ms": 72,
+      "onsetGroups": 341,
+      "levelLift": 0.913,
+      "repeatCosine": null
+    }
+  }
+}

@@ -3,6 +3,16 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const diagnostics=window.LightForgeDiagnostics;
+const quickOnly=globalThis.LightForgeQuickOnly===true;
+// Older projects bind saved frames to their original settings. Constrain new
+// work at the input boundary without changing an existing project's signature.
+const forAnalysis=settings=>quickOnly?{...settings,analysisQuality:'quick',instrumentDetail:false}:settings;
+if(quickOnly){
+ for(const el of document.querySelectorAll('[data-quick-copy]'))el.textContent=el.dataset.quickCopy;
+ for(const el of document.querySelectorAll('[data-full-control]'))el.hidden=true;
+ for(const option of $('analysisQuality').querySelectorAll('option:not([value="quick"])'))option.remove();
+ $('analysisQuality').disabled=true;
+}
 const native = () => window.Android && typeof window.Android.pickAudio === 'function';
 const clone = x => JSON.parse(JSON.stringify(x));
 // A completed background job is restored before the ordinary project fetch
@@ -13,7 +23,7 @@ const COMPLETED_RESTORE_PROJECT_CHUNK_BYTES=48*1024,COMPLETED_RESTORE_PROJECT_MA
 const musicalExpressionKeys=Object.freeze(['vocalSemanticEnrichment','recurrenceAnalysis','semanticChoreography','vocalChoreography','motifEvolution']);
 const recommendedExpression=Object.freeze(Object.fromEntries(musicalExpressionKeys.map(key=>[key,true])));
 const defaults = {...recommendedExpression,style:'festival',intensity:.85,dance:'expressive',stepMs:20,sensitivity:.82,beatDivision:'auto',bpmOverride:null,offsetMs:0,palette:'heat',mainBeamAccents:true,enabled:{windows:true,mirrors:true,trunk:true,charge:true,interior:true},optionalFog:false,outerBeamRamping:false,outputEnabled:{},manualCues:[],sectionOverrides:{},seed:2025,analysisQuality:'precision',movementDensity:.7,downbeatAnchor:null,meterOverride:null,tempoScale:1,vocalFocus:.85,bassFocus:.9,vocalRegions:[],musicCues:[],vocalOffsetMs:0,bassOffsetMs:0};
-const state = {audition:'mix',auditionAvailable:false,auditionLoading:false,project:null,music:null,show:null,settings:clone(defaults),projects:[],history:[],future:[],compiled:null,exportHeader:null,saveBlocked:false,composing:false,compileId:0,compileAbort:null,renderedSettingsKey:null,showMusic:null,pendingExport:null,busy:false,job:0,abort:null,view:'studio',editing:null,needAnalysis:false,previewMode:0,exportId:null,lastSave:0,acceptProgress:false,selection:0,loadingProject:false,pendingProjectAction:null,soloPreview:null,completedRestore:null,completedRestorePreviewDeferred:false,analysisExecutionMode:'resume'};
+const state = {audition:'mix',auditionAvailable:false,auditionLoading:false,project:null,music:null,show:null,settings:forAnalysis(clone(defaults)),projects:[],history:[],future:[],compiled:null,exportHeader:null,saveBlocked:false,composing:false,compileId:0,compileAbort:null,renderedSettingsKey:null,showMusic:null,pendingExport:null,busy:false,job:0,abort:null,view:'studio',editing:null,needAnalysis:false,previewMode:0,exportId:null,lastSave:0,acceptProgress:false,selection:0,loadingProject:false,pendingProjectAction:null,soloPreview:null,completedRestore:null,completedRestorePreviewDeferred:false,analysisExecutionMode:'resume'};
 const audio=$('audio');let auditionEpoch=0,availabilityEpoch=0,auditionAbort=null,auditionURL=null,auditionIntent=null,auditionSignature=null,analysisFallback=null,completedRestoreEpoch=0;let progressClock,toastTimer,saveTimer,regenTimer,lastDraw=0,lastSection=-1,frameRequest=0,dbPromise;
 let previewPaused=document.hidden,nativePreviewPaused=false,pagePreviewPaused=false;
 function auditionChanged(){document.dispatchEvent(new CustomEvent('lightforge:changed'));}
@@ -38,6 +48,7 @@ function loadAuditionSource(src,position,signal){
  });
 }
 async function setAudition(mode,{internal=false,resume=true}={}){
+ if(quickOnly&&mode!=='mix')throw Error('Quick Mix plays the full song.');
  if(!['mix','vocals','accompaniment'].includes(mode))throw Error('Choose Full song, Voice or Backing.');
  if(!state.project||state.loadingProject||(!internal&&(state.busy||state.composing)))throw Error('Wait for the current operation to finish.');
  const project=state.project,selection=state.selection,meta=state.music?.stemCache,signature=stemSignature(meta);
@@ -81,7 +92,7 @@ async function refreshAuditionAvailability({force=false}={}){
  if(changed&&(state.audition!=='mix'||state.auditionLoading)&&project&&!state.loadingProject){try{await setAudition('mix',{internal:true,resume:!state.busy});}catch{}}
  const current=()=>ticket===availabilityEpoch&&state.project===project&&state.selection===selection&&signature===stemSignature(state.music?.stemCache);
  if(!current())return false;
- if(!project||!meta||!window.LightForgeStemCache||!Number.isFinite(meta.duration)||Math.abs(meta.duration-project.duration)>.002){auditionChanged();return false;}
+ if(quickOnly||!project||!meta||!window.LightForgeStemCache||!Number.isFinite(meta.duration)||Math.abs(meta.duration-project.duration)>.002){auditionChanged();return false;}
  try{await LightForgeStemCache.files(meta);if(current())state.auditionAvailable=true;}catch{if(current()){state.auditionAvailable=false;if(state.audition!=='mix'){try{await setAudition('mix',{internal:true,resume:!state.busy});}catch{}}}}
  if(current())auditionChanged();return current()&&state.auditionAvailable;
 }
@@ -98,7 +109,7 @@ function mergeSettings(s){
  if(!Object.hasOwn(s||{},'mainBeamAccents')){delete base.mainBeamAccents;base.palette='aurora';}
  return {...base,...s,...Object.fromEntries(musicalExpressionKeys.map(key=>[key,s?.[key]===true])),enabled:{...defaults.enabled,...(s?.enabled||{})},sectionOverrides:s?.sectionOverrides||{}};}
 function bridge(method,...args){try{return window.Android?.[method]?.(...args);}catch(e){diagnostics?.log('error','bridge',e);toast(e.message||'The device action could not be completed.',true);throw e;}}
-function completedRestoreNeedsPreviewDeferral(job){return !!job?.id&&job.state==='completed'&&localStorage.getItem('lightforge-background-ack')!==job.id;}
+function completedRestoreNeedsPreviewDeferral(job){return !quickOnly&&!!job?.id&&job.state==='completed'&&localStorage.getItem('lightforge-background-ack')!==job.id;}
 function setCompletedRestorePreviewDeferred(deferred){
  const next=!!deferred;if(state.completedRestorePreviewDeferred===next)return;
  state.completedRestorePreviewDeferred=next;vehiclePreview?.setLoadDeferred?.(next);
@@ -106,13 +117,14 @@ function setCompletedRestorePreviewDeferred(deferred){
 function nav(view){if(view!=='studio')stopInspection();if(!['studio','shows','guide'].includes(view))view='studio';state.view=view;document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.id===view));document.querySelectorAll('.nav-item').forEach(el=>{el.classList.toggle('active',el.dataset.navigate===view);if(el.dataset.navigate===view)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});if(view==='shows'){if(native()&&!state.busy)applyBootstrap(parse(bridge('getBootstrap'),{}));else renderProjects();}window.scrollTo({top:0,behavior:'instant'});resizeCanvases();}
 async function readBootstrap(){
  let background=null;
+ text($('appVersion'),window.LightForgeVersion?.name);
  if(native()){
-  const data=parse(bridge('getBootstrap'),{});background=data.backgroundJob||null;state.backgroundJob=background;
+  const data=parse(bridge('getBootstrap'),{});background=quickOnly?null:data.backgroundJob||null;state.backgroundJob=background;
   state.backgroundSyncPending=completedRestoreNeedsPreviewDeferral(background);setCompletedRestorePreviewDeferred(state.backgroundSyncPending);
   applyBootstrap(data);state.lastProjectId=(backgroundActive(background)||state.backgroundSyncPending)?background.projectId:data.lastProjectId;
   renderDeviceCapabilities(data.deviceCapabilities);
  }else{state.projects=parse(localStorage.getItem('lightforge-projects'),[]);state.lastProjectId=localStorage.getItem('lightforge-last-project');renderProjects();}
- try{state.settings=mergeSettings(parse(localStorage.getItem('lightforge-settings'),defaults));}catch{}
+ try{state.settings=forAnalysis(mergeSettings(parse(localStorage.getItem('lightforge-settings'),defaults)));}catch{}
  // An unacknowledged completed job owns its restore in handleBackgroundJob.
  // Loading it here first duplicates verification and can reopen the studio
  // after the user has navigated away during that first asynchronous restore.
@@ -262,7 +274,7 @@ async function selectProject(project,isNew=false,{navigate=true,restoreLease=nul
   if(saved!==undefined&&(saved===null||typeof saved!=='object'||Array.isArray(saved)||(saved.settings!=null&&(typeof saved.settings!=='object'||Array.isArray(saved.settings)))||(saved.music!=null&&(typeof saved.music!=='object'||Array.isArray(saved.music)))||(saved.compiled!=null&&(typeof saved.compiled!=='object'||Array.isArray(saved.compiled)))||(saved.projectId&&saved.projectId!==id)))throw Error('The saved project is damaged or belongs to another show. Restore a backup to recover it.');
   if(saved){state.settings=mergeSettings(saved.settings);state.music=saved.music||null;state.compiled=saved.compiled||null;state.needAnalysis=!!saved.needAnalysis;}else{
    // Keep creative preferences but never carry the previous song's beat grid or timing corrections into a new analysis.
-   const {vehicleTimingCalibration,applyLampTiming,...creativePreferences}=state.settings;
+   const {vehicleTimingCalibration,applyLampTiming,sourceAccents,...creativePreferences}=state.settings;
    state.settings=mergeSettings({...creativePreferences,...recommendedExpression,instrumentDetail:true,
     mainBeamAccents:creativePreferences.mainBeamAccents!==false,
     palette:creativePreferences.mainBeamAccents===undefined?'heat':creativePreferences.palette,
@@ -270,6 +282,7 @@ async function selectProject(project,isNew=false,{navigate=true,restoreLease=nul
     meterOverride:defaults.meterOverride,downbeatAnchor:defaults.downbeatAnchor,
     sectionOverrides:{},manualCues:[],outputEnabled:{},vocalRegions:[],musicCues:[],vocalOffsetMs:0,bassOffsetMs:0});
   }
+  if(globalThis.LightForgeQuickOnly===true&&!state.music&&!state.compiled)state.settings=forAnalysis(state.settings);
   if(restoreLease&&!completedRestorePulse(restoreLease,'project-loaded',typeof state.compiled?.frameData==='string'?state.compiled.frameData.length:0))throw Error('Native completed-restore lease rejected the project load phase.');
   // The worker still owns the open until it has verified and adopted the frames.
   // Switching projects during this await must not save this partial selection.
@@ -309,6 +322,7 @@ async function restoreSnapshot(saved,{recordHistory=true}={}){
  if(state.busy||state.loadingProject)throw Error('Wait for the current operation to finish.');
  if(recordHistory)snapshot();state.compileAbort?.abort();state.compileId++;state.composing=false;
  state.settings=mergeSettings(clone(saved.settings));state.music=saved.music;state.needAnalysis=!!saved.needAnalysis;state.show=saved.show;state.compiled=saved.compiled;state.exportHeader=saved.exportHeader;state.renderedSettingsKey=saved.renderedSettingsKey;state.showMusic=saved.showMusic;
+ if(!state.music&&!state.compiled)state.settings=forAnalysis(state.settings);
  stopInspection();syncControls();if(state.show&&(currentShowMatches()||state.needAnalysis))presentShow();else if(state.music&&!state.needAnalysis)await regenerate({restoreCompiled:saved.compiled});else{renderFrame(audio.currentTime||0);updateButtons();}scheduleSave();await refreshAuditionAvailability();return true;
 }
 async function undo(){if(!state.history.length||state.busy||state.loadingProject)return;const saved=state.history.pop();state.future.push(captureSnapshot());trimHistory(state.future);await restoreSnapshot(saved,{recordHistory:false});syncControls();}
@@ -320,6 +334,27 @@ function drawHeatGradient(colors){
 }
 function syncRouting(s){
  $('mainBeamAccents').checked=s.mainBeamAccents===true;
+ if($('phraseSpacing')){
+  const full=['precision','balanced'].includes(state.music?.engine?.quality);
+  const supported=full?state.music.energy?.length>0&&!s.vocalOffsetMs&&!s.bassOffsetMs:
+    state.music?.engine?.quality==='quick'&&['phrases-v1','phrases-v2'].includes(state.music.arrangementProfile);
+  const available=supported&&!state.music.scnet&&s.enabled?.exterior!==false&&
+    state.music.duration>=8&&state.music.duration<=600&&s.stepMs===20&&!s.offsetMs&&
+    !s.vehicleTimingCalibration?.enabled&&!s.manualCues?.length&&!s.musicCues?.length&&!s.vocalRegions?.length;
+  $('phraseSpacingControl').hidden=!available;
+  $('phraseSpacing').checked=full?s.phraseSpacing===true:s.phraseSpacing!==false;
+ }
+ const stereo=$('nativeAccents');
+ if(stereo){
+  const current=state.music?.engine?.quality==='quick'&&state.music.nativeCues;
+  const available=!!current?.events?.length;
+  $('nativeAccentControl').hidden=!available&&!globalThis.LightForgeNativeCues;
+  stereo.disabled=!!state.music&&!available;
+  stereo.checked=!stereo.disabled&&(s.nativeAccents===true||(!state.music&&s.nativeAccents===undefined));
+  text($('nativeAccentNote'),available?'Use '+current.events.length+' measured attacks for timing and left or right emphasis.':
+    !state.music?'Match sharp attacks and steer side lights toward the louder channel.':
+    current?'No distinct attacks found. Using standard timing.':'Standard timing in use. Re-analyze with Quick Mix to check stereo attacks.');
+ }
  const heat=s.palette==='heat',enabled=!!s.enabled.interior;
  $('heatLegend').hidden=!heat||!enabled;
  if(heat&&enabled){
@@ -338,7 +373,7 @@ function settingsChanged(needsAnalysis=false){
  state.compileAbort?.abort();state.compileId++;state.composing=false;clearTimeout(regenTimer);
  if(needsAnalysis){state.needAnalysis=true;state.analysisExecutionMode='resume';}syncControls();scheduleSave();
  if(state.music&&!needsAnalysis&&!state.needAnalysis){state.composing=true;updateButtons();regenTimer=setTimeout(()=>regenerate(),220);}
- else if(state.needAnalysis&&state.music){$('validationCard').hidden=true;text($('generationHint'),state.settings.analysisQuality==='balanced'?'Create again to update the beat timing.':'Create again to update the beat timing. Studio will reuse matching voice and backing tracks.');}
+ else if(state.needAnalysis&&state.music){$('validationCard').hidden=true;text($('generationHint'),quickOnly||state.settings.analysisQuality==='quick'?'Recreate with Quick Mix. Keep LightForge open.':state.settings.analysisQuality==='balanced'?'Create again to update the beat timing.':'Create again to update the beat timing. Studio will reuse matching voice and backing tracks.');}
 }
 function updateButtons(){
  const has=!!state.show,waiting=state.busy||state.loadingProject||state.composing||state.auditionLoading,ready=currentShowMatches()&&state.show.validation?.valid;
@@ -350,8 +385,88 @@ function updateButtons(){
  $('undo').disabled=!state.history.length||state.busy||state.loadingProject;if($('redo'))$('redo').disabled=!state.future.length||state.busy||state.loadingProject;
  $('export').disabled=waiting||!ready;$('noShowOverlay').hidden=has;
  if(state.saveBlocked)text($('generationHint'),'Retry opening this show before making edits.');
+ else if(quickOnly)text($('generationHint'),state.music&&state.music.engine?.quality!=='quick'
+   ?'This project keeps its saved analysis. Recreating with Quick Mix replaces it. Export a backup first to keep both.'
+   :'Quick Mix follows beats and changes in energy. Keep LightForge open during analysis.');
  else if(!state.needAnalysis)text($('generationHint'),state.composing?'Updating the arrangement in the background…':state.music&&(state.music.analysisVersion||1)<6?'Your saved arrangement is preserved. Re-analyze for GAME Large singing transcription and studio source separation.':has?'Tweak a setting to update the preview. Your show saves automatically.':'On-device music analysis. No subscription. No uploads.');
+ updateAnalysisAdvice();
  document.dispatchEvent(new CustomEvent('lightforge:changed'));
+}
+
+// Closed form of analysis/worker.js separationStoragePlan and work-store.js
+// reserve for a fresh pass. Never open, hash or prune checkpoints on the UI
+// thread. Only the worker can credit verified work or admit a real run.
+function freshAnalysisSpace(duration,balanced){
+ if(!Number.isFinite(duration)||duration<1||duration>14400)return null;
+ const frames=Math.round(duration*44100),stems=132+Math.ceil(frames/2)*8+frames*4;
+ // MDX uses a 255-hop FFT input minus its two half-window trims. Deux
+ // saves both 13-second channels. Each model overlaps its owned cores by half.
+ const samples=balanced?255*1024:13*44100,core=balanced?samples-7680:10*44100;
+ const count=1+Math.max(0,Math.ceil((frames-core)/(core/2)));
+ return stems+count*(4100+samples*(balanced?4:8))+64*1024*1024;
+}
+let analysisResources=null,adviceBox=null;
+function updateAnalysisAdvice(device){
+ if(quickOnly||state.settings.analysisQuality==='quick'||!state.project||state.loadingProject||state.saveBlocked||state.busy||(state.music&&!state.needAnalysis)){
+  analysisResources=null;
+ }else if(device||analysisResources?.selection!==state.selection){
+  // Import can consume substantial space after the initial Android bootstrap.
+  // Read once per pending analysis or resume, never on slider input or a frame.
+  if(!device)try{device=parse(window.Android?.getDeviceCapabilities?.(),null);}catch{}
+  const check=analysisResources={selection:state.selection,device:device||state.deviceCapabilities||{}};
+  checkAnalysisQuota(check);
+ }
+ renderAnalysisAdvice();
+}
+async function checkAnalysisQuota(check){
+ // Origin storage quota and device free space are independent upper bounds.
+ // Neither a missing API nor a slow result can delay creation or cross tracks.
+ let value;
+ try{value=await navigator.storage?.estimate?.();}catch{return;}
+ if(check!==analysisResources||!Number.isFinite(value?.quota)||value.quota<=0||!Number.isFinite(value.usage)||value.usage<0)return;
+ check.quotaFree=Math.max(0,value.quota-value.usage);
+ renderAnalysisAdvice();
+}
+function renderAnalysisAdvice(){
+ const notes=[];
+ let offerBalanced=false;
+ if(analysisResources){
+  const {device,quotaFree}=analysisResources,balanced=state.settings.analysisQuality==='balanced';
+  const bytes=device.appStorageFreeBytes;
+  const free=Math.min(Number.isSafeInteger(bytes)&&bytes>=0?bytes:Infinity,quotaFree??Infinity);
+  const required=freshAnalysisSpace(state.project.duration,balanced);
+  const lighter=freshAnalysisSpace(state.project.duration,true);
+  const pressure=device.lowMemory===true||(!balanced&&device.lowRamDevice===true);
+  const short=required!==null&&free<required;
+  offerBalanced=!balanced&&(short||pressure)&&(lighter===null||free>=lighter);
+  if(short){
+   const mb=n=>Math.ceil(n/1e6).toLocaleString()+' MB';
+   notes.push(`A fresh ${balanced?'Balanced':'Studio'} pass may need ${mb(required)} for audio and progress. About ${Math.floor(free/1e6).toLocaleString()} MB available.`);
+   notes.push(offerBalanced?`Free up space or try Balanced (about ${mb(lighter)}).`:'Free up space. Saved progress may reduce the estimate. Quick Mix skips separation.');
+  }
+  if(device.lowMemory===true)notes.push('Android reports low memory. Close unused apps.');
+  if(pressure&&offerBalanced&&!short)notes.push('Balanced uses less memory and still follows vocals, bass and beats.');
+ }
+ if(!notes.length){if(adviceBox)adviceBox.hidden=true;return;}
+ if(!adviceBox){
+  adviceBox=document.createElement('div');adviceBox.id='analysisAdvice';
+  const message=document.createElement('p');message.id='analysisAdviceText';message.setAttribute('role','status');
+  const button=document.createElement('button');button.type='button';button.textContent='Use Balanced';
+  button.setAttribute('aria-describedby',message.id);
+  button.onclick=async()=>{
+   if(adviceBox.hidden||button.hidden||button.disabled||!analysisResources)return;
+   const selection=state.selection;
+   try{
+    await commitChannelSettings({analysisQuality:'balanced'});
+    if(selection===state.selection){$('quickAction').focus();toast('Balanced selected. Tap '+$('quickAction').textContent+' when ready.');}
+   }catch(error){toast(error.message,true);}
+  };
+  adviceBox.append(message,button);$('startStyle').after(adviceBox);
+ }
+ const message=adviceBox.firstElementChild,button=adviceBox.lastElementChild,copy=notes.join(' ');
+ adviceBox.hidden=false;
+ if(message.textContent!==copy)message.textContent=copy;
+ button.hidden=!offerBalanced;button.disabled=state.composing||state.auditionLoading;
 }
 function elapsedLabel(milliseconds){
  const seconds=Math.max(0,Math.floor(milliseconds/1000)),minutes=Math.floor(seconds/60),hours=Math.floor(minutes/60);
@@ -385,21 +500,21 @@ function renderProgressFacts(){
  if(waiting)text($('progressActivity'),`This model step has not reported progress for ${elapsedLabel(quiet)}. LightForge is checking for a response.${job?' Completed work stays saved.':''}`);
 }
 function backgroundActive(job){return !!job&&['queued','running','cancelling'].includes(job.state);}
-function backgroundSupported(){return native()&&typeof window.Android.startAnalysis==='function';}
+function backgroundSupported(){return !quickOnly&&native()&&typeof window.Android.startAnalysis==='function';}
 function renderBackgroundNote(){
  const active=backgroundActive(state.backgroundJob),device=state.deviceCapabilities||{},restricted=!!device.batteryRestricted;
  const note=$('processingNote'),power=$('backgroundPower');
  let guidance='Keep LightForge open for this operation.';
  if(active&&restricted)guidance='Keep LightForge open and the screen on. Android is restricting background work.';
  else if(active){
-  const powerAdvice=device.batteryOptimized?'For long jobs with the screen off, allow background battery use.':'You can switch apps or lock the screen.';
+  const powerAdvice=device.batteryOptimized?'Android may pause long jobs with the screen off.':'You can switch apps or lock the screen.';
   guidance=powerAdvice+(device.notifications===false?' Notifications are off. Reopen LightForge for progress.':' Follow progress in your notification.');
  }
  if(note)text(note,guidance);
  if($('backgroundContinue'))$('backgroundContinue').hidden=!active||restricted;
  if(power){
   power.hidden=!(active&&(restricted||device.batteryOptimized));
-  text(power,restricted?'Open battery settings':'Allow screen-off processing');
+  text(power,'App settings');
  }
 }
 function renderDeviceCapabilities(data){
@@ -407,8 +522,9 @@ function renderDeviceCapabilities(data){
  const panel=$('backgroundDevice');if(panel)panel.hidden=false;
  const gb=Number(data.memoryBytes)/(1024**3);
  text($('backgroundDeviceSummary'),`${data.cpuCores||'—'} CPU cores · ${Number.isFinite(gb)?gb.toFixed(1):'—'} GB memory · Android API ${data.androidSdk||'—'}`);
- text($('backgroundDeviceStatus'),data.batteryRestricted?'Android is restricting background work. Open Battery settings and allow unrestricted use for LightForge.':data.notifications===false?'Background analysis is available. Enable notifications to see progress and completion outside the app.':data.batteryOptimized?'Background analysis is ready. Allow background battery use for long jobs with the screen off.':'Background analysis is ready. Progress and Cancel stay available in your notification.');
+ text($('backgroundDeviceStatus'),quickOnly?'Keep the app open and the screen on while Quick Mix analyzes your song.':data.batteryRestricted?'Android is restricting background work. Keep LightForge open or review Battery under App settings.':data.notifications===false?'Notifications are off. Reopen LightForge to check progress or cancel.':data.batteryOptimized?'Android may pause long jobs with the screen off. You can review Battery under App settings.':'Background analysis is ready. Use the notification to check progress or cancel.');
  renderBackgroundNote();
+ updateAnalysisAdvice(data);
 }
 function completedRestoreNonce(){completedRestoreEpoch++;return `${Date.now().toString(36)}-${completedRestoreEpoch.toString(36)}-${Math.random().toString(36).slice(2,14)}`;}
 function beginCompletedRestore(job){
@@ -585,7 +701,7 @@ function writeCompletedRestoreAck(lease,job){
  return completedRestoreAckCommitted(lease);
 }
 async function handleBackgroundJob(job){
- if(!job?.id)return;state.backgroundJob=job;
+ if(quickOnly||!job?.id)return;state.backgroundJob=job;
  if(state.diagnosticBackgroundState!==job.id+':'+job.state){state.diagnosticBackgroundState=job.id+':'+job.state;const status=['queued','running','cancelling','completed','failed','interrupted','cancelled'].includes(job.state)?job.state:'unknown';diagnostics?.log(['failed','interrupted'].includes(status)?'error':'info','background','Analysis state='+status);}
  if(job.state==='completed'&&localStorage.getItem('lightforge-background-ack')!==job.id)state.backgroundSyncPending=true;
  if(state.loadingProject||state.backgroundApplying)return;
@@ -667,37 +783,102 @@ async function startBackgroundGeneration(){
  if($('backgroundRecovery'))$('backgroundRecovery').hidden=true;
  await handleBackgroundJob(job);
 }
-async function generate(){
+// One opaque job per project. Optional enhancement failure leaves the
+// analysis from Quick Mix intact and never starts a second audio model.
+async function readNativeCues(project,music,signal){
+ const host=window.Android;
+ if(!globalThis.LightForgeNativeCues||!host?.startNativeCues||!host.pollNativeCues||!host.cancelNativeCues)return null;
+ let token;
+ try{
+  if(signal.aborted)return null;
+  token=host.startNativeCues(project.id);
+  if(!token)return null;
+  const start=performance.now();
+  while(!signal.aborted&&state.project===project&&performance.now()-start<120000){
+   const payload=host.pollNativeCues(token);
+   if(payload!==''){
+    if(typeof payload!=='string'||payload.length>524288)return null;
+    const result=JSON.parse(payload);
+    return window.LightPlanner?.nativeEvents(result,music.duration)?result:null;
+   }
+   await new Promise(resolve=>setTimeout(resolve,65));
+  }
+ }catch(_){return null;}
+ finally{if(token)try{host.cancelNativeCues(token);}catch(_){}}
+ return null;
+}
+async function generate(request){
  stopInspection();if(!state.project||state.busy||state.loadingProject||state.saveBlocked)return;
  if(!window.MusicAnalyzer||!window.ShowCompiler){toast('The show tools are still loading. Try again in a moment.',true);return;}
  clearTimeout(regenTimer);state.compileAbort?.abort();state.compileId++;state.composing=false;
- if(backgroundSupported()){await startBackgroundGeneration();return;}
- const previous=captureSnapshot(),job=beginBusy('Listening to the music','Separating the voice and reading the musical detail on this device.');state.abort=new AbortController();
+ // Quick Mix has no native stem job. Use the existing cancellable editor
+ // pipeline and keep the same compiler, project and USB export paths.
+ const quickOnly=globalThis.LightForgeQuickOnly===true;
+ const quick=quickOnly||state.settings.analysisQuality==='quick';
+ const freshQuick=quickOnly&&request?.freshQuick===true;
+ if(!quick&&backgroundSupported()){await startBackgroundGeneration();return;}
+ if(quick&&$('backgroundRecovery'))$('backgroundRecovery').hidden=true;
+ const previous=captureSnapshot(),job=beginBusy('Listening to the music',quick?'Quick Mix is measuring beats and attacks in the full song.':'Separating the voice and reading the musical detail on this device.');state.abort=new AbortController();
  analysisFallback=previous.show&&previous.showMusic===previous.music&&previous.renderedSettingsKey===JSON.stringify(previous.settings)?{music:previous.music,settingsKey:previous.renderedSettingsKey}:null;
  try{
   await setAudition('mix',{internal:true,resume:false});if(job!==state.job)return;
-  let music=state.music;const settings=clone(state.settings);
-  if(!music||state.needAnalysis||(music.analysisVersion||1)<5){
+  let music=state.music,settings=clone(state.settings),analyzed=false;
+  if(freshQuick||!music||state.needAnalysis||(music.analysisVersion||1)<5||quick!==(music.engine?.quality==='quick')){
+   if(quickOnly)settings=forAnalysis(settings);
    const project=state.project,signal=state.abort.signal;
    // Only Android persists a forced-refresh epoch for retries. A one-off
    // browser refresh keeps its completed audition files, but must not leave
    // an unreachable copy of every passage checkpoint behind.
-   const binding=state.analysisExecutionMode==='fresh'
+   const binding=freshQuick||state.analysisExecutionMode==='fresh'
     ?{analysisRefreshEpoch:crypto.randomUUID()}:await browserAnalysisBinding(project,signal);
    if(job!==state.job||project!==state.project||signal.aborted)return;
    state.analysisExecutionMode='resume';
-   music=await MusicAnalyzer.analyze(project.audioUrl,{...binding,sensitivity:settings.sensitivity,bpmOverride:settings.bpmOverride||undefined,analysisQuality:settings.analysisQuality,vocalSemanticEnrichment:settings.vocalSemanticEnrichment===true,recurrenceAnalysis:settings.recurrenceAnalysis===true,...(settings.instrumentDetail===true?{instrumentDetail:true}:{}),projectId:project.id,analysisUrl:project.analysisUrl||undefined},p=>{if(job===state.job)setProgress({...p,progress:.96*Math.max(0,Math.min(1,Number(p.progress)||0))});},signal);
+   // Fresh mix analysis has no prior source identity or onset lanes.
+   delete settings.sourceAccents;
+   analyzed=true;
+   music=await MusicAnalyzer.analyze(project.audioUrl,{...binding,sensitivity:settings.sensitivity,bpmOverride:settings.bpmOverride||undefined,analysisQuality:settings.analysisQuality,vocalSemanticEnrichment:!quickOnly&&settings.vocalSemanticEnrichment===true,recurrenceAnalysis:settings.recurrenceAnalysis===true,...(settings.instrumentDetail===true?{instrumentDetail:true}:{}),projectId:project.id,analysisUrl:project.analysisUrl||undefined},p=>{if(job===state.job)setProgress({...p,progress:.96*Math.max(0,Math.min(1,Number(p.progress)||0))});},signal);
+  }
+  if(job!==state.job)return;
+  if(quick&&globalThis.LightForgeNativeCues&&music.engine?.quality==='quick'&&!music.nativeCues){
+   const project=state.project,signal=state.abort.signal;
+   setProgress({progress:.955,stage:'generate',detail:'Checking stereo attacks against the soundtrack.'});
+   const nativeCues=await readNativeCues(project,music,signal);
+   if(job!==state.job||project!==state.project||signal.aborted)return;
+   if(nativeCues){
+    music={...music,nativeCues};
+    if(settings.nativeAccents===undefined)settings.nativeAccents=true;
+   }
   }
   if(job!==state.job)return;setProgress({progress:.96,stage:'generate',detail:'Composing phrases and preparing movements for musical arrivals.'});
-  music=alignedMusic(music);
+  music=alignedMusic(music,analyzed?settings:null);
+  if(analyzed&&quick&&music.engine?.quality==='quick'&&!music.scnet)
+    music={...music,arrangementProfile:'phrases-v2'};
   const result=await ShowCompiler.generate(music,settings,p=>{if(job===state.job)setProgress({...p,progress:.96+.04*Math.max(0,Math.min(1,Number(p.progress)||0))});},state.abort.signal);
   if(job!==state.job)return;
   if(previous.music){state.history.push(previous);trimHistory(state.history);state.future=[];}
   analysisFallback=null;state.music=music;state.needAnalysis=false;state.analysisExecutionMode='resume';state.settings=settings;adoptShow(result,music,settings);
+  if(globalThis.LightForgeNativeCues||$('phraseSpacing'))syncRouting(settings);
   const saved=await saveProject();if(job!==state.job)return;endBusy();await refreshAuditionAvailability({force:true});if(job!==state.job)return;if(saved)toast('Your show is ready. Press play and make it yours.');$('previewBadge').focus?.();
  }catch(e){diagnostics?.log(e.name==='AbortError'?'info':'error','analysis',e);if(job!==state.job)return;restoreAnalysisFallback();endBusy();await refreshAuditionAvailability({force:true});if(job!==state.job)return;if(e.name!=='AbortError')toast('Could not create this show. '+(e.message||'Please try again.'),true);}updateButtons();
 }
-function alignedMusic(music){const duration=Number(state.project?.duration);if(!Number.isFinite(duration)||duration<=0||duration===music.duration)return music;const sections=music.sections?.map(s=>({...s}));if(sections?.length)sections[sections.length-1].end=duration;return {...music,duration,sections};}
+function roundedQuickMix(music){
+ const frames=Math.round(music.duration*44100);
+ return music.engine?.quality==='quick'&&frames%2===1&&frames/44100===music.duration&&
+  music.semanticTimeline?.duration===Math.ceil(frames/2)/22050;
+}
+function alignedMusic(music,analysisSettings=null){
+ const duration=Number(state.project?.duration);
+ if(!Number.isFinite(duration)||duration<=0||duration===music.duration)return music;
+ const sections=music.sections?.map(s=>({...s}));
+ if(sections?.length)sections[sections.length-1].end=duration;
+ const aligned={...music,duration,sections};
+ // The last section must match the playback boundary for motif routing.
+ // Rebind only new analysis here. Opening a saved show keeps its original input.
+ if(analysisSettings?.recurrenceAnalysis===true&&music.recurrenceAnalysis?.enabled&&
+    music.semanticTimeline?.duration===music.duration&&roundedQuickMix(aligned))
+  return enrichCompletedMusicalEvidence(aligned,analysisSettings)||aligned;
+ return aligned;
+}
 function presentShow(){
  const show=state.show;if(!show)return;const music=state.music||{},rhythm=show.choreography?.rhythm;
  $('results').hidden=false;$('noShowOverlay').hidden=true;const bpm=Number(rhythm?.bpm??music.bpm);text($('bpmStat'),Number.isFinite(bpm)&&bpm>0?bpm.toFixed(1):'—');text($('beatStat'),bpm>0?Math.round(60000/bpm)+' ms':'—');text($('sectionStat'),show.sections?.length||music.sections?.length||0);text($('frameStat'),show.stepMs);text($('previewBadge'),music.engine?.neural?'NEURAL BEATS · LIVE':'LIVE PREVIEW');renderSections();renderValidation();renderFrame(audio.currentTime||0);drawWave();updateButtons();
@@ -827,6 +1008,19 @@ async function duplicateProject(p){
  }
 }
 $('musicalExpression').onchange=async()=>{const enabled=$('musicalExpression').checked;try{await commitChannelSettings(Object.fromEntries(musicalExpressionKeys.map(key=>[key,enabled])));}catch(error){syncControls();toast(error.message,true);}};
+if($('phraseSpacing'))$('phraseSpacing').onchange=()=>{
+ if(state.saveBlocked||state.busy||state.loadingProject){syncRouting(state.settings);return;}
+ snapshot();
+ const full=['precision','balanced'].includes(state.music?.engine?.quality);
+ if(full&&$('phraseSpacing').checked)state.settings.phraseSpacing=true;
+ else if(full||$('phraseSpacing').checked)delete state.settings.phraseSpacing;
+ else state.settings.phraseSpacing=false;
+ settingsChanged();
+};
+if($('nativeAccents'))$('nativeAccents').onchange=()=>{
+ if(state.saveBlocked||state.loadingProject||state.busy){syncRouting(state.settings);return;}
+ snapshot();state.settings.nativeAccents=$('nativeAccents').checked;settingsChanged();
+};
 $('mainBeamAccents').onchange=()=>{snapshot();state.settings.mainBeamAccents=$('mainBeamAccents').checked;settingsChanged();};
 // Preview while the picker is open. One committed color is one undo step.
 const readHeatColors=()=>heatInputs.map(id=>$(id).value);
@@ -852,10 +1046,12 @@ function exported(data){state.pendingExport=null;state.acceptProgress=false;endB
 function resetStudio(){
  if(state.loadingProject||state.saveBlocked||state.busy)return;
  // Lighting edits alone do not invalidate a completed analysis for this track.
+ const reset=forAnalysis(clone(defaults));
  const canReuse=!!state.music&&state.music.analysisVersion===8&&!state.needAnalysis&&
+  (!quickOnly||state.music.engine?.quality==='quick')&&
   ['analysisQuality','sensitivity','bpmOverride','vocalSemanticEnrichment','recurrenceAnalysis']
-   .every(key=>state.settings[key]===defaults[key]);
- snapshot();state.settings=clone(defaults);
+   .every(key=>state.settings[key]===reset[key]);
+ snapshot();state.settings=reset;
  settingsChanged(!!state.music&&!canReuse);
  toast(canReuse?'Settings reset. Reusing this song’s analysis.':'Recommended settings restored.');
 }
@@ -1001,7 +1197,7 @@ function enrichCompletedMusicalEvidence(music,settings){
   if(timelineApi.validate(timeline)?.valid!==true)return null;
   const salience=salienceApi.build(timeline);if(salienceApi.validate(salience,timeline)?.valid!==true)return null;
   next.semanticTimeline=timeline;next.musicSalience=salience;
-  if(settings.vocalSemanticEnrichment===true){
+  if(settings.vocalSemanticEnrichment===true&&music.engine?.quality!=='quick'){
    if(!vocalApi)return null;const input={duration:next.duration,vocals:next.vocals},sidecar=vocalApi.build(input);
    if(vocalApi.validate(sidecar,input)?.valid!==true)return null;
    next.vocalSemantics=sidecar;next.vocalSemanticLinks=vocalApi.linkTimeline(sidecar,timeline);
@@ -1010,7 +1206,21 @@ function enrichCompletedMusicalEvidence(music,settings){
    if(!recurrenceApi)throw Error('Recurrence module unavailable');
    const savedEvidence=music.recurrenceEvidence,savedSidecar=music.recurrenceSidecar;
    const current=recurrenceApi.validateEvidence(savedEvidence,timeline)?.valid===true&&recurrenceApi.validate(savedSidecar,timeline,savedEvidence)?.valid===true;
-   const evidence=current?savedEvidence:recurrenceApi.captureEvidence(next,timeline);
+   let input=next;
+   // A 22.05 kHz analysis rounds an odd 44.1 kHz playback frame count up.
+   // Reverse only that last-sample alignment and verify the original events,
+   // section metadata and energy before carrying its pitch classes forward.
+   if(!current&&roundedQuickMix(music)&&Array.isArray(savedEvidence?.chroma)&&
+      Array.isArray(music.sections)&&music.sections.at(-1)?.end===music.duration){
+    const duration=music.semanticTimeline.duration,sections=music.sections.slice();
+    sections[sections.length-1]={...sections[sections.length-1],end:duration};
+    const tones={chroma:savedEvidence.chroma,chromaStep:savedEvidence.chromaStep};
+    const original={...music,duration,sections,...tones},sourceTimeline=timelineApi.build(original);
+    if(recurrenceApi.validate(savedSidecar,sourceTimeline,savedEvidence)?.valid===true&&
+       recurrenceApi.evidenceFingerprint(recurrenceApi.captureEvidence(original,sourceTimeline))===savedSidecar.evidenceFingerprint)
+     input={...next,...tones};
+   }
+   const evidence=current?savedEvidence:recurrenceApi.captureEvidence(input,timeline);
    if(recurrenceApi.validateEvidence(evidence,timeline)?.valid!==true)throw Error('Recurrence evidence unavailable');
    const sidecar=current?savedSidecar:recurrenceApi.build(timeline,evidence);if(recurrenceApi.validate(sidecar,timeline,evidence)?.valid!==true)throw Error('Recurrence sidecar unavailable');
    next.recurrenceEvidence=evidence;next.recurrenceSidecar=sidecar;next.recurrenceAnalysis={schemaVersion:1,enabled:true,cacheDomain:'recurrence',engineVersion:recurrenceApi.version,sidecarSchemaVersion:sidecar.schemaVersion,clock:sidecar.clock,duration:sidecar.duration,timelineFingerprint:sidecar.timelineFingerprint,evidenceFingerprint:sidecar.evidenceFingerprint};
@@ -1021,8 +1231,9 @@ function enrichCompletedMusicalEvidence(music,settings){
 async function applyChannelSettings(patch){
  if(state.saveBlocked)throw new Error('Reopen this show before editing it.');
  if(state.busy||state.loadingProject)throw new Error('Wait for the current operation to finish.');
+ if(quickOnly){delete patch.analysisQuality;delete patch.instrumentDetail;}
  const next=mergeSettings(clone({...state.settings,...patch}));if(JSON.stringify(next)===JSON.stringify(state.settings))return true;let needsAnalysis=['analysisQuality','bpmOverride','sensitivity'].some(k=>next[k]!==state.settings[k]);
- if(next.instrumentDetail===true&&state.settings.instrumentDetail!==true&&
+ if(next.analysisQuality!=='quick'&&next.instrumentDetail===true&&state.settings.instrumentDetail!==true&&
     (state.music?.percussionAnalysis?.source!=='accompaniment-transients-v1'||state.music?.leadAnalysis?.source!=='accompaniment-melody-v1'))needsAnalysis=true;
  const expressionChanged=['vocalSemanticEnrichment','recurrenceAnalysis'].some(k=>next[k]===true&&state.settings[k]!==true);
  let enriched=null;if(expressionChanged&&!needsAnalysis&&!state.needAnalysis)enriched=enrichCompletedMusicalEvidence(state.music,next);
@@ -1108,7 +1319,7 @@ if($('backgroundContinue'))$('backgroundContinue').onclick=()=>bridge('continueI
 if($('backgroundNotifications'))$('backgroundNotifications').onclick=()=>bridge('openBackgroundSettings','notifications');
 if($('backgroundBattery'))$('backgroundBattery').onclick=()=>bridge('openBackgroundSettings','power');
 if($('backgroundPower'))$('backgroundPower').onclick=()=>bridge('openBackgroundSettings','power');
-if($('backgroundRetry'))$('backgroundRetry').onclick=async()=>{const job=state.backgroundJob;const project=state.projects.find(p=>p.id===job?.projectId);if(project&&await selectProject(project,false))await generate();};
+if(!quickOnly&&$('backgroundRetry'))$('backgroundRetry').onclick=async()=>{const job=state.backgroundJob;const project=state.projects.find(p=>p.id===job?.projectId);if(project&&await selectProject(project,false))await generate();};
 if($('backgroundDismiss'))$('backgroundDismiss').onclick=()=>{$('backgroundRecovery').hidden=true;};
 if(backgroundSupported())setInterval(pollBackgroundJob,2000);
 

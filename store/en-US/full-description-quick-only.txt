@@ -1,0 +1,32 @@
+Turn a song on your phone into a light show for your Model 3. Pick a style, watch the result in 3D and adjust the moments you want the audience to remember.
+
+LightForge is designed for the North American 2025 Tesla Model 3 Long Range RWD. It is an independent Android app with no affiliation to or endorsement from Tesla. Create shows offline without signing in or connecting your phone to the car.
+
+Start with the music
+
+Choose a local recording and try Festival, Cinematic or Pulse. Quick Mix estimates beats, percussion and changes in energy from the full song. Keep LightForge open while it works. Switch styles afterward without analyzing the song again.
+
+Compare arrangements
+
+• See how the same passage feels with tighter beat accents or a build and release.
+• Try a call and response between groups of lights.
+• Compare the timing and spacing of flashes, then choose the take you like best.
+
+Make it your own
+
+• Choose which lights and movements to use.
+• Adjust the colors in the cabin for quiet passages, beats and peaks.
+• Edit one section at a time and keep your favorite moments.
+• Loop a highlight and check the front, rear and cabin from different camera angles.
+
+Save and share
+
+Save projects on your phone. On supported devices you can export a short clip or the full 3D preview as a WebM video.
+
+For the car, export a ZIP containing the light sequence, soundtrack and editable project backup. Extract the LightShow folder to a compatible USB drive and follow the vehicle’s Light Show instructions. Keep separate backups before changing phones or uninstalling.
+
+Before you start
+
+Use recordings you have permission to use. Protected streaming downloads cannot be imported. File support and processing time depend on your device. Allow space for the soundtrack, temporary files and exports.
+
+Previews and shows contain flashing lights. The preview estimates brightness and motion. Vehicle hardware and software affect the actual performance. Run shows only while parked outdoors and keep people clear of moving parts.

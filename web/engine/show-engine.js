@@ -21,6 +21,7 @@
   const LIGHTS = root.LightPlanner || (typeof require === 'function' ? require('./light-planner.js') : null);
   const MOVEMENT = root.MovementPlanner || (typeof require === 'function' ? require('./movement-planner.js') : null);
   const SECTION_TAKES = root.SectionTakes || (typeof require === 'function' ? require('./section-takes.js') : null);
+  const ARRANGEMENT = root.PhraseArrangement || (typeof require === 'function' ? require('./phrase-arrangement.js') : null);
   const CHANNELS = 200;
   const FRAME_INTERVALS = Object.freeze([15,20]);
   const COMMAND = Object.freeze({Idle: 0, Open: 63, Dance: 127, Close: 191, Stop: 255});
@@ -307,6 +308,7 @@
       beatDivision:['auto','quarter','eighth'].includes(input.beatDivision)?input.beatDivision:'auto',offsetMs:number('offsetMs',0,-2000,2000),semanticChoreography:input.semanticChoreography===true,motifEvolution:input.motifEvolution===true,vocalChoreography:input.vocalChoreography===true,
       ...(input.mainBeamAccents===true?{mainBeamAccents:true}:{}),
       ...(input.instrumentDetail===true?{instrumentDetail:true}:{}),
+      ...(input.sourceAccents===true&&input.nativeAccents===true?{sourceAccents:true,nativeAccents:true}:{}),
       ...(input.applyLampTiming===true?{applyLampTiming:true}:{}),
       enabled:Object.assign({windows:true,mirrors:true,trunk:true,charge:true,interior:true},input.enabled||{}),optionalFog:false,
       outerBeamRamping:input.outerBeamRamping===true,outputEnabled:normalizeOutputEnabled(input.outputEnabled),manualCues:normalizeManualCues(input.manualCues,input.outerBeamRamping===true),
@@ -530,6 +532,24 @@
     try{
     if(!LIGHTS||!MOVEMENT)throw new Error('The musical composition tools are unavailable. Restart the app.');
     const warnings=[],s=normalizeSettings(settings),m=correctRhythm(CUES.overlay(correctVocalRegions(CUES.apply(normalizeMusic(music,warnings),s),s),s),s);
+    // Saved Studio and Balanced arrangements opt in explicitly. Keep this
+    // decision out of the cached analysis, including during take selection.
+    const fullSpacing=!music.scnet&&['precision','balanced'].includes(music.engine?.quality)&&
+      settings?.phraseSpacing===true&&s.enabled.exterior!==false&&!m.silent&&s.stepMs===20&&
+      m.duration>=8&&m.duration<=600&&m.energy?.length>0&&!s.offsetMs&&!s.vocalOffsetMs&&!s.bassOffsetMs&&
+      !s.vehicleTimingCalibration?.enabled&&!s.manualCues.length&&!s.musicCues.length&&!s.vocalRegions.length;
+    if(fullSpacing)m.sungReturns=true;
+    // Auxiliary lamp evidence never changes beats, semantic analysis, the
+    // movement clock or saved user cues. Playback remains the original WAV.
+    if(settings?.nativeAccents===true&&music.engine?.quality==='quick'){
+      const nativeHits=LIGHTS.nativeEvents?.(music.nativeCues,m.duration);
+      if(nativeHits?.length){
+        m.nativeHits=nativeHits;
+        m.nativeProvider=music.nativeCues.provider;
+        m.nativeMelody=LIGHTS.nativeMelody?.(music.nativeCues);
+        if(music.scnet?.provider===m.nativeProvider&&['paired-v1','paired-v2','paired-v3','paired-v4'].includes(music.scnet.motifRouting))m.motifRouting=music.scnet.motifRouting;
+      }
+    }
     if(m.silent&&s.manualCues.length){const i=warnings.findIndex(w=>w.includes('This audio is silent.'));if(i>=0)warnings[i]='This audio is silent. Automatic choreography is disabled; your manual cues still play.';}
     const step=s.stepMs/1000,n=Math.ceil(m.duration/step-1e-9),duration=n*step;
     const baseScenes=m.sections.map(section=>{
@@ -655,6 +675,13 @@
     show.choreography.vocalDetail={phrases:m.vocals.phrases,notes:m.vocals.notes,accents:m.vocals.accents,sourceSeparated:m.vocals.sourceSeparated,source:m.vocals.source,presence:m.vocals.presence,manualRegions:m.vocals.manualRegions||[],lyricsAligned:false};
     show.stats={lightCues:lighting.events.length,manualCueCount:s.manualCues.length,beatCount:m.beats.length,onsetCount:m.onsets.length,bpm:m.bpm,beatConfidence:m.beatConfidence,beatLengthMs:60000/m.bpm,recommendedBeatDivision:m.bpm<=150?'eighth':'quarter',silent:m.silent,
       vocalPhraseCount:lighting.diagnostics.roles.vocals.eligibleEvents,bassNoteCount:lighting.diagnostics.roles.bass.eligibleEvents,vocalCues:lighting.diagnostics.roles.vocals.acceptedEvents,bassNoteCues:lighting.diagnostics.roles.bass.acceptedEvents,phraseCount:m.phrases.length,musicalImpactCount:m.impacts.length,movementTargets:movement.targets.length,lightQuantizationMaxMs:lighting.diagnostics.quantizationMaxMs};
+    // The version travels with freshly analyzed music. Re-creating an old
+    // project must not silently opt in or apply this pass twice in the lab.
+    if(fullSpacing||!music.scnet&&music.engine?.quality==='quick'&&['phrases-v1','phrases-v2'].includes(music.arrangementProfile)&&
+       settings?.phraseSpacing!==false&&!m.silent&&s.enabled.exterior!==false){
+      if(!ARRANGEMENT)throw Error('The phrase arranger is unavailable. Reopen LightForge.');
+      ARRANGEMENT.arrange(show,{...m,arrangementProfile:fullSpacing?'phrases-v2':music.arrangementProfile},LIGHTS.context(m));
+    }
     show.synchronization=measured(timing,'performance.validation','synchronization-review',()=>SYNC.review(show,syncLightTargets,syncMovementTargets));
     if(QUALITY&&typeof QUALITY.evaluate==='function')show.choreography.quality=measured(timing,'performance.validation','choreography-quality',()=>QUALITY.evaluate(show,targetSalience&&targetSalience.qualityTargets.length?{tierTargets:targetSalience.qualityTargets}:undefined));
     measured(timing,'performance.validation','calibrated-feasibility',()=>assertCalibratedFeasibility(s.vehicleTimingCalibration,show.choreography.quality));

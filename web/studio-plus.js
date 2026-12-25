@@ -2,6 +2,7 @@
 (() => {
  'use strict';
  const app=window.LightForgeApp;
+ const quickOnly=globalThis.LightForgeQuickOnly===true;
  if(!app)return;
  const {state}=app,$=id=>document.getElementById(id);
  const locked=()=>state.busy||state.composing||state.loadingProject||state.saveBlocked||state.auditionLoading;
@@ -31,6 +32,18 @@
    const beamScore=take.metrics?.mainBeams;
    const beams=Number.isFinite(beamScore)?' · '+Math.round(beamScore)+'% of planned headlight hits':'';
    row.textContent=take.name+' · '+text+beams;
+   if(take.eligible&&take.metrics){
+    const {alignment,spacing,phrasing}=take.metrics;
+    const details=[];
+    if(Number.isFinite(alignment))details.push(Math.round(alignment)+'% of strong attacks within one frame');
+    if(Number.isFinite(spacing))details.push('Flash spacing '+Math.round(spacing)+'/100');
+    if(Number.isFinite(phrasing))details.push('Returning motifs '+Math.round(phrasing)+'/100');
+    if(details.length){
+     const note=document.createElement('small');
+     note.textContent=details.join(' · ');
+     row.append(document.createElement('br'),note);
+    }
+   }
    if(report.winner===i)row.className='lf-winner';
    $('bestScores').append(row);
   }
@@ -80,6 +93,14 @@
   $('sectionTakes').hidden=!section;
   $('clearTake').hidden=!edit?.take;
   $('clearTake').disabled=fixed||!ready();
+  if(quickOnly){
+   for(const option of $('takeIntent').options){
+    if(option.value!=='vocals'&&option.value!=='bass')continue;
+    const available=section&&state.show.lightEvents?.some(e=>e.sectionIndex===section.index&&e.role===option.value&&!e.manual);
+    option.hidden=option.disabled=!available;
+    if(!available&&option.selected)$('takeIntent').value='variation';
+   }
+  }
   $('takeIntent').disabled=fixed||!ready();
   takeButtons.forEach((id,i)=>{
    const on=!!section&&edit?.take?.start===section.start&&edit.take.end===section.end&&edit.take.intent===$('takeIntent').value&&edit.take.variation===i;
@@ -321,8 +342,12 @@
   finally{refresh();}
  };
  function instrumentStatus(){
-  const enabled=state.settings.instrumentDetail===true;
-  $('instrumentDetail').disabled=locked();$('instrumentDetail').checked=enabled;
+  const quick=quickOnly||state.settings.analysisQuality==='quick',enabled=!quick&&state.settings.instrumentDetail===true;
+  $('instrumentDetail').disabled=quick||locked();$('instrumentDetail').checked=enabled;
+  if(quick){
+   $('instrumentNote').textContent=quickOnly?'Quick Mix measures attacks in the full song.':'Quick Mix measures attacks in the full song. Choose Balanced or Studio for backing-track detail.';
+   return;
+  }
   const result=state.show?.choreography?.lighting?.instruments;
   let message=enabled?'Estimates use the separated accompaniment.':'Enable this to add instrument accents.';
   if(enabled&&state.needAnalysis)message='Tap Analyze & recreate to read these instruments.';

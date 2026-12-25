@@ -57,6 +57,7 @@ AUTOMATED_VERIFICATION_ONLY_RELEASES = frozenset({
     ("2.4.4", 20404),
     ("2.4.5", 20405),
     ("2.4.6", 20406),
+    ("2.4.7", 20407),
 })
 
 # A waiver is deliberately much narrower than "does not look like a model

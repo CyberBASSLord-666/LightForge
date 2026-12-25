@@ -15,9 +15,9 @@ import sys
 import zipfile
 
 REPO = 'CyberBASSLord-666/LightForge'
-VERSION = {'name': '2.4.6', 'code': 20406}
-APK = 'LightForge-2.4.6.apk'
-REQUEST = 'releases/v2.4.6/prepare.json'
+VERSION = {'name': '2.4.7', 'code': 20407}
+APK = 'LightForge-2.4.7.apk'
+REQUEST = 'releases/v2.4.7/prepare.json'
 LIMIT = 2 * 1024**3
 MIB = 1024**2
 
@@ -107,7 +107,7 @@ def review(head, prep_id):
     require(catalog['schema'] == 1 and catalog['source_commit'] == sha and catalog['run_id'] == run_id
             and type(catalog['base_bytes']) is int and 0 < catalog['base_bytes'] < LIMIT
             and re.fullmatch('[0-9a-f]{64}', catalog['base_sha256']), 'Bad candidate index')
-    record = artifact(run, 'lightforge-2.4.6-ci-candidate', LIMIT + 16 * MIB)
+    record = artifact(run, 'lightforge-2.4.7-ci-candidate', LIMIT + 16 * MIB)
     return dict(source_commit=sha, tree_sha=tree, run_id=run_id, run_attempt=run['run_attempt'],
                 apk_bytes=catalog['base_bytes'], apk_sha256=catalog['base_sha256'],
                 artifact_id=record['id'], artifact_digest=record['digest'], prep_attempt=prep['run_attempt']), record
@@ -155,7 +155,7 @@ def main(mode):
     binding = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     if mode == 'review':
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-            print('### LightForge 2.4.6 (20406) signing request\n', file=summary)
+            print('### LightForge 2.4.7 (20407) signing request\n', file=summary)
             for name, value in identity.items():
                 print(f'* {name} `{value}`', file=summary)
         print(json.dumps(identity, sort_keys=True))

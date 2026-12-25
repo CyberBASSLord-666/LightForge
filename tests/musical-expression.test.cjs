@@ -65,6 +65,60 @@ test('toggling a chroma-backed saved arrangement off and on preserves its exact 
   assert.equal(JSON.stringify(h.app.state.music.recurrenceEvidence),evidence);assert.deepEqual(Array.from(h.app.state.show.frames),Array.from(frames));assert.equal(h.calls.length,0);
  }finally{h.w.close();}
 });
+function quickMixFixture(){
+ const music=fixture();
+ music.engine={quality:'quick'};
+ delete music.vocals;delete music.bassNotes;delete music.bassAnalysis;
+ music.sections=music.sections.map((s,i)=>({...s,energy:i===1?.34:.58,recurrenceGroup:undefined,similarity:0,repetitionIndex:0}));
+ const chroma=Array.from({length:120*12},(_,i)=>i%12===(i>=40*12&&i<80*12?5:0)?1:.015);
+ music.semanticTimeline=Timeline.build(music);music.musicSalience=Salience.build(music.semanticTimeline);
+ music.recurrenceEvidence=Recurrence.captureEvidence({...music,chroma,chromaStep:.2},music.semanticTimeline);
+ const sidecar=music.recurrenceSidecar=Recurrence.build(music.semanticTimeline,music.recurrenceEvidence);
+ music.recurrenceAnalysis={schemaVersion:1,enabled:true,cacheDomain:'recurrence',engineVersion:Recurrence.version,sidecarSchemaVersion:1,clock:sidecar.clock,duration:sidecar.duration,timelineFingerprint:sidecar.timelineFingerprint,evidenceFingerprint:sidecar.evidenceFingerprint};
+ assert.equal(sidecar.summary.evidence.chromaEnergyMotifCount,1);
+ return music;
+}
+test('Quick Mix binds the last returning section to an odd playback sample count without losing chroma',async()=>{
+ const music=quickMixFixture(),duration=(24*44100-1)/44100;
+ const chroma=music.recurrenceEvidence.chroma;
+ const h=harness(undefined,()=>structuredClone(music));
+ try{
+  await h.app.selectProject({id:'odd',duration,audioUrl:'odd.wav'},true);
+  const {state}=h.app;
+  state.settings.analysisQuality='quick';
+  await h.app.generate();
+  assert.equal(state.show.choreography.motifEvolution.appliedSectionCount,2);
+  assert.equal(state.music.semanticTimeline.duration,duration);
+  assert.equal(state.music.recurrenceEvidence.duration,duration);
+  assert.equal(Recurrence.validate(state.music.recurrenceSidecar,state.music.semanticTimeline,state.music.recurrenceEvidence).valid,true);
+  const frames=state.show.frames.slice();
+  const toggle=h.d.getElementById('musicalExpression');
+  toggle.checked=false;await toggle.onchange();toggle.checked=true;await toggle.onchange();
+  assert.equal(state.music.recurrenceEvidence.chroma?.length,chroma.length);
+  assert.deepEqual(state.music.recurrenceEvidence.chroma,chroma);
+  assert.deepEqual(state.show.frames,frames);
+  assert.equal(h.calls.length,1);
+ }finally{h.w.close();}
+});
+test('saved Quick Mix only rebinds verified single-sample evidence when expression is re-enabled',async()=>{
+ for(const change of ['none','chroma','energy','onset','clock']){
+  const music=quickMixFixture(),duration=(24*44100-(change==='clock'?3:1))/44100;
+  music.duration=duration;music.sections.at(-1).end=duration;
+  if(change==='chroma')music.recurrenceEvidence.chroma[0]=.6;
+  if(change==='energy')music.energy[0]=.6;
+  if(change==='onset')music.onsets[0].time+=.02;
+  const h=harness({settings:{analysisQuality:'quick',dance:'off'},music});
+  try{
+   await h.app.selectProject({id:'saved',duration,audioUrl:'odd.wav',projectUrl:'project.json'});
+   const {state}=h.app;
+   assert.equal(state.music.recurrenceEvidence.duration,24,'opening a saved input must not migrate it');
+   const toggle=h.d.getElementById('musicalExpression');toggle.checked=true;await toggle.onchange();
+   assert.equal(state.music.recurrenceEvidence.duration,duration);
+   assert.deepEqual(state.music.recurrenceEvidence.chroma,change==='none'?music.recurrenceEvidence.chroma:null,change);
+   assert.equal(h.calls.length,0);
+  }finally{h.w.close();}
+ }
+});
 test('optional recurrence limits leave completed vocal evidence usable without a neural rerun',async()=>{
  const h=harness({settings:{dance:'off'},music:fixture()});
  try{

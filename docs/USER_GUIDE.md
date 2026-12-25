@@ -1,12 +1,12 @@
 # LightForge user guide
 
-## Install LightForge 2.4.6
+## Install LightForge 2.4.7
 
-Download **LightForge-2.4.6.apk** from
+Download **LightForge-2.4.7.apk** from
 [GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases).
 LightForge requires Android 8 or newer and a current Android System WebView.
 
-**Already on official 2.4.4 or 2.4.5?** Keep it installed. Open the
+**Already on official 2.4.4 through 2.4.6?** Keep it installed. Open the
 downloaded APK and choose **Update** to keep your projects and settings.
 If Android reports a conflicting package, stop and check the installed
 version and the source of your download before removing anything.
@@ -23,7 +23,7 @@ a fresh installation. **Uninstalling deletes local projects and settings.**
 2. Open a show, tap **Export** and save the ZIP in Downloads or another
    location outside LightForge. Check that the file is there. Repeat for
    each show you want to keep.
-3. Uninstall the old app, then open the downloaded APK to install 2.4.6.
+3. Uninstall the old app, then open the downloaded APK to install 2.4.7.
 4. Tap **My shows → Restore backup** and select a saved ZIP. Repeat for
    each backup. Review your preferences after the fresh install.
 
@@ -32,7 +32,7 @@ Keep backups before clearing Android app storage or changing phones.
 ## Create a show
 
 1. Tap **Choose a song** and select an unprotected local audio file. You can also use **Try the demo**.
-2. Pick a style and tap **Create my light show**. Keep **Studio** for full detail or choose **Balanced** under **On this phone** to use less memory. Both run offline for free. **Customize** opens the full editor.
+2. Pick a style. Under **On this phone**, keep **Studio** for full detail, choose **Balanced** to use less memory or try **Quick Mix** for a show driven by the full song’s beat and energy. Tap **Create my light show**. Keep LightForge open for Quick Mix.
 3. Tap **Play show** to watch the result in 3D. Drag the car to change your view. **Edit show** lets you change the style or fine-tune individual moments.
 4. When you like the result, tap **Export** to save your USB-ready ZIP.
 
@@ -48,11 +48,48 @@ separate analysis representation. Already compatible PCM samples are preserved.
 Analysis and cached listening layers never replace the original-quality export
 soundtrack.
 
-Studio uses full Deux separation and the full rhythm transformer. Balanced uses
-MDX separation and the compact rhythm transformer. Both use GAME sung-note
-analysis. These modes have different resource costs; they are explicit user
-choices, not interchangeable quality settings. Analysis can take much longer
-than the song and requires substantial memory and temporary storage.
+### Musical spacing
+
+Try **Edit show → Compose → What leads the show? → Musical spacing**. Loop
+a passage that crosses from verse to chorus. Listen for the lights to
+thin out before an impact. Switch the control off to compare without
+running the analysis again. The preview and export use the same commands.
+
+**Quick Mix** uses spacing by default on fresh analyses. Older Quick Mix
+shows keep their original timing until you analyze again. In **Studio**
+and **Balanced**, turn it on to use the existing vocal analysis. When
+a line repeats with a similar rhythm and pitch contour, the signature
+lamps can repeat their left and right pattern at the new times. Speech,
+a held vowel and a single repeated pitch do not establish a melody.
+
+The switch needs a 20 ms show lasting 8 seconds through 10 minutes,
+no global offset, no active vehicle calibration and no manual cues or
+vocal corrections. Studio and Balanced also need the original vocal and
+bass clocks. Section locks and user-directed takes retain priority.
+You can keep your manual work and leave the control off.
+
+### Choose an analysis mode
+
+All three modes run offline. **Customize** opens the full editor. To change
+the mode on an existing show, open **Edit show → Compose → Your creative
+controls**, choose a mode under **On this phone** and tap **Analyze & recreate**.
+
+| Mode | What it follows | While it runs |
+| --- | --- | --- |
+| **Studio** (default) | Full Beat This! rhythm model, Deux separation, sung notes and bass lines | Background processing available |
+| **Balanced** | Compact Beat This! model, MDX separation, sung notes and bass lines | Background processing available |
+| **Quick Mix** | Compact Beat This! model, energy changes and sharp attacks in the full song | Keep the app open and the screen on |
+
+Choose **Quick Mix** if you want to skip the separation step. Its percussion
+estimates come from the full mix, so overlapping sounds can confuse them.
+You hear **Full song** only. Quick Mix skips automatic vocal, bass and lead
+notes. You can still add manual cues, preview in 3D and export the show with
+the full soundtrack. To hear **Voice** or **Backing** separately, switch to
+Studio or Balanced and recreate the show.
+
+Studio and Balanced use GAME for sung-note analysis. Separation and pitch
+estimation can take much longer than the song and require substantial
+memory and temporary storage.
 
 Studio automatically uses more CPU power on capable Android phones. Leave
 Battery Saver off if speed is your priority. A warm phone, limited memory,
@@ -113,6 +150,10 @@ physical response of each lamp.
 
 After the first show is ready, tap **Find best take**. LightForge uses the saved song analysis to compare the current arrangement with up to three alternatives. It checks the finished frames for timing, contrast, pacing and musical coverage. A take that loses protected cues or changes a manual track cannot win. **How the takes compared** explains the choice. Scores are a listening aid. You decide which sounds and looks right.
 
+**Tight beat accents** adds short responses at existing rhythmic cues. **Build and release** reduces detail before a rise and gives strong moments more room. When energy stays even, look for **Peak accents** instead. **Call and response** alternates pairs of lights. With enough vocal or bass evidence, this option follows those parts and its name changes to match.
+
+The scorecard estimates timing from the original song analysis and the final exterior commands. The attack percentage counts strong musical events with a new light start within one frame. Multiple lamps at the same time count once. Flash spacing gives more credit to on and off intervals up to 100 ms on on/off lights. The returning motifs score measures how closely a repeated section follows the first one, allowing left and right to swap. A measure without enough evidence stays hidden. These numbers cannot measure the response of your car.
+
 With **Main beams on strong hits** enabled, the comparison also protects the
 headlight hits already present on each side. Use **A** and **B** to compare at
 the same playback position. Undo restores the previous arrangement. If the
@@ -171,7 +212,7 @@ by device.
 
 ## Follow drums and melody
 
-**Follow drums and melody** is enabled for new songs. On a saved project, enable it under **What leads the show?** and follow the prompt if the song needs another analysis. The app reads the separated backing track for kicks, snares, hi-hats, crashes, fills and a dominant melodic line. The counts show how many estimates became accents after reserving space for existing cues.
+**Follow drums and melody** is enabled for new songs in Studio and Balanced. On a saved project, enable it under **What leads the show?** and follow the prompt if the song needs another analysis. The app reads the separated backing track for kicks, snares, hi-hats, crashes, fills and a dominant melodic line. The counts show how many estimates became accents after reserving space for existing cues.
 
 Overlapping instruments and distortion can confuse the detector. The feature estimates timing and pitch from the backing track. It cannot identify every instrument or provide isolated drum and lead recordings. Turn it off to restore the arrangement without these extra accents.
 
@@ -190,24 +231,25 @@ LightForge measures repeated lamp on and off delays and, on ramp-capable channel
 
 ## Musical expression
 
-**Follow musical expression** is recommended for new shows. It gives detected
-vocal accents and held notes their own emphasis and lets repeated musical
-sections develop related visual patterns. Existing saved shows keep their
-original setting. Turn it on to update an older arrangement; when enough music
-detail is already saved, the update needs no new separation or transcription.
+**Follow musical expression** lets repeated musical sections develop related
+visual patterns in all three modes. In Studio and Balanced it also emphasizes
+detected vocal accents and held notes. Existing saved shows keep their
+original setting. When enough music detail is already saved, turning it on
+needs no new separation or transcription.
 Older analyses may need **Create** once more. You can turn it off or use **Undo**
 to return to the previous arrangement.
 
 ## Background analysis and recovery
 
-Use **Continue in background** to switch apps or turn off the display. Allow
-notifications; the foreground-service notification reports progress and offers
-Cancel. Reopening the app reconnects to the job or opens the saved result. The
+In Studio and Balanced, use **Continue in background** to switch apps or turn
+off the display. Quick Mix runs only while LightForge is open. If you allow
+notifications, the progress notification includes **Cancel**.
+Reopening the app reconnects to the job or opens the saved result. The
 elapsed clock tracks the job so far. A separate time range estimates the
 remaining work in separation or vocal analysis once enough passages finish.
 
-For screen-off work, use **Allow screen-off processing** or
-**Guide → Allow background battery use** when offered. Android and manufacturer
+If screen-off work is interrupted, open **App settings** and review Battery.
+LightForge does not request a battery exemption. Android and manufacturer
 battery restrictions remain system-controlled. Force stop, reboot, process loss
 and platform time limits can interrupt a job; no unlimited execution is promised.
 
@@ -224,9 +266,9 @@ interrupted process can require separation to run again.
 ## Review and correct synchronization
 
 Use the Compose, Music, Outputs and Review workspaces to inspect an arrangement.
-Listen to Full song, Voice or Instruments and loop the relevant passage. Singing,
-speech, pitch, bass and phrase estimates may be wrong; they are not transcribed
-lyrics, word alignment or ground truth.
+Loop a passage in **Full song**. Studio and Balanced also let you listen to
+**Voice** or **Backing**. Singing, speech, pitch, bass and phrase estimates
+can be wrong. LightForge does not transcribe lyrics or align individual words.
 
 In **Edit musical cues**, choose Voice or Bass and set explicit start/end times.
 Accent produces a short gesture, Hold a sustained gesture, and Ignore this part
@@ -318,7 +360,7 @@ A generic FSEQ/audio ZIP without the project JSON cannot restore all editing dat
 
 Opening a saved arrangement does not silently recompose it with newer software.
 Recreate/re-analyze deliberately to adopt changed analysis or composition. Cached
-Voice/Instruments listening layers are replaceable; clearing cache or restoring a
+Voice and Backing listening layers are replaceable. Clearing cache or restoring a
 backup may require regenerating them. They are not the export soundtrack or the
 only copy of the saved show.
 

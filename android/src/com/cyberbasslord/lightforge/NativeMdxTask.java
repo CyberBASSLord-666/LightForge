@@ -286,6 +286,22 @@ final class NativeMdxTask implements AutoCloseable {
         closeSession();checkCancelled();
         JSONObject entry=manifest;String filename=entry.getString("file");File model=new File(modelDirectory,filename);long bytes=entry.getLong("bytes");String sha=entry.getString("sha256");
         if(!model.isFile()||model.length()!=bytes||!sha.equals(digest(model))){File partial=File.createTempFile(".mdx-model-",".partial",modelDirectory);MessageDigest hash;try{hash=MessageDigest.getInstance("SHA-256");}catch(Exception error){partial.delete();throw error;}try(InputStream in=context.getAssets().open(ASSET_ROOT+filename);FileOutputStream out=new FileOutputStream(partial)){byte[] block=new byte[262144];int n;long total=0;while((n=in.read(block))!=-1){if(closed||cancelled)throw new InterruptedIOException("Native balanced analysis was cancelled.");total+=n;if(total>bytes)throw new IOException("The balanced MDX model is too large.");out.write(block,0,n);hash.update(block,0,n);}out.getFD().sync();if(total!=bytes||!sha.equals(hex(hash.digest())))throw new IOException("The balanced MDX model checksum does not match.");Files.move(partial.toPath(),model.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}finally{partial.delete();}}
+        // Reduce the largest convolution workspaces without resampling,
+        // changing the analysis window or separating the song in smaller chunks.
+        // Do not reuse this recipe for a different graph, even with the same shape.
+        if (MdxTiles.SHA256.equals(sha)) {
+            File tiled = new File(modelDirectory, "mdx-four-v1.onnx");
+            if (!tiled.isFile() || !MdxTiles.FOUR_TILE_SHA256.equals(digest(tiled))) {
+                checkCancelled();
+                MdxTiles.write(model, tiled, 4);
+                if (!MdxTiles.FOUR_TILE_SHA256.equals(digest(tiled))) {
+                    tiled.delete();
+                    throw new IOException("The balanced MDX execution graph did not verify.");
+                }
+            }
+            checkCancelled();
+            model = tiled;
+        }
         OrtEnvironment environment=OrtEnvironment.getEnvironment();
         try(OrtSession.SessionOptions options=new OrtSession.SessionOptions()){
             options.setIntraOpNumThreads(threads);

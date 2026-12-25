@@ -1,0 +1,112 @@
+{
+  "schema": "lightforge.harmonic-replay.v1",
+  "sourceCommit": "958040a847859b48f52ec6834426b54fbec3099c",
+  "scope": "Offline development replay. Counts describe generated commands and internal matches. No human annotations, recognition accuracy or listening preference measured.",
+  "method": [
+    "Track IDs follow melody-gestures.json. Six standalone tracks, the first car of The Arrival and the Glass Castle demo. No reference lighting was supplied to the planner.",
+    "Reuse original Quick Mix analysis with validated 5 Hz chroma and merged SCNet treble-v2, melody-v1 and stereo events from the same 44.1 kHz PCM. Enable both source controls and motif evolution.",
+    "Generate the initial 20 ms paired-v2 arrangement once per track. Independently apply both backing profiles to identical copies before take selection. Check all rising edges, protected gestures, full dark frames and equal per-second exterior lamp time between versions."
+  ],
+  "profiles": {
+    "returns-v1": "Save the strongest match first, then require an adjacent window at a consistent offset.",
+    "returns-v2": "Retain eligible offsets through adjacent-window confirmation. Require tonal variation at 600 or 400 ms. Keep the original tonal and rhythmic thresholds.",
+    "savedProjects": "All eight paired-v1 and returns-v1 best-take outputs matched the prior saved FSEQ bytes exactly."
+  },
+  "counts": "Matched, recovered and rejected count one-second positions supported by overlapping 3.2 s comparisons. Exchanges count transfers of hold time between eligible cues in one second. A supported position can have zero or several exchanges.",
+  "freshJobControl": {
+    "method": "Chromium 151, staged Android QA assets, full 64 s Glass Castle demo WAV through real nonpersistent Quick Mix. Replace only analysis/worker.js for the control. No source identity, no cache reuse. Both runs enabled recurrence and detected 1668 onsets.",
+    "priorWorkerCommit": "bd739b16bc821e1b48961abf636794acb927ee21",
+    "priorWorker": {
+      "chromaFrames": 0,
+      "matchedV2": 0
+    },
+    "currentWorker": {
+      "chromaFrames": 320,
+      "matchedV1": 25,
+      "matchedV2": 27
+    }
+  },
+  "tracks": {
+    "elevator": {
+      "durationMs": 44950,
+      "matchedV1": 35,
+      "matchedV2": 35,
+      "recovered": 0,
+      "rejected": 0,
+      "exchangesV1": 9,
+      "exchangesV2": 9
+    },
+    "auldLangSyne": {
+      "durationMs": 115244,
+      "matchedV1": 38,
+      "matchedV2": 55,
+      "recovered": 22,
+      "rejected": 5,
+      "exchangesV1": 48,
+      "exchangesV2": 76
+    },
+    "sayaAnakMalaysia": {
+      "durationMs": 204266,
+      "matchedV1": 117,
+      "matchedV2": 142,
+      "recovered": 25,
+      "rejected": 0,
+      "exchangesV1": 54,
+      "exchangesV2": 59
+    },
+    "majorTom": {
+      "durationMs": 290691,
+      "matchedV1": 192,
+      "matchedV2": 247,
+      "recovered": 55,
+      "rejected": 0,
+      "exchangesV1": 28,
+      "exchangesV2": 41
+    },
+    "yeah": {
+      "durationMs": 63915,
+      "matchedV1": 8,
+      "matchedV2": 8,
+      "recovered": 0,
+      "rejected": 0,
+      "exchangesV1": 0,
+      "exchangesV2": 0
+    },
+    "candlelight": {
+      "durationMs": 122585,
+      "matchedV1": 20,
+      "matchedV2": 20,
+      "recovered": 0,
+      "rejected": 0,
+      "exchangesV1": 10,
+      "exchangesV2": 10
+    },
+    "fleetCar": {
+      "durationMs": 110264,
+      "matchedV1": 33,
+      "matchedV2": 21,
+      "recovered": 8,
+      "rejected": 20,
+      "exchangesV1": 12,
+      "exchangesV2": 4
+    },
+    "demo": {
+      "durationMs": 64000,
+      "matchedV1": 25,
+      "matchedV2": 27,
+      "recovered": 2,
+      "rejected": 0,
+      "exchangesV1": 6,
+      "exchangesV2": 6
+    }
+  },
+  "total": {
+    "durationMs": 1015915,
+    "matchedV1": 468,
+    "matchedV2": 555,
+    "recovered": 112,
+    "rejected": 25,
+    "exchangesV1": 167,
+    "exchangesV2": 205
+  }
+}

@@ -8,7 +8,11 @@ ROOT=Path(__file__).resolve().parents[1]
 VERSION=json.loads((ROOT/'version.json').read_text())['name']
 OUT=ROOT/('qa/release-'+VERSION)
 OUT.mkdir(parents=True,exist_ok=True)
-TESTS=['take-selection.test.cjs','passage-estimate.test.cjs','section-takes.test.cjs','preview-cinematic.test.cjs',
+TESTS=['device-analysis-advice.test.cjs','privacy.test.cjs','quick-only.test.cjs','quick-window.test.cjs','native-cues.test.cjs','take-selection.test.cjs',
+       'scnet-arc.test.cjs','../qa/show-comparison/arrangement-metrics.test.cjs',
+       'scnet-harmonics.test.cjs','scnet-dynamics.test.cjs','scnet-phrase-benchmark.test.cjs',
+       'director-takes.test.cjs','take-scorecard.test.cjs','priority-contrast.test.cjs',
+       'passage-estimate.test.cjs','section-takes.test.cjs','preview-cinematic.test.cjs',
        'movie-export.test.cjs','movie-ui.test.cjs','main-beams.test.cjs','beat-heat.test.cjs',
        'percussion-detail.test.cjs','vehicle-calibration.test.cjs','lamp-timing.test.cjs',
        'arrangement-hierarchy-refinement.test.cjs','semantic-density-refinement.test.cjs','interior-timing-refinement.test.cjs','calibrated-closure-preview.test.cjs','web-interaction-reliability.test.cjs','browser-transfer-lifecycle.test.cjs','analysis-timing-wiring.test.cjs','compiler-timing.test.cjs','analysis-dsp-timing.test.cjs','wav-reader-timing.test.cjs','wav-reader-integrity.test.cjs','wav-reader-pcm-fastpath.test.cjs','frontend-routing.test.cjs','runtime-timing-probes.test.cjs','engine.test.cjs','engine-manual.test.cjs','preview-engine.test.cjs','preview-camera.test.cjs','preview-lifecycle.test.cjs','preview-startup.test.cjs','light-planner.test.cjs','recorded-music-fixture-contract.test.cjs','collision-resolver.test.cjs','semantic-collision-allocation.test.cjs','semantic-allocation-integration.test.cjs','analysis-performance-projection.test.cjs','analysis-run-observation.test.cjs',
@@ -91,12 +95,22 @@ def digest(p):
 
 REGRESSION_EXTRA_INPUTS=(
     'docs/EXPERIMENTAL_HOST_QUALIFICATION.md',
+    'docs/privacy.html',
     'tools/inference_replay_policy.json',
+    # The production job checks out the Android and web trees without play/.
+    # Restore the isolated Android planner and its comparison tools for Node.
+    'qa/show-comparison/arrangement-metrics.cjs',
+    'qa/show-comparison/arrangement-metrics.test.cjs',
+    'play/scnet-dynamics.js',
+    'play/scnet-qa.js',
+    'play/qualification.json',
 )
 
 def hashes():
     paths=[ROOT/'version.json',ROOT/'package.json',ROOT/'package-lock.json',ROOT/'build.sh',ROOT/'android/native-runtime.json',ROOT/'qa/release-1.6.0/prepare-musdb-fixtures.py']
     for folder, suffixes in {
+        'play/native': {'.cpp','.hpp','.json'},
+        'play/tests/native': {'.cpp','.java'},
         'web': {'.js','.cjs','.mjs','.java','.css','.html','.py','.xml'},
         'android': {'.js','.cjs','.mjs','.java','.css','.html','.py','.xml'},
         'tools': {'.js','.cjs','.mjs','.java','.css','.html','.py','.xml'},

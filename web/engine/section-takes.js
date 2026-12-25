@@ -66,7 +66,7 @@
     return changed;
   }
 
-  const decoration=cue=>!cue.manual&&!cue.role&&!cue.instrument&&!cue.collisionRescue&&!cue.fade&&!cue.release&&
+  const decoration=cue=>!cue.sourceAccent&&!cue.manual&&!cue.role&&!cue.instrument&&!cue.collisionRescue&&!cue.fade&&!cue.release&&
     !cue.boundaryClip&&!cue.semanticTargetAttack&&!cue.semanticRhythmAttack&&
     (!cue.semanticTier||['micro','secondary'].includes(cue.semanticTier))&&
     (cue.kind==='offbeat detail'||cue.kind.startsWith('detected '));
@@ -263,7 +263,7 @@
       const cues=local.get(index).filter(c=>c.a>=a&&c.a<b&&editable(c.id)&&!c.manual&&
         !c.boundaryClip&&!c.fade&&show.frames[c.a*200+outputs.get(c.id).channels[0]-1]===255);
       const role=intent==='vocals'||intent==='bass';
-      const candidates=cues.filter(c=>role?c.role===intent:beatCue(c));
+      const candidates=cues.filter(c=>role?c.role===intent||c.sourceAccent===intent:beatCue(c));
       if(role&&!candidates.length){
         report.reason=intent==='vocals'?'No editable vocal attacks here. Try another section or add a voice cue.':'No editable bass notes here. Try another section or add a bass cue.';
         continue;

@@ -8,6 +8,11 @@ function load(overrides={}){
  vm.runInNewContext(fs.readFileSync(require.resolve('../web/background/native-mdx.js'),'utf8'),context);
  return window.LightForgeNativeMdx;
 }
+test('a tiled Balanced run gets a separate native checkpoint identity',()=>{
+ const {api,predict}=pairedBridge();
+ assert.equal(api.analysisCacheProfile,'native-mdx-onnxruntime-android-1.25.1-v2');
+ assert.equal(predict.analysisCacheProfile,api.analysisCacheProfile);
+});
 function responseBytes(){
  const bytes=new ArrayBuffer(constants.INPUT_BYTES),view=new DataView(bytes);view.setFloat32(0,Math.fround(1e-8),true);view.setFloat32(constants.INPUT_BYTES-4,-.25,true);return bytes;
 }

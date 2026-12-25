@@ -1,0 +1,32 @@
+{
+  "schema": "lightforge.play.qualification.v1",
+  "packaging": {
+    "scope": "Unified Packaging",
+    "aab_max_bytes": 104857600,
+    "onnx_max_bytes": 25165824,
+    "cue_below_bytes": 1048576
+  },
+  "host": {
+    "scope": "Cached Host",
+    "duration_seconds": [60, 180, 300],
+    "warmups": 3,
+    "trials": 30,
+    "p95_max_ms": 1000
+  },
+  "android": {
+    "scope": "Whole app including attributed WebView renderers and background processes",
+    "duration_seconds": [60, 180, 300],
+    "min_cold_runs": 3,
+    "min_consecutive_warm_runs": 5,
+    "metrics": [
+      "launch_ms", "import_decode_ms", "analysis_ms", "cached_ms", "export_ms",
+      "preview_frames", "preview_janky_frames", "main_peak_pss_kib", "app_peak_pss_kib",
+      "app_peak_rss_kib", "peak_temp_bytes", "retained_cache_bytes", "thermal_status_peak",
+      "battery_start_percent", "battery_end_percent", "installed_bytes", "targeted_download_bytes"
+    ],
+    "profiles": {
+      "quick": {"name": "Quick Mix", "freeze_stage": "M1", "limits": null},
+      "advanced": {"name": "Advanced", "freeze_stage": "M3", "limits": null}
+    }
+  }
+}

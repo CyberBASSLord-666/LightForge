@@ -1,0 +1,1183 @@
+{
+  "engineCommit": "4e2093b0ce17d239ae9c2f9a1b911c4101604134",
+  "standalone": [
+    {
+      "durationMs": 290690.612,
+      "peaks": 436,
+      "repeatPairs": [
+        [
+          26500,
+          97250,
+          0.9176
+        ],
+        [
+          32500,
+          103250,
+          0.8789
+        ],
+        [
+          66000,
+          136750,
+          0.8742
+        ],
+        [
+          148500,
+          222200,
+          0.8731
+        ],
+        [
+          19500,
+          91750,
+          0.8546
+        ],
+        [
+          83000,
+          153750,
+          0.8512
+        ],
+        [
+          218000,
+          229800,
+          0.8505
+        ],
+        [
+          71000,
+          141750,
+          0.8482
+        ],
+        [
+          250500,
+          262300,
+          0.8429
+        ],
+        [
+          164000,
+          267200,
+          0.8292
+        ],
+        [
+          61500,
+          132250,
+          0.8136
+        ],
+        [
+          245500,
+          275000,
+          0.8116
+        ]
+      ],
+      "sequences": [
+        {
+          "sha256": "824dbbfe632ad0e015c607f51a6fae4b922f00f7f56773eb4799c5cc03dde395",
+          "stepMs": 25,
+          "frames": 11627,
+          "onsetGroups": 298,
+          "groupsPerSecond": 1.025,
+          "meanOutputs": 1.949,
+          "darkPercent": 46.93,
+          "oneSecondP90MinusP10": 5.0,
+          "repeatCosine": 0.203,
+          "matches20": 86,
+          "matches50": 108,
+          "peakCoverage50": 24.77,
+          "alignedGroupPercent50": 36.24,
+          "aboveShiftedCoveragePoints": 15.2
+        },
+        {
+          "sha256": "efd2ab3ebb66f9786320ad5fe9605775331130f683549da725015ce827043533",
+          "stepMs": 20,
+          "frames": 14535,
+          "onsetGroups": 1020,
+          "groupsPerSecond": 3.509,
+          "meanOutputs": 3.147,
+          "darkPercent": 41.64,
+          "oneSecondP90MinusP10": 2.74,
+          "repeatCosine": 0.473,
+          "matches20": 417,
+          "matches50": 429,
+          "peakCoverage50": 98.39,
+          "alignedGroupPercent50": 42.06,
+          "aboveShiftedCoveragePoints": 65.8
+        },
+        {
+          "sha256": "234eadbd59572f4f6f234a3484ca97d0574935e7c09ce7c9ea5815db890a0959",
+          "stepMs": 20,
+          "frames": 14535,
+          "onsetGroups": 1020,
+          "groupsPerSecond": 3.509,
+          "meanOutputs": 3.008,
+          "darkPercent": 41.08,
+          "oneSecondP90MinusP10": 2.702,
+          "repeatCosine": 0.475,
+          "matches20": 417,
+          "matches50": 429,
+          "peakCoverage50": 98.39,
+          "alignedGroupPercent50": 42.06,
+          "aboveShiftedCoveragePoints": 65.86
+        },
+        {
+          "sha256": "77b383fe66d0b918a962b3db1603115c3071e946ff6dcd7d03bd73814e756e97",
+          "stepMs": 20,
+          "frames": 14535,
+          "onsetGroups": 1020,
+          "groupsPerSecond": 3.509,
+          "meanOutputs": 3.003,
+          "darkPercent": 41.37,
+          "oneSecondP90MinusP10": 2.684,
+          "repeatCosine": 0.475,
+          "matches20": 417,
+          "matches50": 429,
+          "peakCoverage50": 98.39,
+          "alignedGroupPercent50": 42.06,
+          "aboveShiftedCoveragePoints": 65.88
+        },
+        {
+          "sha256": "9eee4f5c6c06f6edb0c532430470e370351e8d4197d60466ffcae584a7f11d0c",
+          "stepMs": 20,
+          "frames": 14535,
+          "onsetGroups": 1020,
+          "groupsPerSecond": 3.509,
+          "meanOutputs": 3.189,
+          "darkPercent": 41.32,
+          "oneSecondP90MinusP10": 2.706,
+          "repeatCosine": 0.478,
+          "matches20": 417,
+          "matches50": 429,
+          "peakCoverage50": 98.39,
+          "alignedGroupPercent50": 42.06,
+          "aboveShiftedCoveragePoints": 65.88
+        }
+      ],
+      "source": {
+        "title": "Major Tom",
+        "category": "Independent FSEQ",
+        "repository": "https://github.com/Duell10111/Tesla-Light-Shows",
+        "commit": "dce074c88f290130883f936e48a584466b7846f2",
+        "original_files": [
+          "https://github.com/Duell10111/Tesla-Light-Shows/blob/dce074c88f290130883f936e48a584466b7846f2/Shows/Major-Tom/Major-Tom.fseq",
+          "https://github.com/Duell10111/Tesla-Light-Shows/blob/dce074c88f290130883f936e48a584466b7846f2/Shows/Major-Tom/Major-Tom.mp3",
+          "https://github.com/Duell10111/Tesla-Light-Shows/blob/dce074c88f290130883f936e48a584466b7846f2/README.md",
+          "https://github.com/Duell10111/Tesla-Light-Shows/blob/dce074c88f290130883f936e48a584466b7846f2/Shows/Major-Tom/Description.md"
+        ],
+        "step_ms": 25,
+        "audio_minus_fseq_ms": 15.612,
+        "fseqSHA256": "824dbbfe632ad0e015c607f51a6fae4b922f00f7f56773eb4799c5cc03dde395"
+      },
+      "take": {
+        "winner": 1,
+        "name": "Tight beat accents",
+        "eligible": 4,
+        "attempted": 4,
+        "expected": 157,
+        "preserved": 157,
+        "identicalSourceRows": true,
+        "replayed": true
+      },
+      "labels": [
+        "original",
+        "quick",
+        "prev",
+        "scnet",
+        "selected"
+      ],
+      "delta": {
+        "changedFrames": 1118,
+        "changedBytes": 4346,
+        "outsideExterior": 0,
+        "frameCount": 14535,
+        "stepMs": 20,
+        "beforeTransitions": 12675,
+        "afterTransitions": 12045,
+        "groups": 157,
+        "retimed": 58,
+        "roles": {
+          "mix": 0,
+          "drums": 7,
+          "bass": 38,
+          "vocals": 9,
+          "other": 103
+        },
+        "connected": 130,
+        "drumReplies": 2,
+        "shapedHolds": 41,
+        "sourceEdges": 157,
+        "edgeErrors": 0,
+        "maxErrorMs": 9.955,
+        "minHoldMs": 120,
+        "darkEnd": true
+      }
+    },
+    {
+      "durationMs": 122584.762,
+      "peaks": 184,
+      "repeatPairs": [
+        [
+          17000,
+          29400,
+          0.9062
+        ],
+        [
+          61500,
+          72050,
+          0.9038
+        ],
+        [
+          13000,
+          25400,
+          0.8858
+        ],
+        [
+          7000,
+          44150,
+          0.8728
+        ]
+      ],
+      "sequences": [
+        {
+          "sha256": "df1a93f0ae3cc6bf6b9da58d9b67dbe0a5b7995000291fcd4bff828344067a71",
+          "stepMs": 20,
+          "frames": 6129,
+          "onsetGroups": 132,
+          "groupsPerSecond": 1.077,
+          "meanOutputs": 2.763,
+          "darkPercent": 28.81,
+          "oneSecondP90MinusP10": 5.0,
+          "repeatCosine": 0.679,
+          "matches20": 9,
+          "matches50": 21,
+          "peakCoverage50": 11.41,
+          "alignedGroupPercent50": 15.91,
+          "aboveShiftedCoveragePoints": 1.33
+        },
+        {
+          "sha256": "fc0208cbfdbcf37d170d428d728cd7076f0928df53275f096d78b3f204f5c0c6",
+          "stepMs": 20,
+          "frames": 6130,
+          "onsetGroups": 443,
+          "groupsPerSecond": 3.614,
+          "meanOutputs": 2.588,
+          "darkPercent": 47.59,
+          "oneSecondP90MinusP10": 5.156,
+          "repeatCosine": 0.159,
+          "matches20": 84,
+          "matches50": 131,
+          "peakCoverage50": 71.2,
+          "alignedGroupPercent50": 29.57,
+          "aboveShiftedCoveragePoints": 38.83
+        },
+        {
+          "sha256": "e59fb0f47e8b23663996ad0dfc89fa96207ed4f49350ea3712e893d139ea1a5e",
+          "stepMs": 20,
+          "frames": 6130,
+          "onsetGroups": 443,
+          "groupsPerSecond": 3.614,
+          "meanOutputs": 2.583,
+          "darkPercent": 47.55,
+          "oneSecondP90MinusP10": 5.156,
+          "repeatCosine": 0.159,
+          "matches20": 84,
+          "matches50": 131,
+          "peakCoverage50": 71.2,
+          "alignedGroupPercent50": 29.57,
+          "aboveShiftedCoveragePoints": 38.83
+        },
+        {
+          "sha256": "135a08154f687e75a4e992b658bdb8430720d4d8baf80d68ef94cf84a2557866",
+          "stepMs": 20,
+          "frames": 6130,
+          "onsetGroups": 443,
+          "groupsPerSecond": 3.614,
+          "meanOutputs": 2.584,
+          "darkPercent": 47.52,
+          "oneSecondP90MinusP10": 5.156,
+          "repeatCosine": 0.159,
+          "matches20": 84,
+          "matches50": 131,
+          "peakCoverage50": 71.2,
+          "alignedGroupPercent50": 29.57,
+          "aboveShiftedCoveragePoints": 38.83
+        },
+        {
+          "sha256": "461c2b7d3d4add1eb7780421f3060c3f35d49c2a409cf1f76b1b884292eec1e3",
+          "stepMs": 20,
+          "frames": 6130,
+          "onsetGroups": 443,
+          "groupsPerSecond": 3.614,
+          "meanOutputs": 2.705,
+          "darkPercent": 47.52,
+          "oneSecondP90MinusP10": 5.252,
+          "repeatCosine": 0.16,
+          "matches20": 84,
+          "matches50": 131,
+          "peakCoverage50": 71.2,
+          "alignedGroupPercent50": 29.57,
+          "aboveShiftedCoveragePoints": 38.83
+        }
+      ],
+      "source": {
+        "title": "Candlelight Reflections",
+        "category": "Independent xLights",
+        "repository": "https://github.com/GarisonLotus/christmas-tesla-light-show",
+        "commit": "377a8298a53349557ad4aedf7fd321de67ab3f44",
+        "original_files": [
+          "https://github.com/GarisonLotus/christmas-tesla-light-show/blob/377a8298a53349557ad4aedf7fd321de67ab3f44/LightShow/lightshow.fseq",
+          "https://github.com/GarisonLotus/christmas-tesla-light-show/blob/377a8298a53349557ad4aedf7fd321de67ab3f44/LightShow/lightshow.wav",
+          "https://github.com/GarisonLotus/christmas-tesla-light-show/blob/377a8298a53349557ad4aedf7fd321de67ab3f44/LightShow/lightshow.xsq",
+          "https://github.com/GarisonLotus/christmas-tesla-light-show/blob/377a8298a53349557ad4aedf7fd321de67ab3f44/README.md"
+        ],
+        "step_ms": 20,
+        "audio_minus_fseq_ms": 4.762,
+        "fseqSHA256": "df1a93f0ae3cc6bf6b9da58d9b67dbe0a5b7995000291fcd4bff828344067a71"
+      },
+      "take": {
+        "winner": 3,
+        "name": "Bass response",
+        "eligible": 4,
+        "attempted": 4,
+        "expected": 2,
+        "preserved": 2,
+        "identicalSourceRows": true,
+        "replayed": true
+      },
+      "labels": [
+        "original",
+        "quick",
+        "prev",
+        "scnet",
+        "selected"
+      ],
+      "delta": {
+        "changedFrames": 18,
+        "changedBytes": 43,
+        "outsideExterior": 0,
+        "frameCount": 6130,
+        "stepMs": 20,
+        "beforeTransitions": 3858,
+        "afterTransitions": 3848,
+        "groups": 2,
+        "retimed": 0,
+        "roles": {
+          "mix": 0,
+          "drums": 0,
+          "bass": 1,
+          "vocals": 0,
+          "other": 1
+        },
+        "connected": 1,
+        "drumReplies": 0,
+        "shapedHolds": 1,
+        "sourceEdges": 2,
+        "edgeErrors": 0,
+        "maxErrorMs": 6.077,
+        "minHoldMs": 140,
+        "darkEnd": true
+      }
+    },
+    {
+      "durationMs": 204265.964,
+      "peaks": 306,
+      "repeatPairs": [
+        [
+          107500,
+          162600,
+          0.9152
+        ],
+        [
+          11000,
+          66100,
+          0.9107
+        ],
+        [
+          114000,
+          176950,
+          0.9083
+        ],
+        [
+          121500,
+          184450,
+          0.898
+        ],
+        [
+          19500,
+          43100,
+          0.8958
+        ],
+        [
+          167500,
+          191100,
+          0.8344
+        ],
+        [
+          15000,
+          77950,
+          0.8192
+        ],
+        [
+          87000,
+          142100,
+          0.8018
+        ]
+      ],
+      "sequences": [
+        {
+          "sha256": "c85df13a43cae042271f7d6eaefdf0da2e8317f36c38862b15ec540e8acd7fb6",
+          "stepMs": 50,
+          "frames": 4085,
+          "onsetGroups": 271,
+          "groupsPerSecond": 1.327,
+          "meanOutputs": 9.561,
+          "darkPercent": 7.34,
+          "oneSecondP90MinusP10": 11.14,
+          "repeatCosine": 0.8,
+          "matches20": 112,
+          "matches50": 144,
+          "peakCoverage50": 47.06,
+          "alignedGroupPercent50": 53.14,
+          "aboveShiftedCoveragePoints": 31.31
+        },
+        {
+          "sha256": "1331b51ee7316eb52a551cffad590af3944733e2b9ae0ef02abec9c9db58523f",
+          "stepMs": 20,
+          "frames": 10214,
+          "onsetGroups": 904,
+          "groupsPerSecond": 4.426,
+          "meanOutputs": 3.674,
+          "darkPercent": 33.53,
+          "oneSecondP90MinusP10": 3.11,
+          "repeatCosine": 0.537,
+          "matches20": 213,
+          "matches50": 299,
+          "peakCoverage50": 97.71,
+          "alignedGroupPercent50": 33.08,
+          "aboveShiftedCoveragePoints": 57.05
+        },
+        {
+          "sha256": "9cfcaa4acbdae907d6679044d7ac6315deb1dd21ce1743a89388f98e035261ce",
+          "stepMs": 20,
+          "frames": 10214,
+          "onsetGroups": 902,
+          "groupsPerSecond": 4.416,
+          "meanOutputs": 3.427,
+          "darkPercent": 33.93,
+          "oneSecondP90MinusP10": 3.096,
+          "repeatCosine": 0.544,
+          "matches20": 217,
+          "matches50": 299,
+          "peakCoverage50": 97.71,
+          "alignedGroupPercent50": 33.15,
+          "aboveShiftedCoveragePoints": 56.98
+        },
+        {
+          "sha256": "c4cc7be6b9c727985a56299187cce5991f8ec6b014f360d3ff9a3723b252f1a8",
+          "stepMs": 20,
+          "frames": 10214,
+          "onsetGroups": 902,
+          "groupsPerSecond": 4.416,
+          "meanOutputs": 3.411,
+          "darkPercent": 33.95,
+          "oneSecondP90MinusP10": 3.07,
+          "repeatCosine": 0.54,
+          "matches20": 217,
+          "matches50": 299,
+          "peakCoverage50": 97.71,
+          "alignedGroupPercent50": 33.15,
+          "aboveShiftedCoveragePoints": 56.99
+        },
+        {
+          "sha256": "f69e0d28b66006c1f3661e025eef0b05966e5cbee8320c85890a15e8a2da0d0e",
+          "stepMs": 20,
+          "frames": 10214,
+          "onsetGroups": 902,
+          "groupsPerSecond": 4.416,
+          "meanOutputs": 3.615,
+          "darkPercent": 33.95,
+          "oneSecondP90MinusP10": 3.028,
+          "repeatCosine": 0.557,
+          "matches20": 217,
+          "matches50": 299,
+          "peakCoverage50": 97.71,
+          "alignedGroupPercent50": 33.15,
+          "aboveShiftedCoveragePoints": 56.99
+        }
+      ],
+      "source": {
+        "title": "Saya Anak Malaysia",
+        "category": "Independent xLights",
+        "repository": "https://github.com/imranidz/tesla-merdeka-lightshow",
+        "commit": "72f8afca6ba11927a9fed4d8a092b9ea25b6187f",
+        "original_files": [
+          "https://github.com/imranidz/tesla-merdeka-lightshow/blob/72f8afca6ba11927a9fed4d8a092b9ea25b6187f/tesla_xlights_show_folder/lightshow_Saya_Anak_Malaysia/Saya%20Anak%20Malaysia.fseq",
+          "https://github.com/imranidz/tesla-merdeka-lightshow/blob/72f8afca6ba11927a9fed4d8a092b9ea25b6187f/tesla_xlights_show_folder/lightshow_Saya_Anak_Malaysia/Saya%20Anak%20Malaysia.mp3",
+          "https://github.com/imranidz/tesla-merdeka-lightshow/blob/72f8afca6ba11927a9fed4d8a092b9ea25b6187f/tesla_xlights_show_folder/lightshow_Saya_Anak_Malaysia/Saya%20Anak%20Malaysia.xsq",
+          "https://github.com/imranidz/tesla-merdeka-lightshow/blob/72f8afca6ba11927a9fed4d8a092b9ea25b6187f/README.md"
+        ],
+        "step_ms": 50,
+        "audio_minus_fseq_ms": 15.958,
+        "fseqSHA256": "c85df13a43cae042271f7d6eaefdf0da2e8317f36c38862b15ec540e8acd7fb6"
+      },
+      "take": {
+        "winner": 1,
+        "name": "Tight beat accents",
+        "eligible": 4,
+        "attempted": 4,
+        "expected": 120,
+        "preserved": 120,
+        "identicalSourceRows": true,
+        "replayed": true
+      },
+      "labels": [
+        "original",
+        "quick",
+        "prev",
+        "scnet",
+        "selected"
+      ],
+      "delta": {
+        "changedFrames": 865,
+        "changedBytes": 4252,
+        "outsideExterior": 0,
+        "frameCount": 10214,
+        "stepMs": 20,
+        "beforeTransitions": 10096,
+        "afterTransitions": 9308,
+        "groups": 120,
+        "retimed": 72,
+        "roles": {
+          "mix": 2,
+          "drums": 95,
+          "bass": 14,
+          "vocals": 8,
+          "other": 1
+        },
+        "connected": 109,
+        "drumReplies": 38,
+        "shapedHolds": 14,
+        "sourceEdges": 120,
+        "edgeErrors": 0,
+        "maxErrorMs": 9.705,
+        "minHoldMs": 120,
+        "darkEnd": true
+      }
+    },
+    {
+      "durationMs": 63914.671,
+      "peaks": 96,
+      "repeatPairs": [
+        [
+          22000,
+          31150,
+          0.8156
+        ]
+      ],
+      "sequences": [
+        {
+          "sha256": "be22d582cf391456950c70dc5df9de534667038ee4d9660da8b2b3f13943fa92",
+          "stepMs": 50,
+          "frames": 1278,
+          "onsetGroups": 66,
+          "groupsPerSecond": 1.033,
+          "meanOutputs": 0.288,
+          "darkPercent": 80.2,
+          "oneSecondP90MinusP10": 0.55,
+          "repeatCosine": 0.0,
+          "matches20": 12,
+          "matches50": 18,
+          "peakCoverage50": 18.75,
+          "alignedGroupPercent50": 27.27,
+          "aboveShiftedCoveragePoints": 3.6
+        },
+        {
+          "sha256": "dcb10e5955a7c4d59b1f9996838e7193fe6a35f75d0171f203f5f81243aa77ff",
+          "stepMs": 20,
+          "frames": 3196,
+          "onsetGroups": 235,
+          "groupsPerSecond": 3.677,
+          "meanOutputs": 4.026,
+          "darkPercent": 37.95,
+          "oneSecondP90MinusP10": 3.76,
+          "repeatCosine": 0.798,
+          "matches20": 90,
+          "matches50": 92,
+          "peakCoverage50": 95.83,
+          "alignedGroupPercent50": 39.15,
+          "aboveShiftedCoveragePoints": 21.17
+        },
+        {
+          "sha256": "a077cfd43710c44f172c433ced0e8a67e809f716b510ce8024c7a075027b4656",
+          "stepMs": 20,
+          "frames": 3196,
+          "onsetGroups": 235,
+          "groupsPerSecond": 3.677,
+          "meanOutputs": 3.645,
+          "darkPercent": 37.86,
+          "oneSecondP90MinusP10": 4.264,
+          "repeatCosine": 0.785,
+          "matches20": 89,
+          "matches50": 92,
+          "peakCoverage50": 95.83,
+          "alignedGroupPercent50": 39.15,
+          "aboveShiftedCoveragePoints": 21.57
+        },
+        {
+          "sha256": "686221bebfabfdfa3a9274f7c2aa13badd2ac1bbad8eed3accff174498e84e52",
+          "stepMs": 20,
+          "frames": 3196,
+          "onsetGroups": 235,
+          "groupsPerSecond": 3.677,
+          "meanOutputs": 3.503,
+          "darkPercent": 38.42,
+          "oneSecondP90MinusP10": 4.344,
+          "repeatCosine": 0.759,
+          "matches20": 89,
+          "matches50": 92,
+          "peakCoverage50": 95.83,
+          "alignedGroupPercent50": 39.15,
+          "aboveShiftedCoveragePoints": 21.44
+        },
+        {
+          "sha256": "64b16d77f78bed8f598480019bb6efc023b9cab58046ab4d211a0b790996147f",
+          "stepMs": 20,
+          "frames": 3196,
+          "onsetGroups": 235,
+          "groupsPerSecond": 3.677,
+          "meanOutputs": 3.707,
+          "darkPercent": 38.42,
+          "oneSecondP90MinusP10": 4.116,
+          "repeatCosine": 0.77,
+          "matches20": 89,
+          "matches50": 92,
+          "peakCoverage50": 95.83,
+          "alignedGroupPercent50": 39.15,
+          "aboveShiftedCoveragePoints": 21.44
+        }
+      ],
+      "source": {
+        "title": "Yeah",
+        "category": "Independent xLights",
+        "repository": "https://github.com/vvalecha519/tesla-lightshow",
+        "commit": "a6920fdc468922794f15d0dd66b91abe83c5b40f",
+        "original_files": [
+          "https://github.com/vvalecha519/tesla-lightshow/blob/a6920fdc468922794f15d0dd66b91abe83c5b40f/LightShow/dance.xsq",
+          "https://github.com/vvalecha519/tesla-lightshow/blob/a6920fdc468922794f15d0dd66b91abe83c5b40f/LightShow/lightshow.fseq",
+          "https://github.com/vvalecha519/tesla-lightshow/blob/a6920fdc468922794f15d0dd66b91abe83c5b40f/LightShow/lightshow.mp3",
+          "https://github.com/vvalecha519/tesla-lightshow/blob/a6920fdc468922794f15d0dd66b91abe83c5b40f/README.md"
+        ],
+        "step_ms": 50,
+        "audio_minus_fseq_ms": 14.667,
+        "fseqSHA256": "be22d582cf391456950c70dc5df9de534667038ee4d9660da8b2b3f13943fa92"
+      },
+      "take": {
+        "winner": 1,
+        "name": "Tight beat accents",
+        "eligible": 4,
+        "attempted": 4,
+        "expected": 58,
+        "preserved": 58,
+        "identicalSourceRows": true,
+        "replayed": true
+      },
+      "labels": [
+        "original",
+        "quick",
+        "prev",
+        "scnet",
+        "selected"
+      ],
+      "delta": {
+        "changedFrames": 468,
+        "changedBytes": 2556,
+        "outsideExterior": 0,
+        "frameCount": 3196,
+        "stepMs": 20,
+        "beforeTransitions": 3098,
+        "afterTransitions": 2608,
+        "groups": 58,
+        "retimed": 14,
+        "roles": {
+          "mix": 0,
+          "drums": 51,
+          "bass": 0,
+          "vocals": 7,
+          "other": 0
+        },
+        "connected": 54,
+        "drumReplies": 14,
+        "shapedHolds": 3,
+        "sourceEdges": 58,
+        "edgeErrors": 0,
+        "maxErrorMs": 9.796,
+        "minHoldMs": 120,
+        "darkEnd": true
+      }
+    },
+    {
+      "durationMs": 44950.023,
+      "peaks": 67,
+      "repeatPairs": [
+        [
+          26500,
+          37400,
+          0.8915
+        ],
+        [
+          22500,
+          33400,
+          0.8593
+        ],
+        [
+          1500,
+          12400,
+          0.8429
+        ]
+      ],
+      "sequences": [
+        {
+          "sha256": "788a56fb249c823416aa0cfca19b7687753a36d7fd8b7108488bfcd6f541cff1",
+          "stepMs": 20,
+          "frames": 2247,
+          "onsetGroups": 65,
+          "groupsPerSecond": 1.446,
+          "meanOutputs": 2.575,
+          "darkPercent": 12.46,
+          "oneSecondP90MinusP10": 1.906,
+          "repeatCosine": 0.728,
+          "matches20": 13,
+          "matches50": 22,
+          "peakCoverage50": 32.84,
+          "alignedGroupPercent50": 33.85,
+          "aboveShiftedCoveragePoints": 19.35
+        },
+        {
+          "sha256": "0191cac1e1ed859e15a7a188c93a4ffa70c9f78d34fc8c412dc7e2ff4c9285f0",
+          "stepMs": 20,
+          "frames": 2248,
+          "onsetGroups": 215,
+          "groupsPerSecond": 4.783,
+          "meanOutputs": 3.818,
+          "darkPercent": 25.71,
+          "oneSecondP90MinusP10": 2.348,
+          "repeatCosine": 0.508,
+          "matches20": 59,
+          "matches50": 62,
+          "peakCoverage50": 92.54,
+          "alignedGroupPercent50": 28.84,
+          "aboveShiftedCoveragePoints": 47.76
+        },
+        {
+          "sha256": "7cffc581c0a2176e95b9949b5f617f7b0e30dedadc7a6f168dee99944b33f895",
+          "stepMs": 20,
+          "frames": 2248,
+          "onsetGroups": 214,
+          "groupsPerSecond": 4.761,
+          "meanOutputs": 3.488,
+          "darkPercent": 26.65,
+          "oneSecondP90MinusP10": 3.002,
+          "repeatCosine": 0.492,
+          "matches20": 59,
+          "matches50": 61,
+          "peakCoverage50": 91.04,
+          "alignedGroupPercent50": 28.5,
+          "aboveShiftedCoveragePoints": 46.46
+        },
+        {
+          "sha256": "00d9c8598645d7351fd14dcf7e79635ac97417d4bc28610505094e0ef26a35a1",
+          "stepMs": 20,
+          "frames": 2248,
+          "onsetGroups": 214,
+          "groupsPerSecond": 4.761,
+          "meanOutputs": 3.469,
+          "darkPercent": 27.45,
+          "oneSecondP90MinusP10": 2.88,
+          "repeatCosine": 0.491,
+          "matches20": 59,
+          "matches50": 61,
+          "peakCoverage50": 91.04,
+          "alignedGroupPercent50": 28.5,
+          "aboveShiftedCoveragePoints": 46.51
+        },
+        {
+          "sha256": "21b86bacec6915fecff72088b3bbcd566c160aa70961a598bbd1b48fc48688b0",
+          "stepMs": 20,
+          "frames": 2248,
+          "onsetGroups": 214,
+          "groupsPerSecond": 4.761,
+          "meanOutputs": 3.598,
+          "darkPercent": 27.45,
+          "oneSecondP90MinusP10": 2.892,
+          "repeatCosine": 0.492,
+          "matches20": 59,
+          "matches50": 61,
+          "peakCoverage50": 91.04,
+          "alignedGroupPercent50": 28.5,
+          "aboveShiftedCoveragePoints": 46.51
+        }
+      ],
+      "source": {
+        "title": "Elevator Music",
+        "category": "Tesla example",
+        "repository": "https://github.com/teslamotors/light-show",
+        "commit": "9f949512146d881b6eb66d042b22ee3f9e115afb",
+        "original_files": [
+          "https://github.com/teslamotors/light-show/blob/9f949512146d881b6eb66d042b22ee3f9e115afb/examples/lightshow_example_1_elevator_music.zip"
+        ],
+        "step_ms": 20,
+        "audio_minus_fseq_ms": 10.0,
+        "fseqSHA256": "788a56fb249c823416aa0cfca19b7687753a36d7fd8b7108488bfcd6f541cff1"
+      },
+      "take": {
+        "winner": 1,
+        "name": "Tight beat accents",
+        "eligible": 4,
+        "attempted": 4,
+        "expected": 51,
+        "preserved": 51,
+        "identicalSourceRows": true,
+        "replayed": true
+      },
+      "labels": [
+        "original",
+        "quick",
+        "prev",
+        "scnet",
+        "selected"
+      ],
+      "delta": {
+        "changedFrames": 277,
+        "changedBytes": 1207,
+        "outsideExterior": 0,
+        "frameCount": 2248,
+        "stepMs": 20,
+        "beforeTransitions": 2392,
+        "afterTransitions": 2178,
+        "groups": 51,
+        "retimed": 15,
+        "roles": {
+          "mix": 1,
+          "drums": 29,
+          "bass": 20,
+          "vocals": 0,
+          "other": 1
+        },
+        "connected": 49,
+        "drumReplies": 1,
+        "shapedHolds": 20,
+        "sourceEdges": 51,
+        "edgeErrors": 0,
+        "maxErrorMs": 9.751,
+        "minHoldMs": 100,
+        "darkEnd": true
+      }
+    },
+    {
+      "durationMs": 115243.9,
+      "peaks": 173,
+      "repeatPairs": [
+        [
+          32500,
+          73650,
+          0.8239
+        ]
+      ],
+      "sequences": [
+        {
+          "sha256": "dce7be114f875f3f6a7d0d1f6c65650164f9a39129c2f3892fa732d78cf4af28",
+          "stepMs": 20,
+          "frames": 5762,
+          "onsetGroups": 414,
+          "groupsPerSecond": 3.592,
+          "meanOutputs": 6.904,
+          "darkPercent": 8.9,
+          "oneSecondP90MinusP10": 7.432,
+          "repeatCosine": 0.94,
+          "matches20": 79,
+          "matches50": 97,
+          "peakCoverage50": 56.07,
+          "alignedGroupPercent50": 23.43,
+          "aboveShiftedCoveragePoints": 21.41
+        },
+        {
+          "sha256": "1bb2c817b51721e941df7356252f455264059dcf6dc2e8e7685d129be0d16041",
+          "stepMs": 20,
+          "frames": 5763,
+          "onsetGroups": 525,
+          "groupsPerSecond": 4.556,
+          "meanOutputs": 3.66,
+          "darkPercent": 33.19,
+          "oneSecondP90MinusP10": 3.948,
+          "repeatCosine": 0.228,
+          "matches20": 153,
+          "matches50": 158,
+          "peakCoverage50": 91.33,
+          "alignedGroupPercent50": 30.1,
+          "aboveShiftedCoveragePoints": 48.52
+        },
+        {
+          "sha256": "aeeaa1244c17de082d011415e3d9a8676fa035c43c99a0acc1cb6f869f4c2072",
+          "stepMs": 20,
+          "frames": 5763,
+          "onsetGroups": 525,
+          "groupsPerSecond": 4.556,
+          "meanOutputs": 3.445,
+          "darkPercent": 33.77,
+          "oneSecondP90MinusP10": 3.6,
+          "repeatCosine": 0.2,
+          "matches20": 153,
+          "matches50": 158,
+          "peakCoverage50": 91.33,
+          "alignedGroupPercent50": 30.1,
+          "aboveShiftedCoveragePoints": 48.55
+        },
+        {
+          "sha256": "d3c8d2527d350f34221a3c6750b6d3b504f46e77aae6d6627465e782e0d60f17",
+          "stepMs": 20,
+          "frames": 5763,
+          "onsetGroups": 525,
+          "groupsPerSecond": 4.556,
+          "meanOutputs": 3.441,
+          "darkPercent": 33.89,
+          "oneSecondP90MinusP10": 3.612,
+          "repeatCosine": 0.196,
+          "matches20": 153,
+          "matches50": 158,
+          "peakCoverage50": 91.33,
+          "alignedGroupPercent50": 30.1,
+          "aboveShiftedCoveragePoints": 48.55
+        },
+        {
+          "sha256": "fd9e7ee75b6e329ef1195905ad58157986db7a30c0517c27bdfc5e65879de4bb",
+          "stepMs": 20,
+          "frames": 5763,
+          "onsetGroups": 524,
+          "groupsPerSecond": 4.547,
+          "meanOutputs": 3.463,
+          "darkPercent": 33.92,
+          "oneSecondP90MinusP10": 3.732,
+          "repeatCosine": 0.2,
+          "matches20": 153,
+          "matches50": 158,
+          "peakCoverage50": 91.33,
+          "alignedGroupPercent50": 30.15,
+          "aboveShiftedCoveragePoints": 48.65
+        }
+      ],
+      "source": {
+        "title": "Auld Lang Syne In The City",
+        "category": "Tesla example",
+        "repository": "https://github.com/teslamotors/light-show",
+        "commit": "9f949512146d881b6eb66d042b22ee3f9e115afb",
+        "original_files": [
+          "https://github.com/teslamotors/light-show/blob/9f949512146d881b6eb66d042b22ee3f9e115afb/examples/lightshow_example_2_Max_Carlisle_Auld_Lang_Syne_In_the_City.zip"
+        ],
+        "step_ms": 20,
+        "audio_minus_fseq_ms": 3.9,
+        "fseqSHA256": "dce7be114f875f3f6a7d0d1f6c65650164f9a39129c2f3892fa732d78cf4af28"
+      },
+      "take": {
+        "winner": 3,
+        "name": "Bass response",
+        "eligible": 4,
+        "attempted": 4,
+        "expected": 74,
+        "preserved": 74,
+        "identicalSourceRows": true,
+        "replayed": true
+      },
+      "labels": [
+        "original",
+        "quick",
+        "prev",
+        "scnet",
+        "selected"
+      ],
+      "delta": {
+        "changedFrames": 464,
+        "changedBytes": 1892,
+        "outsideExterior": 0,
+        "frameCount": 5763,
+        "stepMs": 20,
+        "beforeTransitions": 5650,
+        "afterTransitions": 5284,
+        "groups": 74,
+        "retimed": 15,
+        "roles": {
+          "mix": 0,
+          "drums": 59,
+          "bass": 15,
+          "vocals": 0,
+          "other": 0
+        },
+        "connected": 74,
+        "drumReplies": 21,
+        "shapedHolds": 15,
+        "sourceEdges": 74,
+        "edgeErrors": 0,
+        "maxErrorMs": 9.977,
+        "minHoldMs": 120,
+        "darkEnd": true
+      }
+    }
+  ],
+  "fleet": [
+    {
+      "durationMs": 110263.923,
+      "peaks": 165,
+      "repeatPairs": [
+        [
+          51500,
+          83000,
+          0.9314
+        ],
+        [
+          7000,
+          104500,
+          0.907
+        ],
+        [
+          35500,
+          89500,
+          0.8866
+        ]
+      ],
+      "sequences": [
+        {
+          "sha256": "0bc2e00113b071c277974eb5da2259ded4faebfe26024e6ac9f6bedd404c2d62",
+          "stepMs": 25,
+          "frames": 4410,
+          "onsetGroups": 193,
+          "groupsPerSecond": 1.75,
+          "meanOutputs": 3.933,
+          "darkPercent": 41.2,
+          "oneSecondP90MinusP10": 9.468,
+          "repeatCosine": 0.334,
+          "matches20": 68,
+          "matches50": 80,
+          "peakCoverage50": 48.48,
+          "alignedGroupPercent50": 41.45,
+          "aboveShiftedCoveragePoints": 32.28
+        },
+        {
+          "sha256": "2debcac3512ff61db133f62e5e7df562605e54ca81e304e784c86d8a21a7e32d",
+          "stepMs": 20,
+          "frames": 5514,
+          "onsetGroups": 482,
+          "groupsPerSecond": 4.371,
+          "meanOutputs": 3.115,
+          "darkPercent": 40.37,
+          "oneSecondP90MinusP10": 5.304,
+          "repeatCosine": 0.211,
+          "matches20": 94,
+          "matches50": 150,
+          "peakCoverage50": 90.91,
+          "alignedGroupPercent50": 31.12,
+          "aboveShiftedCoveragePoints": 51.32
+        },
+        {
+          "sha256": "6d2b24b933016477f297faf6b39d3894274e56860bc72da7ff77eebe0b28f0b9",
+          "stepMs": 20,
+          "frames": 5514,
+          "onsetGroups": 482,
+          "groupsPerSecond": 4.371,
+          "meanOutputs": 3.077,
+          "darkPercent": 40.13,
+          "oneSecondP90MinusP10": 5.282,
+          "repeatCosine": 0.211,
+          "matches20": 94,
+          "matches50": 150,
+          "peakCoverage50": 90.91,
+          "alignedGroupPercent50": 31.12,
+          "aboveShiftedCoveragePoints": 51.24
+        },
+        {
+          "sha256": "73b6b35f340071e2e2a73277ab15b4feacca93eb1348cdc0ebeb7dde28a908f3",
+          "stepMs": 20,
+          "frames": 5514,
+          "onsetGroups": 482,
+          "groupsPerSecond": 4.371,
+          "meanOutputs": 3.069,
+          "darkPercent": 40.3,
+          "oneSecondP90MinusP10": 5.282,
+          "repeatCosine": 0.211,
+          "matches20": 94,
+          "matches50": 150,
+          "peakCoverage50": 90.91,
+          "alignedGroupPercent50": 31.12,
+          "aboveShiftedCoveragePoints": 51.24
+        },
+        {
+          "sha256": "285f38092152d907f9fb6dd17a78afff2658a4ecd11fac8d17e25c3d1ef69523",
+          "stepMs": 20,
+          "frames": 5514,
+          "onsetGroups": 482,
+          "groupsPerSecond": 4.371,
+          "meanOutputs": 3.185,
+          "darkPercent": 40.24,
+          "oneSecondP90MinusP10": 5.344,
+          "repeatCosine": 0.215,
+          "matches20": 94,
+          "matches50": 150,
+          "peakCoverage50": 90.91,
+          "alignedGroupPercent50": 31.12,
+          "aboveShiftedCoveragePoints": 51.24
+        }
+      ],
+      "source": {
+        "title": "The Arrival",
+        "category": "Fleet car 1/5",
+        "repository": "https://github.com/teslamotors/light-show",
+        "commit": "9f949512146d881b6eb66d042b22ee3f9e115afb",
+        "original_files": [
+          "https://github.com/teslamotors/light-show/blob/9f949512146d881b6eb66d042b22ee3f9e115afb/examples/lightshow_example_3_The_Arrival_5_Car/Car%20%231/LightShow/lightshow.fseq",
+          "https://github.com/teslamotors/light-show/blob/9f949512146d881b6eb66d042b22ee3f9e115afb/examples/lightshow_example_3_The_Arrival_5_Car/Car%20%231/LightShow/lightshow.mp3",
+          "https://github.com/teslamotors/light-show/blob/9f949512146d881b6eb66d042b22ee3f9e115afb/examples/lightshow_example_3_The_Arrival_5_Car/Car%20%231/LightShow/lightshow.xsq",
+          "https://github.com/teslamotors/light-show/blob/9f949512146d881b6eb66d042b22ee3f9e115afb/examples/lightshow_example_3_The_Arrival_5_Car/README.md"
+        ],
+        "step_ms": 25,
+        "audio_minus_fseq_ms": 13.923,
+        "fseqSHA256": "0bc2e00113b071c277974eb5da2259ded4faebfe26024e6ac9f6bedd404c2d62"
+      },
+      "take": {
+        "winner": 1,
+        "name": "Tight beat accents",
+        "eligible": 4,
+        "attempted": 4,
+        "expected": 25,
+        "preserved": 25,
+        "identicalSourceRows": true,
+        "replayed": true
+      },
+      "labels": [
+        "original",
+        "quick",
+        "prev",
+        "scnet",
+        "selected"
+      ],
+      "delta": {
+        "changedFrames": 136,
+        "changedBytes": 495,
+        "outsideExterior": 0,
+        "frameCount": 5514,
+        "stepMs": 20,
+        "beforeTransitions": 4862,
+        "afterTransitions": 4786,
+        "groups": 25,
+        "retimed": 10,
+        "roles": {
+          "mix": 0,
+          "drums": 8,
+          "bass": 14,
+          "vocals": 1,
+          "other": 2
+        },
+        "connected": 19,
+        "drumReplies": 3,
+        "shapedHolds": 11,
+        "sourceEdges": 25,
+        "edgeErrors": 0,
+        "maxErrorMs": 9.569,
+        "minHoldMs": 120,
+        "darkEnd": true
+      }
+    }
+  ]
+}

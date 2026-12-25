@@ -1,0 +1,47 @@
+/* Guide disclosures must remain legible inside narrow WebViews. */
+#guide .show-safety { margin: 0 0 16px; }
+#guide .show-safety b { color: #f9db98; }
+#guide .privacy-details { margin: 0 0 16px; padding: 0 20px; }
+#guide .privacy-details > summary,
+#guide .credits-details > summary,
+#guide .notice-file > summary {
+  min-height: 48px;
+  padding: 14px 0;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 600;
+  color: #e2ecff;
+  cursor: pointer;
+}
+#privacyPolicy { max-width: 66ch; padding-bottom: 20px; }
+#privacyPolicy h2 { font-size: 16px; line-height: 1.4; margin: 1.3em 0 .4em; }
+#guide #privacyPolicy p, #guide .credits-details p {
+  color: #c0cde2;
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+#guide #privacyPolicy .effective { color: #a7b5ce; font-size: 13px; }
+#privacyPolicy a, #privacyPolicy a:visited { color: #8ce1fc; text-decoration: underline; text-underline-offset: .15em; }
+#guide .credits-details { max-width: 68ch; padding: 0 16px; }
+#guide .credits-details[open] { padding-bottom: 12px; }
+#guide .notice-file { border-top: 1px solid #364256; }
+#guide .notice-file > summary { color: #b3dcfa; font-weight: 500; }
+#guide .notice-file pre {
+  margin: 0 0 14px;
+  padding: 12px;
+  max-height: 45vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.55 monospace;
+  user-select: text;
+  color: #cbd8ee;
+  background: #0e1420;
+  border-radius: 8px;
+}
+#privacyPolicy a:focus-visible, #guide .notice-file pre:focus-visible,
+#guide .privacy-details summary:focus-visible, #guide .credits-details summary:focus-visible {
+  outline: 2px solid #8ce1fc;
+  outline-offset: 2px;
+}

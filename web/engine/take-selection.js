@@ -9,11 +9,13 @@
   const planner=root.LightPlanner||(typeof require==='function'?require('./light-planner.js'):null);
   const unit=x=>Math.max(0,Math.min(1,x));
   const percent=x=>Math.round(10000*unit(x))/100;
-  const strength={clarity:26,impact:22,contrast:18,rest:12,variety:12,restraint:10,mainBeams:30};
-  const labels={clarity:'clearer vocal and bass cues',impact:'stronger musical accents',
+  const strength={alignment:24,spacing:16,phrasing:12,clarity:16,impact:12,contrast:14,rest:8,variety:6,restraint:6,mainBeams:24};
+  const labels={alignment:'more attacks within one frame',spacing:'better spacing between flashes',phrasing:'more consistent returning motifs',
+    clarity:'clearer vocal and bass cues',impact:'stronger musical accents',
     contrast:'more contrast between sections',rest:'more room before accents',
     variety:'less repetition',restraint:'less overlap between lights',mainBeams:'more main beams on strong hits'};
-  const caveats={clarity:'busier backing under the lead',impact:'softer accents',
+  const caveats={alignment:'fewer attacks within one frame',spacing:'tighter flash spacing',phrasing:'less consistent returning motifs',
+    clarity:'busier backing under the lead',impact:'softer accents',
     contrast:'less contrast between sections',rest:'less space before accents',
     variety:'more repeated gestures',restraint:'more overlapping lights',mainBeams:'fewer main beams on strong hits'};
   const rhythm=new Set(['beat pulse','bar entrance','bar response','phrase motif',
@@ -21,55 +23,191 @@
   const quant=(time,step)=>Math.floor(time/step+.5+1e-8);
 
   function proposals(show,settings){
-    const scenes=show.sections,seed=show.settings.seed;
-    const overrides={...settings.sectionOverrides},peaks={...overrides},responses={...overrides};
-    const hasManualTracks=show.settings.manualCues.length>0;
-    let low=1,high=0,shaped=false,featured=false;
-    for(const scene of scenes){low=Math.min(low,scene.energy);high=Math.max(high,scene.energy);}
-    const byScene=scenes.map(()=>({vocals:0,bass:0}));
-    // Use realized roles, not mixture onsets. Multiple lamps on one
-    // musical event earn a single vote when choosing the lead.
-    const votes=new Set();
-    for(const event of show.lightEvents){
-      const role=event.role,index=event.sectionIndex;
-      if((role!=='vocals'&&role!=='bass')||!byScene[index])continue;
-      const key=role+':'+(event.lampTiming?.originalFrame??event.a);
-      if(votes.has(key))continue;
-      votes.add(key);
-      byScene[index][role]+=(.5+.5*(event.strength??.5))*(role==='vocals'?show.settings.vocalFocus:show.settings.bassFocus);
+    // Choose only local, replayable edits. SectionTakes owns the timing,
+    // collision, calibration and output checks for every added gesture.
+    const scenes=show.sections,prior={...show.settings.sectionOverrides,...settings.sectionOverrides};
+    const beats={...prior},build={...prior},answers={...prior};
+    const edited=new Set(show.settings.manualCues.map(cue=>cue.outputId));
+    const evidence=new Map();
+    const sources=show.choreography.lighting.sourceAccents;
+    const provider=sources?.groups&&sources.provider?.startsWith('scnet-')?sources.provider:null;
+    let low=1,high=0;
+    for(const scene of scenes){
+      if(!sections||scene.locked||prior[scene.index]||scene.intensity<=0)continue;
+      evidence.set(scene.index,{scene,beats:0,impacts:0,vocals:0,bass:0,seen:new Set()});
     }
-    // Ease intensity in quieter passages and before large rises. Preserve the
-    // user's maximum and the planner's .42/.45/.5 rhythm and impact gates.
-    // Never make scene seeds into new locks or flatten an existing edit.
-    for(let i=0;i<scenes.length;i++){
-      const scene=scenes[i];
-      if(overrides[scene.index]||scene.locked)continue;
-      const relative=high-low>=.12?(scene.energy-low)/(high-low):.5;
-      if(sections){
-        // Reuse the section editor's complete-gesture rules. Generate one
-        // row at a time so copying existing edits stays linear in song size.
-        const direction=(intent,v)=>sections.settingsFor({},scene,intent,v).sectionOverrides[scene.index];
-        const variation=(scene.repetitionIndex||i)%3;
-        peaks[i]=relative<.4?direction('calm',0):direction('dramatic',1);
-        const {vocals,bass}=byScene[i];
-        const role=vocals||bass?(vocals>=bass?'vocals':'bass'):'variation';
-        responses[i]=direction(role,variation);
-        if(role!=='variation')featured=true;
+    // Count a bilateral or calibrated attack once on the original frame.
+    // A low-frequency transient alone is never evidence of a bass note.
+    for(const cue of show.lightEvents){
+      const row=evidence.get(cue.sectionIndex);
+      if(!row||cue.manual||cue.fade||cue.boundaryClip||edited.has(cue.id)||show.settings.outputEnabled[cue.id]===false)continue;
+      const frame=cue.lampTiming?.originalFrame??cue.a,time=frame*show.stepMs/1000;
+      if(time<row.scene.start||time>=row.scene.end)continue;
+      const role=cue.role||(provider&&cue.sourceAccent),impact=cue.kind==='musical impact';
+      if(role==='vocals'||role==='bass'){
+        const key=frame*4+(role==='vocals'?1:2);
+        if(row.seen.has(key))continue;
+        row.seen.add(key);
+        const focus=role==='vocals'?show.settings.vocalFocus:show.settings.bassFocus;
+        row[role]+=focus*(.5+.5*unit(cue.sourceStrength??cue.strength??.5));
+      }else if(impact||Number.isFinite(cue.rhythmAnchorTime)){
+        if(impact&&!row.seen.has(frame*4+3)){row.impacts++;row.seen.add(frame*4+3);}
+        if(!row.seen.has(frame*4)){row.beats++;row.seen.add(frame*4);}
       }
-      if(high-low<.12||scene.intensity<=.5||hasManualTracks)continue;
-      const rise=unit(((scenes[i+1]?.energy??scene.energy)-scene.energy)/(high-low));
-      const depth=.27*(1-relative)+.12*rise;
-      if(depth<.07)continue;
-      const intensity=Math.max(.51,Math.round(scene.intensity*(1-depth)*100)/100);
-      if(intensity>=scene.intensity)continue;
-      overrides[scene.index]={intensity};shaped=true;
     }
-    const alternative=(i)=>({...settings,seed:(seed+Math.imul(0x9e3779b9,i))>>>0});
+    for(const {scene,beats} of evidence.values())if(beats){
+      low=Math.min(low,scene.energy);high=Math.max(high,scene.energy);
+    }
+    const dynamic=high-low>=.12,turns={vocals:0,bass:0};
+    let previous=null;
+    for(const scene of scenes){
+      const i=scene.index,row=evidence.get(i);
+      if(!row){previous=null;continue;}
+      // Build one row at a time. No global changes to seed, intensity,
+      // rhythm, enabled outputs, motion or the user's existing overrides.
+      const direction=(intent,v)=>{
+        const row=sections.settingsFor({},scene,intent,v).sectionOverrides[i];
+        // A saved automatic variation replays over the same SCNet layer.
+        // Hand-directed and older takes keep their original behavior.
+        if(provider)row.take.sourceProvider=provider;
+        else if(['phrases-v1','phrases-v2'].includes(show.choreography.lighting.arrangement?.profile))
+          row.take.arrangementProfile=show.choreography.lighting.arrangement.profile;
+        return row;
+      };
+      if(row.beats){
+        // Short single-lamp responses at selected attacks. Use the shorter
+        // 100 ms gesture in dense passages, 120 ms where there is room.
+        const dense=row.beats>=2*(scene.end-scene.start);
+        beats[i]=direction('variation',dense?0:1);
+
+        // Thin ornamentation before a rise and in quiet passages. Let the
+        // section planner sustain a release on existing peaks at the crest.
+        const relative=dynamic?(scene.energy-low)/(high-low):.5;
+        const next=evidence.get(i+1);
+        const rise=dynamic&&next?.beats?(next.scene.energy-scene.energy)/(high-low):0;
+        build[i]=relative<.4||rise>=.25?direction('calm',rise>=.5?2:1):
+          direction('dramatic',relative>=.8&&row.impacts?2:0);
+      }
+
+      // Trade the lead across sections only when both parts have support.
+      // Otherwise follow the clear lead or alternate front/rear beat pairs.
+      const {vocals,bass}=row;
+      if(!vocals&&!bass){
+        previous=null;
+        if(row.beats)answers[i]=direction('variation',2);
+        continue;
+      }
+      let lead=vocals>=bass?'vocals':'bass';
+      if(previous===lead&&Math.min(vocals,bass)>=.25*Math.max(vocals,bass))
+        lead=lead==='vocals'?'bass':'vocals';
+      answers[i]=direction(lead,turns[lead]++%3);
+      previous=lead;
+    }
+    const response=turns.vocals&&turns.bass?'Voice and bass':turns.vocals?'Vocal response':turns.bass?'Bass response':'Call and response';
     return [
-      ['Accent contrast',sections?{...settings,sectionOverrides:peaks}:alternative(1)],
-      [shaped?'Build and release':'Alternate phrasing',shaped?{...settings,sectionOverrides:overrides}:alternative(2)],
-      [featured?'Voice and bass':'Call and response',sections?{...settings,sectionOverrides:responses}:alternative(3)]
+      ['Tight beat accents',{...settings,sectionOverrides:beats}],
+      [dynamic?'Build and release':'Peak accents',{...settings,sectionOverrides:build}],
+      [response,{...settings,sectionOverrides:answers}]
     ];
+  }
+
+  // Choose reference attacks once from the music, independently of which
+  // cues each arrangement happened to retain. Group coincident bands and
+  // take local maxima only for scoring. This never moves a musical cue.
+  function referenceAttacks(music,show){
+    const {settings,stepMs,frameCount}=show;
+    const weights=new Float32Array(frameCount),targets=[];
+    function add(time,strength,confidence=1){
+      if(!Number.isFinite(time)||!Number.isFinite(strength)||strength<.65||
+          !Number.isFinite(confidence)||confidence<.55)return;
+      const frame=quant(time+settings.offsetMs/1000,stepMs/1000);
+      if(frame>=0&&frame<frameCount-1)weights[frame]=Math.max(weights[frame],unit(strength)*unit(confidence));
+    }
+    for(const list of [music.onsets,music.hits,music.impacts])if(Array.isArray(list)){
+      for(const event of list)if(event)add(event.time,event.strength,event.confidence);
+    }
+    for(const list of [music.vocals?.notes,music.bassNotes])if(Array.isArray(list)){
+      for(const event of list)if(event)add(event.start??event.time,event.strength,event.confidence);
+    }
+    // A single visual start cannot satisfy two overlapping ±1 frame windows.
+    const radius=Math.max(2,Math.ceil(100/stepMs)-1);
+    for(let f=0;f<frameCount;f++)if(weights[f])targets.push(f);
+    targets.sort((a,b)=>weights[b]-weights[a]||a-b);
+    const taken=new Uint8Array(frameCount);
+    return targets.filter(f=>{
+      if(taken[f])return false;
+      taken.fill(1,Math.max(0,f-radius),f+radius+1);
+      return true;
+    });
+  }
+
+  function alignedAttacks(show,{attacks,bits},targets){
+    if(!targets.length)return null;
+    const calibration=show.settings.applyLampTiming&&show.settings.vehicleTimingCalibration;
+    let edges=attacks;
+    if(calibration?.enabled){
+      // Keep physical spacing on the command clock. Judge synchronization
+      // on the musical clock only for a verified advance of a real edge.
+      edges=attacks.slice();
+      const shifted=[];
+      for(const event of show.lightEvents){
+        const c=event.lampTiming,mask=bits.get(event.id),at=event.a;
+        if(!c?.advanceFrames||!(attacks[at]&mask))continue;
+        const latency=calibration.outputs?.[event.id]?.activationLatencyMs;
+        if(!(latency>0&&latency<=350)||c.activationLatencyMs!==latency||c.calibrationId!==calibration.calibrationId||
+            c.advanceFrames!==Math.min(Math.floor(350/show.stepMs),Math.round(latency/show.stepMs))||
+            c.originalFrame!==at+c.advanceFrames||c.originalFrame>=edges.length)continue;
+        edges[at]&=~mask;
+        shifted.push([c.originalFrame,mask]);
+      }
+      // Restore moved starts separately so two consecutive corrections on
+      // one lamp cannot erase the first corrected edge.
+      for(const [frame,mask] of shifted)edges[frame]|=mask;
+    }
+    let matched=0;
+    for(const f of targets)if(edges[f]||edges[f-1]||edges[f+1])matched++;
+    return percent(matched/targets.length);
+  }
+
+  // Compare eight equal parts of each recurring section. A left/right
+  // answer counts as an intentional repeat. Normalize intensity so a
+  // returning motif may grow. Never infer a match from two empty vectors.
+  function phraseScore(show,{activeMasks,lamps}){
+    const first=new Map(),width=lamps.length;
+    if(!width)return null;
+    const mirror=lamps.map(({id},i)=>{
+      const opposite=id.replace(/^(left|right)-/,side=>side==='left-'?'right-':'left-');
+      const j=lamps.findIndex(o=>o.id===opposite);
+      return j<0?i:j;
+    });
+    const step=show.stepMs/1000,offset=show.settings.offsetMs/1000;
+    let total=0,pairs=0;
+    for(const section of show.sections){
+      const group=section.recurrenceGroup;
+      if(group==null||group==='')continue;
+      const start=Math.max(0,quant(section.start+offset,step));
+      const end=Math.min(show.frameCount,quant(section.end+offset,step));
+      if(end-start<8)continue;
+      const bins=new Float64Array(8*width);
+      for(let f=start;f<end;f++){
+        const base=Math.floor(8*(f-start)/(end-start))*width;
+        for(let mask=activeMasks[f];mask;mask&=mask-1)bins[base+31-Math.clz32(mask&-mask)]++;
+      }
+      let norm=0;
+      for(const x of bins)norm+=x*x;
+      const prior=first.get(group);
+      if(!prior){first.set(group,{bins,norm});continue;}
+      if(!norm&&!prior.norm)continue;
+      pairs++;
+      if(!norm||!prior.norm)continue;
+      let same=0,reflected=0;
+      for(let i=0;i<bins.length;i++){
+        same+=bins[i]*prior.bins[i];
+        reflected+=bins[i]*prior.bins[i-i%width+mirror[i%width]];
+      }
+      total+=Math.max(same,reflected)/Math.sqrt(norm*prior.norm);
+    }
+    return pairs?percent(total/pairs):null;
   }
 
   // One bit per physical output, even for a grouped three-channel lamp.
@@ -80,7 +218,10 @@
     const lamps=outputs.filter(o=>o.kind==='light'&&o.available!==false&&show.settings.outputEnabled[o.id]!==false);
     const levels=new Uint8Array(frameCount),attacks=new Uint32Array(frameCount);
     const bits=new Map(),lanes=[];
+    const activeMasks=new Uint32Array(frameCount),changedAt=new Int32Array(lamps.length).fill(-1);
+    let booleanMask=0,previous=0,intervals=0,credit=0,shortGaps=0;
     lamps.forEach((output,i)=>{
+      if(output.mode==='boolean'&&!(show.settings.outerBeamRamping&&output.optionalMode==='ramp'))booleanMask|=1<<i;
       bits.set(output.id,1<<i);
       for(const ch of output.channels)lanes.push([ch-1,1<<i]);
     });
@@ -91,8 +232,22 @@
         const i=p+lane[0],value=frames[i];
         if(value<=127)continue;
         if(!(active&lane[1])){active|=lane[1];count++;}
-        if(!f||frames[i-channels]!==value)attacks[f]|=lane[1];
       }
+      // A ramp command change or a handoff between OR-combined addresses
+      // is not a new rising edge on the physical output.
+      activeMasks[f]=active;
+      attacks[f]=active&~previous;
+      for(let mask=(active^previous)&booleanMask;mask;mask&=mask-1){
+        const bit=mask&-mask,index=31-Math.clz32(bit);
+        if(changedAt[index]!==-1){
+          const ms=(f-changedAt[index])*show.stepMs;
+          intervals++;
+          credit+=unit(ms/100);
+          if((active&bit)&&ms<40)shortGaps++;
+        }
+        changedAt[index]=f;
+      }
+      previous=active;
       levels[f]=count;
       if(count){
         occupied++;
@@ -101,13 +256,14 @@
         overlap+=unit((count/lamps.length-.5)*2);
       }
     }
-    return {levels,attacks,bits,occupied,scale:Math.max(1,lamps.length),overlap};
+    return {levels,attacks,bits,occupied,activeMasks,lamps,shortGaps,spacing:intervals?percent(credit/intervals):null,scale:Math.max(1,lamps.length),overlap};
   }
 
-  function assess(show,outputs,reference){
+  function assess(show,outputs,reference,targets){
     const {synchronization:sync,settings,frameCount:n,stepMs}=show;
     const quality=show.choreography.quality,step=stepMs/1000,offset=settings.offsetMs/1000;
-    const {levels,attacks,bits,occupied,scale,overlap}=readLights(show,outputs);
+    const readout=readLights(show,outputs);
+    const {levels,attacks,bits,occupied,scale,overlap,shortGaps}=readout;
     const anchors=new Set(),sources=new Map(),focusMasks={vocals:new Map(),bass:new Map()};
     let gestures=0,repeats=0,previous=0,repeatLength=0;
     for(const event of show.lightEvents){
@@ -116,6 +272,10 @@
       // Preserve a timed gesture rather than forcing the same lamp choices.
       // Include both source turns and rhythm even beyond the bounded sync log.
       const role=event.role;
+      // Match each actual output, including both halves of a source pair.
+      // An unrelated attack on the same frame cannot satisfy this guard.
+      if(event.sourceAccent&&show.choreography.lighting.sourceAccents?.provider?.startsWith('scnet-'))
+        anchors.add(JSON.stringify(['source',event.sourceAccent,event.id,event.sourceEventTime,f,event.b]));
       const focus=role==='vocals'||role==='bass'?role:event.kind==='section vocals response'?'vocals':
         event.kind==='section bass response'?'bass':null;
       if(focus)focusMasks[focus].set(f,(focusMasks[focus].get(f)||0)|bits.get(event.id));
@@ -186,6 +346,7 @@
     }
     const rep=quality?.repetition;
     const metrics={
+      alignment:alignedAttacks(show,readout,targets),spacing:readout.spacing,phrasing:phraseScore(show,readout),
       clarity:importance?percent(clarity/importance):null,
       impact:total?percent(impact/total):null,
       contrast:variation?percent(contrast/variation):null,
@@ -206,7 +367,7 @@
     for(const [name,weight] of Object.entries(strength))if(metrics[name]!=null){
       value+=metrics[name]*weight;weights+=weight;
     }
-    return {metrics,anchors,sources,beamMatches,occupied,score:weights?Math.round(value/weights*100)/100:0};
+    return {metrics,anchors,sources,beamMatches,occupied,shortGaps,score:weights?Math.round(value/weights*100)/100:0};
   }
 
   function protectedFrames(original,candidate,outputs){
@@ -266,6 +427,7 @@
       const next=show.choreography.quality?.hierarchy?.tiers?.[name];
       if(!next||next.attackMatched<row.attackMatched||next.activeMatched<row.activeMatched)return 'A musical priority would lose coverage.';
     }
+    if(assessment.shortGaps>base.shortGaps)return 'More flashes would restart after less than 40 ms of darkness.';
     if(base.occupied&&!assessment.occupied)return 'The take would remove all exterior lighting.';
     return null;
   }
@@ -277,7 +439,8 @@
     if(!original.validation?.valid||options.original&&!engine.validate(original,music,timing).valid)
       throw Error('The original arrangement is invalid.');
     const reference=original.settings.mainBeamAccents?original.choreography.lighting.mainBeams:null;
-    const base=assess(original,outputs,reference),candidates=[];
+    const targets=referenceAttacks(music,original);
+    const base=assess(original,outputs,reference,targets),candidates=[];
     const report={version:1,attempted:1,eligible:1,winner:0,changed:false,reason:'',improved:[],tradeoffs:[],candidates};
     candidates.push({name:'Current arrangement',eligible:true,reason:'',score:base.score,metrics:base.metrics});
     let winner=original,chosen=settings;
@@ -298,7 +461,7 @@
         if(!show.validation?.valid){
           candidates.push({name,eligible:false,reason:'This variation failed final checks.',score:null,metrics:null});continue;
         }
-        const assessment=assess(show,outputs,reference),reason=regression(original,base,show,assessment,outputs);
+        const assessment=assess(show,outputs,reference,targets),reason=regression(original,base,show,assessment,outputs);
         candidates.push({name,eligible:!reason,reason:reason||'',score:assessment.score,metrics:assessment.metrics});
         if(reason)continue;
         report.eligible++;

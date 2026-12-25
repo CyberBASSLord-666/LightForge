@@ -18,7 +18,7 @@ async function main(){
  const cp=[dir,path.join(tools,'test-json.jar'),jar].join(path.delimiter);
  try{
   const mocks=fs.readdirSync('tests/native-mdx-host',{recursive:true}).filter(f=>f.endsWith('.java')).map(f=>path.join('tests/native-mdx-host',f));
-  const sources=['NativeMdxTask','NativeRuntimeGuard'].map(f=>'android/src/com/cyberbasslord/lightforge/'+f+'.java');
+  const sources=['NativeMdxTask','MdxTiles','NativeRuntimeGuard'].map(f=>'android/src/com/cyberbasslord/lightforge/'+f+'.java');
   execFileSync(path.join(jdk,'javac'),['--release','17','-cp',cp,'-d',dir,...mocks,...sources,path.join(__dirname,'EnsembleBench.java')]);
   const wav=fs.readFileSync('web/demo/glass-castle.wav'),reader=new Reader('');
   reader.totalBytes=wav.length;reader.cached=wav.buffer.slice(wav.byteOffset,wav.byteOffset+wav.byteLength);

@@ -1,0 +1,92 @@
+--- a/NativeDeux.java
++++ b/NativeDeux.java
+@@ -411,5 +411,5 @@
+             phase("passage-encoded");
+             OrtEnvironment environment=OrtEnvironment.getEnvironment();
+-            try(OrtSession session=open(environment,"front",check,profile)) {
++            { OrtSession session=open(environment,"front",check,profile);
+                 run(session,spectrum,new long[]{1,2050,FRAMES,2},values,new long[]{1,FRAMES,BANDS,FEATURES},check,profile);
+             }
+@@ -424,5 +424,5 @@
+                 }
+                 if(profile!=null)profile.noteSchedulerConfiguration("temporal",temporal.id());
+-                try(OrtSession session=openConfigured(environment,blockName(block)+"-time",check,profile,temporal)) {
++                { OrtSession session=openConfigured(environment,blockName(block)+"-time",check,profile,temporal);
+                     long startedAt = System.nanoTime();
+                     runTemporalGraph(session,blockName(block)+"-time",temporal,stage,listener,check,profile);
+@@ -439,5 +439,5 @@
+                     NativeExecutionPolicy.parallelFrequency(Studio.frequency(config.temporalWorkers)):NativeExecutionPolicy.baseline(executionKey.cores);
+                 if(profile!=null)profile.noteSchedulerConfiguration("frequency",frequency.id());
+-                try(OrtSession session=openConfigured(environment,blockName(block)+"-frequency",check,profile,frequency)) {
++                { OrtSession session=openConfigured(environment,blockName(block)+"-frequency",check,profile,frequency);
+                     if(frequency.temporalWorkers>1) {
+                         long startedAt = System.nanoTime();
+@@ -461,5 +461,5 @@
+             try(FileOutputStream stream=new FileOutputStream(partial)) {
+                 for(int head=0;head<2;head++) {
+-                    try(OrtSession session=open(environment,"head-"+head,check,profile)) {
++                    { OrtSession session=open(environment,"head-"+head,check,profile);
+                         if(headFrames==FRAMES) {
+                             run(session,values,new long[]{1,FRAMES,BANDS,FEATURES},mask,new long[]{1,indices.length,FRAMES,2},check,profile);
+@@ -618,5 +618,5 @@
+     private void runTemporalGraph(OrtSession session,String graph,NativeExecutionPolicy.Config config,int stage,
+             Listener listener,NativeDeuxTransform.Check check,NativeInferenceProfile profile)throws Exception{
+-        if(config.temporalWorkers>1){
++        if(config.temporalWorkers>1&&!Studio.htp(graph)){
+             runTemporalPipeline(session,graph,config,stage,listener,check,profile);return;
+         }
+@@ -863,5 +863,11 @@
+     private OrtSession openConfigured(OrtEnvironment environment,String name,NativeDeuxTransform.Check check,
+             NativeInferenceProfile profile,NativeExecutionPolicy.Config config) throws Exception {
+-        check.check();NativeInferenceProfile.Timing modelStarted=profile==null?null:NativeInferenceProfile.started();
++        check.check();
++        OrtSession resident=Studio.sessions.get(name);
++        if(resident!=null){
++            activeGraph=name;firstGraphRun=false;Studio.reuse++;
++            return resident;
++        }
++        NativeInferenceProfile.Timing modelStarted=profile==null?null:NativeInferenceProfile.started();
+         File model;
+         try{model=model(name,check);}finally{if(profile!=null)profile.addModelPrepare(name,NativeInferenceProfile.elapsed(modelStarted));}
+@@ -877,8 +883,38 @@
+             options.addConfigEntry("session.intra_op.allow_spinning","0");
+             if(config.dynamicBlockBase>0)options.addConfigEntry("session.dynamic_block_base",String.valueOf(config.dynamicBlockBase));
++            boolean offload=Studio.htp(name);
++            options.addConfigEntry("session.record_ep_graph_assignment_info","1");
++            boolean warm=false;
++            File context=new File("qnn/cache/"+name+".onnx");
++            if(offload){
++                java.util.Map<String,String> q=new java.util.HashMap<>();
++                q.put("backend_path","libQnnHtp.so");
++                q.put("enable_htp_fp16_precision","1");
++                q.put("htp_performance_mode","sustained_high_performance");
++                options.setSymbolicDimensionValue("batch",1);
++                options.addQnn(q);
++                warm=Studio.verified(context.toPath());
++                if(warm){
++                    if(!context.isFile())throw new IOException("Missing compiled layer "+name);
++                    model=context;
++                }else{
++                    Files.deleteIfExists(context.toPath());
++                    options.addConfigEntry("ep.context_enable","1");
++                    options.addConfigEntry("ep.context_embed_mode","1");
++                    options.addConfigEntry("ep.context_file_path",context.getAbsolutePath());
++                }
++            }
++            long setup=System.nanoTime();
+             OrtSession session=environment.createSession(model.getAbsolutePath(),options);
+-            if(profile!=null){profile.addSessionInit(name,NativeInferenceProfile.elapsed(sessionStarted));recorded=true;}
+-            activeGraph=name;firstGraphRun=true;phase("session-create-complete; graph="+name);
+-            try{check.check();return session;}catch(Exception e){session.close();throw e;}
++            try {
++                Studio.ready(name,context.toPath(),(System.nanoTime()-setup)/1000000L,session,offload,warm);
++                if(profile!=null){profile.addSessionInit(name,NativeInferenceProfile.elapsed(sessionStarted));recorded=true;}
++                activeGraph=name;firstGraphRun=true;phase("session-create-complete; graph="+name);
++                check.check();Studio.sessions.put(name,session);
++                return session;
++            } catch(Exception|Error failure) {
++                try {session.close();} catch(Throwable cleanup){failure.addSuppressed(cleanup);}
++                throw failure;
++            }
+         }finally{if(profile!=null&&!recorded)profile.addSessionInit(name,NativeInferenceProfile.elapsed(sessionStarted));}
+     }

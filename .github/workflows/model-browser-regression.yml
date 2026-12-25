@@ -135,8 +135,8 @@ jobs:
           python3 qa/release-1.6.0/prepare-musdb-fixtures.py
           git diff --exit-code -- qa/release-1.6.0/musdb-fixture-provenance.json
       - name: Install Chromium
-        timeout-minutes: 5
-        run: npx playwright install --with-deps chromium
+        timeout-minutes: 10
+        run: npx playwright install --with-deps chromium --only-shell
       - name: Run unchanged actual-model browser harness with external deadline
         timeout-minutes: 32
         run: |

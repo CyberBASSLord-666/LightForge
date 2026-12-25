@@ -36,6 +36,7 @@ class PublicationTest(unittest.TestCase):
             ('2.4.4', 20404, current, False),
             ('2.4.5', 20405, current, True),
             ('2.4.6', 20406, current, True),
+            ('2.4.7', 20407, current, True),
         ):
             with self.subTest(release=name):
                 version = {'name': name, 'code': code}
@@ -52,7 +53,8 @@ class PublicationTest(unittest.TestCase):
                     signing.build_signing(version, signature.replace(expected, other), allow_development=True)
                 with self.assertRaisesRegex(ValueError, 'signing certificate'):
                     signing.verify_signing_receipt(dict(receipt, signing_certificate_sha256=other), version)
-        for name, code in (('2.4.3', 20404), ('2.4.4', 20403), ('2.4.4', 20405), ('2.4.5', 20404), ('2.4.6', 20404)):
+        for name, code in (('2.4.3', 20404), ('2.4.4', 20403), ('2.4.4', 20405), ('2.4.5', 20404), ('2.4.6', 20404),
+                           ('2.4.7', 20404)):
             with self.subTest(name=name, code=code), self.assertRaisesRegex(ValueError, 'disagree'):
                 signing.release_signing({'name': name, 'code': code})
 
@@ -62,7 +64,7 @@ class PublicationTest(unittest.TestCase):
             listing = 'SHA256: ' + bytes.fromhex(digest).hex(':').upper()
             self.assertIs(signing.contains_release_signer(listing), digest != ephemeral)
         for version in ({'name': '2.4.4', 'code': 20404}, {'name': '2.4.5', 'code': 20405},
-                        {'name': '2.4.6', 'code': 20406}):
+                        {'name': '2.4.6', 'code': 20406}, {'name': '2.4.7', 'code': 20407}):
             signature = 'Signer #1 certificate SHA-256 digest: ' + ephemeral
             self.assertEqual(signing.build_signing(version, signature, allow_development=True), (ephemeral, False))
             valid = signature.replace(ephemeral, signing.SIGNING_SHA256)
@@ -122,6 +124,25 @@ class PublicationTest(unittest.TestCase):
 
             package()
             verify()
+            # The first SDK 36 build is the full 2.4.7 APK. An archive must
+            # still target the exact platform expected for that release.
+            old_version, old_tools = version, tools
+            for name, code, expected in [('2.4.6', 20406, 35), ('2.4.7', 20407, 36)]:
+                version = {'name': name, 'code': code}
+                for target in (35, 36):
+                    tools = [
+                        'Signer #1 certificate SHA-256 digest: ' + signing.SIGNING_SHA256,
+                        '',
+                        f"package: name='com.cyberbasslord.lightforge' versionName='{name}' "
+                        f"versionCode='{code}' minSdkVersion:'26' targetSdkVersion:'{target}'",
+                    ]
+                    with self.subTest(release=name, target=target):
+                        if target == expected:
+                            verify()
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'Manifest mismatch: targetSdkVersion'):
+                                verify()
+            version, tools = old_version, old_tools
             for unexpected in ('preview/src/vehicle-preview.js', 'analysis/models/beatnet-v1.onnx'):
                 package(extra=[unexpected])
                 with self.subTest(unexpected=unexpected), self.assertRaisesRegex(ValueError, 'APK asset inventory differs'):
