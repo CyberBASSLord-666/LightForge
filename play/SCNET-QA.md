@@ -48,7 +48,7 @@ One disposable record of at most 512 KiB plus a digest lives in the private proj
 
 ## Repeated melodic gestures
 
-New enhancements record `motifRouting: paired-v3`. Older arrangements keep their original mapping, including `paired-v1` and `paired-v2`. The default planner chose a fixture for each attack independently. Centered notes could take the opposite side of a strongly panned repeat. A second problem arose when a dense arrangement already had a midrange gesture under the return.
+New enhancements record `motifRouting: paired-v4`. Older arrangements retain their original mapping through `paired-v3`. The default planner chose a fixture for each attack independently. Centered notes could take the opposite side of a strongly panned repeat. A second problem arose when a dense arrangement already had a midrange gesture under the return.
 
 All three paired planners first check which occurrences actually earned gestures. A shared lamp must satisfy both placements, including stereo direction, user edits, recovery, hold and per-lamp density. A position with no counterpart keeps its original lamp. One additional strongly panned answer per occurrence can spend a saved channel only when the full minimum hold is already lit by an eligible midrange gesture. It must complete an actual same-lamp match at the original acoustic time. This happens before the optional supporting release adjustments. Those adjustments still cannot add or move attacks.
 
@@ -69,6 +69,12 @@ At high tempos the release adjustment could undo the space before an impact by e
 The test compares two initial renders and their respective automatic winners. `arrangement.before` and `previousSelected` use the second paired planner with the same backing profile. `after` and `selected` use the longer melody search and the new arrangement. The lab saves the initial enhanced arrangement. Counts in `changes` and `selectedChanges` describe the first pass. A build counts an eligible window, even when no lamp needed to change. All comparisons use the same audio analysis.
 
 The [measurement code](../qa/show-comparison/arrangement-metrics.cjs) counts exterior frames with at least one new light, collapsing linked channels. A paired hit requires both outer beams to go from zero to full on the same frame within 50 ms of a selected attack. The targets are strong onsets from the app, spaced at least 120 ms apart, capped at 1.5 per second. Contrast compares the mean number of lit outputs in the loudest and quietest fifths of whole seconds by the analysis envelope. Arrival lift compares the first 200 ms of each arrival with the preceding 300 ms. A missing response counts. These diagnostics use app estimates and digital commands. Physical response and audience preference need separate evaluation.
+
+## Returns at a different tempo
+
+The fourth routing pass uses existing attacks after the first three passes have assigned their lamps. It checks a single transposition across a moving pitch line, tolerates small differences in tempo, and requires evidence between the ends of longer phrases. Previously matched lamps stay fixed. Timing, stereo direction, density limits, manual edits and section locks retain priority.
+
+A phone benchmark records `priorRouting` on the same source events with the previous routing and the current spacing rules. The benchmark rejects changes to earlier matched lamp positions or source attack and release frames. Counts describe observed lamp paths and do not establish listener preference or transcription accuracy.
 
 ## Matched Quick Mix controls
 
@@ -138,3 +144,21 @@ The report covers WAV import, Quick Mix, native inference, resynthesis of lighti
 Find best take now records the source provider on its own section variations. This keeps existing SCNet accents in the candidate arrangements. Hand-directed takes and saved takes without that field retain their previous section behavior. The selector checks each protected lamp, role, source time and frame span. A different lamp at the same time cannot stand in for the original pair.
 
 The Lab benchmark runs this four-take comparison after the cache check and regenerates the selected take from its settings. It reports selection time separately and checks that source gestures survive and the selected frame digest replays. This check leaves the original enhanced arrangement selected for the user.
+
+## Galaxy S26 Ultra full-song comparison
+
+Two private full tracks ran through a disposable Lab build with paired-v4.
+The comparison uses the same source analysis before and after spacing, before
+automatic take selection. Rates count exterior starts per second.
+
+| Track | Quiet before → after | Loud before → after | Verified source edges | Returning positions, v3 → v4 |
+| --- | --- | --- | --- | --- |
+| A | 1.428 → 1.158 | 4.457 → 4.322 | 271 | 11 → 11 |
+| B | 2.038 → 1.638 | 3.819 → 3.590 | 446 | 22 → 22 |
+
+Both finished dark and reproduced identical FSEQ bytes on recompilation.
+All source edges were within 10 ms of their detected times. Both routing
+versions produced 11 repeated sequences in total, including one triple.
+The new matcher preserved these returns without increasing their count.
+These figures cover the experimental Lab path. They do not establish the
+accuracy of the source detector, physical lamp timing or viewer preference.

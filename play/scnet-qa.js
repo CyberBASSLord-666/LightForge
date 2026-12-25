@@ -22,7 +22,7 @@
     const nativeCues=join?{...c,lanes:227,events:c.events.concat(stereo.events)
       .sort((a,b)=>a[0]-b[0]||a[1]-b[1])}:c;
     check(planner.nativeEvents(nativeCues,music.duration));
-    return {...music,nativeCues,scnet:{provider:PROVIDER,motifRouting:'paired-v3',modelSHA256:MODEL,
+    return {...music,nativeCues,scnet:{provider:PROVIDER,motifRouting:'paired-v4',modelSHA256:MODEL,
       sourceSHA256:result.sourceSHA256,windows:result.windows,stereoProvider:stereo?.provider||null,
       separateMix:join?null:stereo,elapsedMs:result.elapsedMs,cached:result.cached===true}};
   }
@@ -351,12 +351,25 @@
           report.arrangement.previousSelected=measure(oldTake.show);
           verifyGestures(report.arrangement.previous);
           check(report.arrangement.sourceTimesPreserved&&report.arrangement.previous.outsideExterior===0);
-          const priorArc={...music,scnet:{...music.scnet,arrangement:'arc-v3'}};
-          for(const [name,input] of [['legacy',legacy],['prior',prior],['priorArc',priorArc],['baseline',baseline]]){
+          const priorArc={...music,scnet:{...music.scnet,motifRouting:'paired-v3',arrangement:'arc-v3'}};
+          const priorRouting={...music,scnet:{...music.scnet,motifRouting:'paired-v3'}};
+          for(const [name,input] of [['legacy',legacy],['prior',prior],['priorArc',priorArc],['priorRouting',priorRouting],['baseline',baseline]]){
             const control=await root.ShowCompiler.generate(input,settings,()=>{},signal);
             assertActive(signal);check(owns()&&control.show.validation.valid);
             const review=differences(before,control.show);
             verifyGestures(review);
+            if(name==='priorRouting'){
+              // Same selected attacks and same spacing rules. Only the lamp
+              // choices on previously unassigned melody notes may change.
+              const placed=show=>show.lightEvents.filter(c=>c.sourceAccent&&c.melodicMotif!=null)
+                .map(c=>JSON.stringify([c.a,c.b,c.id,c.melodicMotif,c.motifSlot]));
+              const current=new Set(placed(next.show));
+              check(placed(control.show).every(key=>current.has(key))&&
+                JSON.stringify(compareSources(control.show))===JSON.stringify(compareSources(next.show)));
+              const {verifiedReturningSlots,repeatSequences,repeatTriples,groups}=review;
+              report.priorRouting={verifiedReturningSlots,repeatSequences,repeatTriples,groups};
+              continue;
+            }
             if(name==='priorArc'){
               check(JSON.stringify(compareSources(control.show))===JSON.stringify(compareSources(next.show)));
               report.arrangement.priorArc=measure(control.show);
@@ -365,7 +378,7 @@
             report[name]=review;
             if(name==='baseline'){
               const stats=next.show.choreography?.lighting?.backingDynamics;
-              check(stats?.profile===dynamics.PROFILE&&music.scnet.motifRouting==='paired-v3');
+              check(stats?.profile===dynamics.PROFILE&&music.scnet.motifRouting==='paired-v4');
               const delta=differences(control.show,next.show);
               check(!delta.outsideExterior&&delta.beforeTransitions===delta.afterTransitions&&
                 dynamics.verify(control.show.frames,next.show.frames,control.show.lightEvents,
@@ -452,7 +465,7 @@
       update();return;
     }
     const music=changeProfile?dynamics.configure(snap.music,profile):snap.music;
-    if(changeProfile&&music.scnet.motifRouting==='paired-v3'){
+    if(changeProfile&&['paired-v3','paired-v4'].includes(music.scnet.motifRouting)){
       if(profile){
         music.scnet.arrangement=music.scnet.pausedArrangement??'arc-v5';
         delete music.scnet.pausedArrangement;

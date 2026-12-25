@@ -335,11 +335,14 @@ function drawHeatGradient(colors){
 function syncRouting(s){
  $('mainBeamAccents').checked=s.mainBeamAccents===true;
  if($('phraseSpacing')){
-  const available=['phrases-v1','phrases-v2'].includes(state.music?.arrangementProfile)&&!state.music.scnet&&
+  const full=['precision','balanced'].includes(state.music?.engine?.quality);
+  const supported=full?state.music.energy?.length>0&&!s.vocalOffsetMs&&!s.bassOffsetMs:
+    state.music?.engine?.quality==='quick'&&['phrases-v1','phrases-v2'].includes(state.music.arrangementProfile);
+  const available=supported&&!state.music.scnet&&s.enabled?.exterior!==false&&
     state.music.duration>=8&&state.music.duration<=600&&s.stepMs===20&&!s.offsetMs&&
     !s.vehicleTimingCalibration?.enabled&&!s.manualCues?.length&&!s.musicCues?.length&&!s.vocalRegions?.length;
   $('phraseSpacingControl').hidden=!available;
-  $('phraseSpacing').checked=s.phraseSpacing!==false;
+  $('phraseSpacing').checked=full?s.phraseSpacing===true:s.phraseSpacing!==false;
  }
  const stereo=$('nativeAccents');
  if(stereo){
@@ -1008,7 +1011,9 @@ $('musicalExpression').onchange=async()=>{const enabled=$('musicalExpression').c
 if($('phraseSpacing'))$('phraseSpacing').onchange=()=>{
  if(state.saveBlocked||state.busy||state.loadingProject){syncRouting(state.settings);return;}
  snapshot();
- if($('phraseSpacing').checked)delete state.settings.phraseSpacing;
+ const full=['precision','balanced'].includes(state.music?.engine?.quality);
+ if(full&&$('phraseSpacing').checked)state.settings.phraseSpacing=true;
+ else if(full||$('phraseSpacing').checked)delete state.settings.phraseSpacing;
  else state.settings.phraseSpacing=false;
  settingsChanged();
 };

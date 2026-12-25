@@ -115,11 +115,11 @@ class VerificationEvidenceManifestTest(unittest.TestCase):
         current = json.loads((ROOT / 'version.json').read_text())['name']
         names = {'native-game-verification.json', 'native-game-demo-output.json',
                  'native-game-falcon-output.json'}
-        for release in ('2.3.2', '2.4.0', '2.4.1', '2.4.2', '2.4.3', '2.4.4', '2.4.5', current):
+        for release in ('2.3.2', '2.4.0', '2.4.1', '2.4.2', '2.4.3', '2.4.4', '2.4.5', '2.4.6', current):
             with self.subTest(release=release):
                 expected = {f'qa/release-{release}/{name}' for name in names}
                 self.assertTrue(expected <= evidence._runtime_evidence_materials(release))
-        for release in ('2.3.1', '2.4.7', '3.0.0'):
+        for release in ('2.3.1', '2.4.8', '3.0.0'):
             with self.subTest(unlisted_release=release):
                 self.assertFalse(any('native-game-' in name
                                      for name in evidence._runtime_evidence_materials(release)))

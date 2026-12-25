@@ -11,9 +11,9 @@ After intentionally changing a release version, update `package.json` and its lo
 | Through 2.4.3 (historical) | `7187d6aa935d5b7d2d656cb87913af95fe1ca3a4b1653036d1d8d890e2016c6b` |
 | Starting with 2.4.4 | `d2c8a645083928fc4e54611af51a28bba10296192cf4109b970f6720986c87ca` |
 
-The package stays `com.cyberbasslord.lightforge`. Version 2.4.6 uses the
-same certificate as 2.4.4 and 2.4.5 and a higher version code. Keep the
-official 2.4.4 or 2.4.5 app installed and choose **Update** to preserve
+The package stays `com.cyberbasslord.lightforge`. Version 2.4.7 uses the
+same certificate as 2.4.4 through 2.4.6 and a higher version code. Keep the
+official 2.4.4 through 2.4.6 app installed and choose **Update** to preserve
 local projects and settings.
 
 The change between 2.4.3 and 2.4.4 requires one fresh installation for

@@ -208,7 +208,7 @@ public final class ScnetService extends Service {
             try {
                 String saved = cache.read();
                 if (saved != null) cues = validated(job.input, saved);
-            } catch (IOException | org.json.JSONException | RuntimeException damaged) {
+            } catch (Exception damaged) {
                 AppDiagnostics.log(this, "WARN", "advanced", "Discarded unreadable SCNet events");
             }
         }

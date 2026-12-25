@@ -45,9 +45,9 @@ For local production builds, supply `lightforge-release.jks` and
 Verify the public certificate fingerprint for the target version against
 [VERSIONING.md](VERSIONING.md). Stop on a mismatch.
 
-**2.4.6 supports an in-place update from the official 2.4.4 and 2.4.5 releases.**
+**2.4.7 supports an in-place update from the official 2.4.4 through 2.4.6 releases.**
 The Android package and signing certificate stay the same and the version
-code increases to 20406. Users on 2.4.3 or earlier need a fresh installation
+code increases to 20407. Users on 2.4.3 or earlier need a fresh installation
 because the signer changed at 2.4.4. Uninstalling deletes local projects
 and settings. Download the new APK and follow the
 [backup instructions](docs/USER_GUIDE.md#move-from-243-or-earlier) first.
@@ -62,8 +62,8 @@ branch and requires the repository owner's approval. Repository readers cannot
 retrieve these values. GitHub does not offer a plaintext download of a stored
 secret.
 
-For 2.4.6, merging the preparation request on main starts the existing index
-job. After it succeeds, the Sign verified LightForge 2.4.6 workflow presents
+For 2.4.7, merging the preparation request on main starts the existing index
+job. After it succeeds, the Sign verified LightForge 2.4.7 workflow presents
 the candidate SHA-256 and immutable build identity in its review summary.
 Check these and the workflow revision before approving the deployment in
 GitHub. The job checks the same identity again, signs on a disposable runner
@@ -98,7 +98,7 @@ Local builds still require the full publication checks.
 
 ## Bounded host proof and current-build admission
 
-The 2.4.6 consumer uses [the reviewed replay policy](tools/inference_replay_policy.json)
+The 2.4.7 consumer uses [the reviewed replay policy](tools/inference_replay_policy.json)
 and `tools/replay_inference_proof.py`. It preserves the original 2.4.2 producer,
 request, registration, proof, verifier and QA protocol. Of the original 27 source files, 24 must match
 byte for byte. The policy tracks version metadata and the pinned verification
@@ -115,7 +115,7 @@ also match exactly. No original measurement or checkout file is rewritten.
 
 This is reuse of the original measured result, with a fresh current
 commit/tree/session admission. It does not allocate another timing campaign or
-claim another speedup. Current 2.4.6 browser, actual-model, Android, source,
+claim another speedup. Current 2.4.7 browser, actual-model, Android, source,
 release-signature and payload checks still run. CI supplies its scoped
 `GITHUB_TOKEN` for independent Actions/proof retrieval; a standalone local
 replay also needs authenticated access and a fresh evidence session. A copied
@@ -376,6 +376,11 @@ same Ubuntu 24.04 decoder setup as verification. Publication requires the
 2.4.4 signing certificate, fresh source-bound evidence and a byte-for-byte
 match of the qualified application payload. Real phone and vehicle results
 remain unverified.
+The [2.4.7 / 20407 declaration](releases/v2.4.7/quality-gate-declaration.json)
+covers only the current GitHub APK. The signing and publication workflows
+still require fresh evidence from the same protected main build, unchanged
+numerical inference inputs and an identical signed payload. Results for
+the separate SCNet test package do not qualify the GitHub release.
 No future version is automatically admitted.
 
 `build.sh` additionally requires a passing exact-source inference admission

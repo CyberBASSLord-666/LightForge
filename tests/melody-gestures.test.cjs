@@ -249,3 +249,128 @@ test('long lines preserve short routes and reject disconnected or competing gest
   assert.equal(render(m,{outputEnabled:{'left-tail':false,'left-repeater':false}})
     .choreography.lighting.sourceAccents.repeatSequences,0);
 });
+
+function stretchedReturn(rate=1.07,compact=false){
+  const m=song(),duration=compact?16:24;
+  const beatGrid=Array.from({length:duration*2},(_,i)=>i*.5);
+  const first=compact?[1.22,1.41,1.61,1.85,3.22,5.61]:[1.22,2.61,4.22,5.61,7.22,8.61];
+  const offsets=first.concat(first.map(t=>first[0]+duration/2+(t-first[0])*rate));
+  Object.assign(m,{duration,beats:beatGrid,downbeats:beatGrid.filter((_,i)=>i%4===0),
+    sections:[{start:0,end:duration,energy:.9}],scnet:{provider:Q.PROVIDER,motifRouting:'paired-v4'},
+    onsets:offsets.map(time=>({time,band:'mid',strength:.94}))});
+  m.nativeCues.frames=duration*44100;
+  m.nativeCues.melody=offsets.map((t,i)=>[Math.round((t+.017)*44100),7,810,
+    [52,56,54,59,61,58][i%6]+(i<6?0:5),i<6?0:-820]);
+  return m;
+}
+const version3=m=>({...m,scnet:{...m.scnet,motifRouting:'paired-v3'}});
+test('a slower or faster transposed answer reuses a moving pattern on its own clock',()=>{
+  for(const [rate,count] of [[1.07,5],[.91,3]]){
+    const m=stretchedReturn(rate),before=render(version3(m)),after=render(m);
+    const audit=Q.differences(before,after);
+    assert.equal(before.choreography.lighting.sourceAccents.returningSlots,0);
+    assert.equal(audit.verifiedReturningSlots,count);
+    assert.equal(audit.repeatTriples,1);
+    assert.equal(audit.repeatSequences,1);
+    assert.equal(audit.afterTransitions,audit.beforeTransitions);
+    assert.equal(audit.edgeErrors+audit.outsideExterior,0);
+    assert.ok(after.validation.valid&&audit.darkEnd&&audit.minHoldMs>=100&&audit.maxErrorMs<=10);
+    const path=notes(after).filter(c=>c.melodicMotif).map(c=>c.id);
+    assert.deepEqual(path.slice(0,count),path.slice(count));
+    assert.equal(new Set(path).size,3);
+    const spans=show=>notes(show).map(c=>[c.sourceEventTime,c.a,c.b,c.midi]);
+    assert.deepEqual(spans(after),spans(before));
+    assert.deepEqual(after.movements,before.movements);
+    assert.deepEqual(E.fseq(after),E.fseq(render(JSON.parse(JSON.stringify(m)))));
+  }
+});
+
+test('a longer answer can extend a fixed route without renumbering or moving its four lit slots',()=>{
+  const m=stretchedReturn(1.04,true),before=render(version3(m)),after=render(m);
+  const prior=notes(before).filter(c=>c.melodicMotif);
+  assert.equal(prior.length,8);
+  assert.deepEqual(notes(after).filter(c=>c.motifSlot<4),prior);
+  assert.deepEqual(notes(after).filter(c=>c.motifSlot>=4).map(c=>c.motifSlot),[4,5,4,5]);
+  assert.equal(new Set(notes(after).map(c=>c.melodicMotif)).size,1);
+  const audit=Q.differences(before,after);
+  assert.equal(audit.verifiedReturningSlots,6);
+  assert.equal(audit.afterTransitions,audit.beforeTransitions);
+  assert.equal(audit.edgeErrors+audit.outsideExterior,0);
+  for(const input of [ornamentedPhrase(),sparseReturn(),repeatSong(0)]){
+    const fresh={...input,scnet:{...input.scnet,motifRouting:'paired-v4'}};
+    assert.deepEqual(E.fseq(render(fresh)),E.fseq(render(version3(input))));
+  }
+});
+
+test('the flexible search rejects wrong intervals, competing pans, excessive drift, rests and mixed lanes',()=>{
+  const changed=stretchedReturn(),opposed=stretchedReturn(),rest=stretchedReturn();
+  const twoPitches=stretchedReturn(),mixed=stretchedReturn();
+  const tooShort=stretchedReturn(),octaves=stretchedReturn();
+  // Four notes alone could accidentally fit the extra tempo freedom.
+  tooShort.nativeCues.melody=tooShort.nativeCues.melody.filter((_,i)=>i%6<4);
+  // A single octave mistake is plausible, a different register on every
+  // other note should not qualify simply because the pitch classes fit.
+  octaves.nativeCues.melody.slice(6).forEach((row,i)=>{row[3]+=12*(i%2);});
+  changed.nativeCues.melody.slice(6).forEach((row,i)=>{row[3]+=i%2;});
+  opposed.nativeCues.melody.slice(0,6).forEach(row=>{row[4]=820;});
+  rest.activityRanges=[{start:0,end:4.4},{start:5.3,end:24}];
+  twoPitches.nativeCues.melody.forEach((row,i)=>{row[3]=52+4*(i%2);});
+  mixed.nativeCues.melody.slice(6).forEach(row=>{row[1]=6;});
+  for(const m of [changed,opposed,rest,twoPitches,mixed,tooShort,octaves,stretchedReturn(1.25)]){
+    const show=render(m);
+    assert.equal(show.choreography.lighting.sourceAccents.returningSlots,0);
+    assert.deepEqual(E.fseq(show),E.fseq(render(version3(m))));
+  }
+  const m=stretchedReturn();
+  for(const opts of [{sectionOverrides:{0:{seed:5}}},{sourceAccents:false},{nativeAccents:false},
+      {outputEnabled:{'left-tail':false,'left-signature':false,'left-repeater':false}}]){
+    assert.deepEqual(E.fseq(render(m,opts)),E.fseq(render(version3(m),opts)));
+  }
+});
+
+function separatedReturn(quality){
+  // Reuse the same off-grid feature record as the QA test, but represent
+  // the measured notes using the full application's isolated vocal schema.
+  const input=stretchedReturn(1.07),rows=input.nativeCues.melody;
+  delete input.scnet;delete input.nativeCues;
+  input.engine={quality};
+  input.sections=[{start:0,end:12,energy:.33},{start:12,end:24,energy:.78}];
+  input.energy=Array.from({length:1200},(_,i)=>i<600?.33:.78);
+  input.energyStep=.02;
+  input.vocals={available:true,presence:'detected',source:'separated-vocals',sourceSeparated:true,
+    confidence:.9,phrases:[.8,12.8].map(start=>({start,end:start+9,confidence:.92,strength:.73,kind:'singing'})),
+    notes:rows.map(([sample,,,midi])=>({start:sample/44100,end:sample/44100+.43,confidence:.9,strength:.71,midi}))};
+  return input;
+}
+
+test('Musical spacing follows returning Studio and Balanced vocal gestures without moving their attacks',()=>{
+  for(const quality of ['precision','balanced']){
+    const input=separatedReturn(quality),original=structuredClone(input);
+    const options={mainBeamAccents:true,dance:'off',stepMs:20,seed:1};
+    const create=overrides=>E.generate(input,{...options,...overrides});
+    const initial=create({}),after=create({phraseSpacing:true});
+    assert.deepEqual(input,original);
+    assert(initial.validation.valid&&after.validation.valid);
+    assert(!initial.choreography.lighting.arrangement);
+    assert.equal(after.choreography.lighting.vocalReturns,1);
+    assert.equal(after.choreography.lighting.arrangement.profile,'phrases-v2');
+    const voice=s=>s.lightEvents.filter(c=>c.role==='vocals');
+    const path=s=>voice(s).map(c=>c.id),half=voice(after).length/2;
+    assert(half>=6);
+    assert.notDeepEqual(path(initial).slice(0,half),path(initial).slice(half));
+    assert.deepEqual(path(after).slice(0,half),path(after).slice(half));
+    assert.deepEqual(path(after).slice(0,half),path(initial).slice(0,half));
+    const clock=s=>voice(s).map(c=>[c.sourceEventTime,c.a,c.b]);
+    assert.deepEqual(clock(initial),clock(after));
+    assert.deepEqual(E.fseq(after),E.fseq(create({phraseSpacing:true})));
+    assert.deepEqual(E.fseq(initial),E.fseq(create({phraseSpacing:false})));
+    for(const change of [{stepMs:15},{vocalOffsetMs:20},{offsetMs:100},{bassOffsetMs:20}])
+      assert.deepEqual(E.fseq(create(change)),E.fseq(create({...change,phraseSpacing:true})));
+    assert.equal(create({phraseSpacing:true,sectionOverrides:{1:{seed:42}}}).choreography.lighting.vocalReturns,0);
+    assert.equal(create({phraseSpacing:true,outputEnabled:{'left-signature':false}}).choreography.lighting.vocalReturns,0);
+    input.vocals.phrases[1].kind='speech';
+    assert.equal(create({phraseSpacing:true}).choreography.lighting.vocalReturns,0);
+    input.vocals.sourceSeparated=false;
+    assert.equal(create({phraseSpacing:true}).choreography.lighting.vocalReturns,0);
+  }
+});

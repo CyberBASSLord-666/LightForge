@@ -386,7 +386,7 @@ function configure(music,enabled){
 // A failed guard rejects this compilation and leaves the saved show intact.
 function apply(show,music){
   if(music.scnet?.arrangement!==undefined){
-    check([arc.firstSpacing,arc.profile,arc.pickup,arc.previous,arc.legacy].includes(music.scnet.arrangement)&&music.scnet.motifRouting==='paired-v3'&&
+    check([arc.firstSpacing,arc.profile,arc.pickup,arc.previous,arc.legacy].includes(music.scnet.arrangement)&&['paired-v3','paired-v4'].includes(music.scnet.motifRouting)&&
       music.scnet.provider===PROVIDER&&music.nativeCues?.provider===PROVIDER,'Unsupported arrangement profile.');
     if(show.settings.sourceAccents&&show.settings.nativeAccents)arc.arrange(show,music,P.context(music));
   }

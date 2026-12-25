@@ -4,8 +4,8 @@
   "baselineSourceCommit": "214b8f868ab3b412ebf4d57f75f3ba4b1863272b",
   "baselinePolicySha256": "af4ac4c7706fde42abd99a92c583565206a1e07b2d80810a1e5db01bf7a60af1",
   "targetRelease": {
-    "name": "2.4.6",
-    "code": 20406
+    "name": "2.4.7",
+    "code": 20407
   },
   "permittedMetadataChanges": [
     ".github/workflows/verify-v2.yml",
@@ -16,5 +16,5 @@
     "converterSha256": "b6f7b35a73482de6bdfcd20cf80e5594d951046882adbe52b5e33086c14821fd",
     "manifestSha256": "06b460c1f56c2a470b4abce41768b87a8ad1c72d13e9eef026fae66a059fd435"
   },
-  "scope": "Replay of the 2.4.2 host measurement for the same Deux graphs, runtime and Java classes in 2.4.6. Changes are limited to release metadata, the verification entrypoint and the pinned YAML loader revision. All current app, Android and signing gates still apply. No new timing was measured."
+  "scope": "Replay of the 2.4.2 host measurement for the same Deux graphs, runtime and Java classes in 2.4.7. Changes are limited to release metadata, the verification entrypoint and the pinned YAML loader revision. All current app, Android and signing gates still apply. No new timing was measured."
 }

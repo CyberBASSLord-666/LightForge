@@ -204,6 +204,9 @@ test('profiled Quick Mix compares exact controls once and keeps both fresh separ
   assert(Buffer.byteLength(JSON.stringify(report))<16*1024);
   for(const r of [report,report.warm]){
     assert.deepEqual(r.arrangement.priorArc,prior.shift());
+    assert.equal(r.priorRouting.groups,r.groups);
+    assert(r.priorRouting.verifiedReturningSlots<=r.verifiedReturningSlots);
+    assert(r.priorRouting.repeatSequences<=r.repeatSequences);
     for(const control of [r,r.legacy,r.prior,r.baseline,r.arrangement.previous])
       assert.equal(control.beforeTransitions,q.beforeTransitions);
     assert(r.legacy&&r.prior&&r.baseline&&r.phrase.enabled&&r.phrase.changedFrames>0);
@@ -216,7 +219,7 @@ test('profiled Quick Mix compares exact controls once and keeps both fresh separ
     assert.equal(r.cacheWindows,0);
     assert(r.takeReplays&&r.takes===4);
   }
-  assert.equal(e.state.music.scnet.motifRouting,'paired-v3');
+  assert.equal(e.state.music.scnet.motifRouting,'paired-v4');
   assert.equal(e.state.music.scnet.arrangement,'arc-v5');
   assert(report.arrangement.sourceTimesPreserved);
   assert.equal(report.arrangement.changes.version,5);

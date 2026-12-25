@@ -7,18 +7,18 @@ there is no account, API key, backend or runtime model download.
 
 ## Google Play candidate
 
-The [2.5.0 build and launch checks](play/README.md) cover the unsigned Android App Bundle, Quick Mix, lighting changes and [store materials](store/README.md). The published 2.4.6 APK predates these changes.
+The [2.5.0 build and launch checks](play/README.md) cover the unsigned Android App Bundle, Quick Mix, lighting changes and [store materials](store/README.md). The full GitHub APK retains Studio and Balanced. The experimental source-separation tests have their own app ID.
 
 ## Install
 
-Download the **LightForge-2.4.6.apk** asset from
+Download the **LightForge-2.4.7.apk** asset from
 [GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases)
 to install the published version. LightForge requires Android 8 or newer and a current Android
 System WebView. Analysis uses substantial memory and temporary storage and
 can take longer than the song.
 
-- **Official 2.4.4 or 2.4.5** — Keep it installed. Open the APK and choose
-  **Update**. Version 2.4.6 uses the [same signing certificate](VERSIONING.md).
+- **Official 2.4.4 through 2.4.6** — Keep it installed. Open the APK and choose
+  **Update**. Version 2.4.7 uses the [same signing certificate](VERSIONING.md).
 - **2.4.3 or earlier** — The certificate changed with 2.4.4.
   **Uninstalling deletes local projects and settings.** Download the APK
   first. Save each show's **Export** ZIP outside the app and verify the copies
@@ -28,6 +28,13 @@ can take longer than the song.
 [version.json](version.json) tracks the source version.
 [GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases)
 lists published downloads.
+
+## Musical spacing
+
+Open **Edit show → Compose → What leads the show?** to compare a buildup
+with and without **Musical spacing**. New Quick Mix analyses use it by
+default. Turn it on in Studio or Balanced to let returning vocal lines
+reuse their signature lamp patterns. [How it works](docs/USER_GUIDE.md#musical-spacing).
 
 ## Create, edit and export
 
@@ -96,7 +103,7 @@ diagnostics preserve both kinds of evidence. See
 
 ## Verification and limitations
 
-The 2.4.6 source uses Android version code **20406**. Its qualification replays
+The 2.4.7 source uses Android version code **20407**. Its qualification replays
 the original 2.4.2 registered
 [bounded host experiment](https://github.com/CyberBASSLord-666/LightForge/actions/runs/40085980189)
 that measured **18.8% lower median complete-passage time** (66.459 to 53.952 seconds),

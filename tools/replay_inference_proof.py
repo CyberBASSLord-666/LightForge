@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay the immutable 2.4.2 inference experiment for the unchanged 2.4.6 engine.
+"""Replay the immutable 2.4.2 inference experiment for the unchanged 2.4.7 engine.
 
 No function measures, warms or runs a model. The original authority and numerical
 verifiers execute against an exact historical source view, never a version-edited
@@ -41,13 +41,13 @@ REVIEWED_EXPORT = {
     'converterSha256': 'b6f7b35a73482de6bdfcd20cf80e5594d951046882adbe52b5e33086c14821fd',
     'manifestSha256': '06b460c1f56c2a470b4abce41768b87a8ad1c72d13e9eef026fae66a059fd435',
 }
-TARGET = {'name': '2.4.6', 'code': 20406}
+TARGET = {'name': '2.4.7', 'code': 20407}
 GRAPH_FILES = {'front.onnx', 'head-0.onnx', 'head-1.onnx'} | {
     'block-%02d-%s.onnx' % (index, axis) for index in range(12) for axis in ('time', 'frequency')}
 PREREQUISITE = 'research/inference-current/production-parallel-qualification.json'
 PREREQUISITE_SCHEMA = 'lightforge.replayed-inference-prerequisite.v1'
 SCOPE = ('Replay of the 2.4.2 host measurement for the same Deux graphs, runtime '
-         'and Java classes in 2.4.6. Changes are limited to release metadata, the '
+         'and Java classes in 2.4.7. Changes are limited to release metadata, the '
          'verification entrypoint and the pinned YAML loader revision. All current '
          'app, Android and signing gates still apply. No new timing was measured.')
 

@@ -1,12 +1,12 @@
 # LightForge user guide
 
-## Install LightForge 2.4.6
+## Install LightForge 2.4.7
 
-Download **LightForge-2.4.6.apk** from
+Download **LightForge-2.4.7.apk** from
 [GitHub Releases](https://github.com/CyberBASSLord-666/LightForge/releases).
 LightForge requires Android 8 or newer and a current Android System WebView.
 
-**Already on official 2.4.4 or 2.4.5?** Keep it installed. Open the
+**Already on official 2.4.4 through 2.4.6?** Keep it installed. Open the
 downloaded APK and choose **Update** to keep your projects and settings.
 If Android reports a conflicting package, stop and check the installed
 version and the source of your download before removing anything.
@@ -23,7 +23,7 @@ a fresh installation. **Uninstalling deletes local projects and settings.**
 2. Open a show, tap **Export** and save the ZIP in Downloads or another
    location outside LightForge. Check that the file is there. Repeat for
    each show you want to keep.
-3. Uninstall the old app, then open the downloaded APK to install 2.4.6.
+3. Uninstall the old app, then open the downloaded APK to install 2.4.7.
 4. Tap **My shows → Restore backup** and select a saved ZIP. Repeat for
    each backup. Review your preferences after the fresh install.
 
@@ -47,6 +47,26 @@ The importer prepares the export soundtrack as stereo 44.1 kHz PCM16 WAV and a
 separate analysis representation. Already compatible PCM samples are preserved.
 Analysis and cached listening layers never replace the original-quality export
 soundtrack.
+
+### Musical spacing
+
+Try **Edit show → Compose → What leads the show? → Musical spacing**. Loop
+a passage that crosses from verse to chorus. Listen for the lights to
+thin out before an impact. Switch the control off to compare without
+running the analysis again. The preview and export use the same commands.
+
+**Quick Mix** uses spacing by default on fresh analyses. Older Quick Mix
+shows keep their original timing until you analyze again. In **Studio**
+and **Balanced**, turn it on to use the existing vocal analysis. When
+a line repeats with a similar rhythm and pitch contour, the signature
+lamps can repeat their left and right pattern at the new times. Speech,
+a held vowel and a single repeated pitch do not establish a melody.
+
+The switch needs a 20 ms show lasting 8 seconds through 10 minutes,
+no global offset, no active vehicle calibration and no manual cues or
+vocal corrections. Studio and Balanced also need the original vocal and
+bass clocks. Section locks and user-directed takes retain priority.
+You can keep your manual work and leave the control off.
 
 ### Choose an analysis mode
 

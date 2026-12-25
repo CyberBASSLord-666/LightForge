@@ -22,7 +22,7 @@ REPO = 'CyberBASSLord-666/LightForge'
 VERIFY = '.github/workflows/verify-v2.yml'
 SHA = 'a' * 40
 TREE = 'b' * 40
-VERSION = {'name': '2.4.6', 'code': 20406}
+VERSION = {'name': '2.4.7', 'code': 20407}
 APK = 'LightForge-' + VERSION['name'] + '.apk'
 
 
@@ -204,6 +204,17 @@ class SigningWorkflowTest(unittest.TestCase):
         cls.workflow = (ROOT / '.github/workflows/sign-release.yml').read_text(encoding='utf-8')
         cls.review, cls.sign = cls.workflow.split('\n  sign:\n')
         cls.steps = re.split(r'^      - ', cls.sign, flags=re.M)[1:]
+
+    def test_release_identity_agrees_across_candidate_signing_and_publication(self):
+        version = json.loads((ROOT / 'version.json').read_text(encoding='utf-8'))
+        self.assertEqual(version, VERSION)
+        self.assertEqual(signing.VERSION, version)
+        self.assertEqual(signing.APK, APK)
+        name, code = version['name'], version['code']
+        self.assertEqual(signing.REQUEST, f'releases/v{name}/prepare.json')
+        self.assertIn(f'group: lightforge-signing-{code}\n', self.review)
+        self.assertIn(f"versionCode='{code}' versionName='{re.escape(name)}' ", self.sign)
+        self.assertIn(f'name: lightforge-{name}-public-signature\n', self.sign)
 
     def test_only_protected_main_review_grants_access_to_signing(self):
         self.assertIn("github.repository == '" + REPO + "'", self.review)
