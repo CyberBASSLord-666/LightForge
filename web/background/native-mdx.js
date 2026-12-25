@@ -1,6 +1,6 @@
 /* Optional Android bridge for the unchanged balanced UVR MDX graph. */
 (function(root){'use strict';
- const ANALYSIS_CACHE_PROFILE='native-mdx-onnxruntime-android-1.25.1-v1';
+ const ANALYSIS_CACHE_PROFILE='native-mdx-onnxruntime-android-1.25.1-v2';
  const ENSEMBLE_PROTOCOL='mdx-polarity-v1',littleEndian=new Uint8Array(Uint32Array.of(1).buffer)[0]===1;
  const BINS=3072,FRAMES=256,INPUT_FLOATS=4*BINS*FRAMES,INPUT_BYTES=INPUT_FLOATS*4,RAW_CHUNK=48*1024;
  const abortError=()=>new DOMException('Analysis cancelled','AbortError');

@@ -755,6 +755,7 @@ MDX_COMPARISON_SHA256 = '3e8dc72c4f2659ff6404294c92bb77eb773e7bdf8e7043ca5ca5e91
 MDX_SOURCES = {
     'version.json', 'android/native-runtime.json',
     'android/src/com/cyberbasslord/lightforge/NativeMdxTask.java',
+    'android/src/com/cyberbasslord/lightforge/MdxTiles.java',
     'android/src/com/cyberbasslord/lightforge/NativeRuntimeGuard.java',
     'android/src/com/cyberbasslord/lightforge/NativeDeux.java',
     'web/analysis/dsp.js', 'web/analysis/wav-reader.js',

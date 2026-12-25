@@ -29,7 +29,7 @@ class NativeMdxLifecycleTest(unittest.TestCase):
                 'frequencyBins': 3072, 'frames': 256, 'nFFT': 7680, 'hop': 1024, 'channels': 2,
             }))
             sources = [ROOT / 'android/src/com/cyberbasslord/lightforge' / (name + '.java')
-                       for name in ['NativeMdxTask', 'NativeRuntimeGuard']]
+                       for name in ['NativeMdxTask','MdxTiles', 'NativeRuntimeGuard']]
             sources += sorted((ROOT / 'tests/native-mdx-host').rglob('*.java'))
             sources += sorted((ROOT / 'tests/native-mdx-lifecycle').rglob('*.java'))
             sources += [ROOT / 'tests/NativeMdxLifecycleTest.java']

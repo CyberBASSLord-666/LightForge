@@ -11,6 +11,31 @@ The first series ran reference, four, then eight workers. Android thermal status
 
 The separate Android row microbenchmark, over ten alternating sweeps per arm, gave median 55.779 ms before and 15.445 ms after. ART process allocation deltas were 40,009,728 and 32,768 bytes across the corresponding sweeps. The same host JVM microbenchmark sometimes saw little difference. These timings exclude inference. Use `bash qa/studio-acceleration/test-deux-rows.sh` to check strides, cursor state, raw sample equality and the partial output batch.
 
+## Balanced MDX on the Galaxy S26 Ultra
+
+The first full Balanced test stopped after Android killed the app for low
+memory. The app had completed about 32 seconds of separation. The system
+reported 3.1 GB resident at exit. A standalone Android test reproduced the
+pressure without the editor or a song.
+
+Four time tiles replace each of the twelve largest 3×3 convolutions in the
+pinned graph. Each interior tile reads one extra row on either side. Only
+the true edges receive zero padding. The outputs rejoin before the next
+layer, including all frequency transforms. No weights, windows, input frames
+or polarity passes are removed. The app checks the source and derived file
+digests, writes atomically and uses a separate v2 native cache profile.
+
+For a repeatable comparison, the isolated Android process used the bundled
+ARM64 runtime, four intra-op threads, one inter-op thread, sequential execution,
+all optimizations and both memory options off. The input was a [1,4,3072,256]
+float tensor filled in order with Java Random(1234L).nextFloat() minus 0.5.
+Across the first three calls, VmHWM fell from 3,012,300 to 2,063,696 KiB.
+The maximum absolute output difference was 0.0000868, with zero coefficient
+violations under the existing MDX comparison thresholds. The ARM results
+differed slightly from the original values. On the x86-64 host the outputs
+matched exactly but peak memory increased. These are model measurements
+on a test tensor. Whole-app and full-song results must be measured separately.
+
 ## Hardware accelerator screen
 
 The private on-device runner used the 2.4.6 first temporal and frequency graphs, synthetic input and the QNN build of ONNX Runtime 1.25.1. Static CPU controls bind the same dimension as QNN. The Qualcomm HTP ran 187 temporal operators including 47 matrix or attention operators, and 87 frequency operators including 7 matrix or attention operators. Both graphs retained CPU work.

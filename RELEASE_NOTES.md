@@ -18,6 +18,13 @@ includes Studio, Balanced, Quick Mix, the 3D preview and USB and video export.
 - **First installation** requires Android 8 or later and a current Android
   System WebView. Choose **Try the demo** to start without importing a song.
 
+## Balanced analysis
+
+Balanced now divides its largest vocal-separation calculations into smaller
+pieces to reduce memory spikes. The model still sees the full analysis window.
+It uses about 64 MiB of extra app cache for the optimized model. If a Balanced
+analysis was in progress before this update, the app may repeat that work.
+
 ## Hear the difference
 
 Open **Edit show → Compose → What leads the show?** and compare the same

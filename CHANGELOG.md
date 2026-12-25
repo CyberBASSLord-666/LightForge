@@ -11,6 +11,7 @@ retains detailed historical development notes and their original limitations.
 - Leave room before major hits and reduce competing flashes in quiet bars on fresh Quick Mix analyses.
 - Keep strong offbeats and attacks supported by multiple frequency bands.
 - Compare the same Studio or Balanced arrangement with spacing on and off. Reuse signature lamp patterns for matching sung lines without retiming the notes.
+- Run the largest Balanced vocal-separation layers in four tiles. Keep the same model weights and window length, and separate new native checkpoints from older ones.
 - Preserve earlier project defaults, authored cues, section locks and the existing release signing identity.
 
 ## 2.4.6 — musical headlights, customizable cabin colors and video clips
